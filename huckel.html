@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hückel Playground · Evangelista Lab</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Titillium+Web:ital,wght@0,200;0,300;0,400;0,600;0,700;0,900;1,200;1,300;1,400;1,600;1,700&display=swap">
+    <link rel="stylesheet" href="css/styles.css">
+    <link rel="stylesheet" href="css/huckel.css">
+    <link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+
+<body>
+    <header id="main-header">
+        <nav id="main-nav">
+            <a href="index.html" class="brand">The <strong>Evangelista</strong> Lab</a>
+            <div class="nav-links">
+                <a href="index.html">Home</a>
+                <a href="people.html">People</a>
+                <a href="alumni.html">Alumni</a>
+                <a href="research.html">Research</a>
+                <a href="talks.html">Talks</a>
+                <a href="teaching.html">Teaching</a>
+                <a href="publications.html">Publications</a>
+                <a href="software.html">Software</a>
+                <a href="contact.html">Contact</a>
+            </div>
+            <a href="https://github.com/evangelistalab/" class="nav-github" title="GitHub"
+                aria-label="Evangelista Lab on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a>
+        </nav>
+    </header>
+    <main class="hk">
+        <div class="hk-intro">
+            <h1>Hückel Playground <span class="hk-tag">Experimental</span></h1>
+            <p>Build a π system by clicking or dragging on the grid. The energy levels update as you draw; click a
+                level to see its molecular orbital in 3D (drag to rotate, scroll to zoom).</p>
+        </div>
+
+        <div class="hk-app">
+            <section class="hk-panel hk-editor" aria-labelledby="hk-editor-heading">
+                <div class="hk-panel-head">
+                    <h2 id="hk-editor-heading">Molecule</h2>
+                    <button type="button" id="hk-clear" class="hk-button">Clear</button>
+                </div>
+                <div id="hk-examples" class="hk-examples" aria-label="Example molecules"></div>
+                <svg id="hk-lattice" role="img" aria-label="Honeycomb grid. Click a point to add or remove a carbon atom."></svg>
+                <p id="hk-stats" class="hk-stats" aria-live="polite"></p>
+            </section>
+
+            <section class="hk-panel hk-levels" aria-labelledby="hk-levels-heading">
+                <div class="hk-panel-head">
+                    <h2 id="hk-levels-heading">Energy levels</h2>
+                    <div class="hk-charge">
+                        Charge
+                        <button type="button" id="hk-charge-down" class="hk-button" aria-label="Add an electron">−</button>
+                        <span id="hk-charge-value" aria-live="polite">0</span>
+                        <button type="button" id="hk-charge-up" class="hk-button" aria-label="Remove an electron">+</button>
+                    </div>
+                </div>
+                <svg id="hk-levels"></svg>
+            </section>
+
+            <section class="hk-panel hk-viewer" aria-labelledby="hk-orbital-title">
+                <div class="hk-panel-head">
+                    <h2 id="hk-orbital-title">Orbital</h2>
+                    <span id="hk-orbital-info" class="hk-orbital-info"></span>
+                </div>
+                <div class="hk-canvas">
+                    <canvas aria-label="3D view of the selected molecular orbital"></canvas>
+                    <p id="hk-viewer-empty" class="hk-viewer-empty" hidden>Place some carbon atoms to see an orbital.</p>
+                </div>
+                <label class="hk-iso">Isosurface
+                    <input type="range" id="hk-iso" min="0.01" max="0.12" step="0.005" value="0.05">
+                </label>
+            </section>
+        </div>
+
+        <details class="hk-help">
+            <summary>How it works</summary>
+            <p>In Hückel theory each carbon contributes one 2p orbital to the π system. All carbons share the same
+                on-site energy α, neighboring carbons interact with the same coupling β, and everything else is
+                neglected. The orbital energies are then E = α + xβ, where the numbers x are the eigenvalues of the
+                molecule's connectivity (adjacency) matrix. Because β is negative, levels with positive x are bonding
+                and lie below α.</p>
+            <p>Electrons fill the levels from the bottom, two per orbital, spreading out over degenerate levels
+                before pairing (Hund's rule). The circles on the grid show the coefficient of each carbon in the
+                selected orbital: their area is proportional to the coefficient squared, and their color gives its
+                sign. The 3D view builds the same orbital from carbon 2p Slater functions.</p>
+            <p>The page address records the molecule, so you can bookmark or share it.</p>
+        </details>
+    </main>
+    <script src="js/script.js"></script>
+    <script type="module" src="js/huckel.js"></script>
+</body>
+
+</html>

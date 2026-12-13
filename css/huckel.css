@@ -1,0 +1,350 @@
+/* Hückel playground (huckel.html) */
+
+.hk {
+    box-sizing: border-box;     /* main is width: 100%, so keep the padding inside */
+    max-width: 1320px;
+    padding: 10px 20px 30px;
+}
+
+.hk-intro h1 {
+    margin: 12px 0 4px;
+}
+
+.hk-intro p {
+    margin: 0 0 16px;
+    max-width: 85ch;
+}
+
+.hk-tag {
+    display: inline-block;
+    margin-left: 10px;
+    padding: 2px 10px;
+    font-size: 14px;
+    font-weight: 600;
+    vertical-align: middle;
+    color: #0c2340;
+    background: #f2a900;
+    border-radius: 999px;
+}
+
+/* Three panels side by side on wide screens */
+.hk-app {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) 290px minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+}
+
+.hk-panel {
+    box-sizing: border-box;
+    padding: 12px 14px;
+    background: #ffffff;
+    border: 1px solid #e3e6ea;
+    border-radius: var(--card-radius);
+}
+
+.hk-panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 12px;
+    margin-bottom: 8px;
+}
+
+.hk-panel h2 {
+    margin: 0;
+    font-size: 20px;
+    color: #0c2340;
+}
+
+.hk-button,
+.hk-chip {
+    font: 600 15px "Titillium Web", sans-serif;
+    color: #006a9e;
+    background: none;
+    border: 1px solid #006a9e;
+    border-radius: 999px;
+    padding: 1px 12px;
+    cursor: pointer;
+}
+
+.hk-button:hover:not(:disabled),
+.hk-chip:hover {
+    color: #ffffff;
+    background: #006a9e;
+}
+
+.hk-button:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.hk-examples {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.hk-chip {
+    font-size: 14px;
+    padding: 0 10px;
+    border-color: #c9d1da;
+    color: #0c2340;
+}
+
+/* Lattice editor */
+#hk-lattice {
+    display: block;
+    width: 100%;
+    height: auto;
+    cursor: pointer;
+    touch-action: none;     /* dragging draws instead of scrolling */
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.hk-grid {
+    fill: none;
+    stroke: #e3e6ea;
+    stroke-width: 0.05;
+}
+
+.hk-sites circle {
+    fill: #c9d1da;
+}
+
+.hk-bonds line {
+    stroke: #3a3a3a;
+    stroke-width: 0.13;
+    stroke-linecap: round;
+}
+
+.hk-lobes circle {
+    fill-opacity: 0.9;
+}
+
+.hk-lobes .pos {
+    fill: #f2a900;
+}
+
+.hk-lobes .neg {
+    fill: #007dba;
+}
+
+.hk-atoms circle {
+    fill: #2a2a2a;
+}
+
+.hk-hover {
+    fill: none;
+    stroke: #006a9e;
+    stroke-width: 0.06;
+    pointer-events: none;
+}
+
+.hk-stats {
+    margin: 6px 0 0;
+    font-size: 16px;
+    color: #4a4a4a;
+}
+
+/* Energy level diagram */
+.hk-charge {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 15px;
+}
+
+.hk-charge .hk-button {
+    width: 26px;
+    padding: 0;
+    line-height: 22px;
+}
+
+#hk-charge-value {
+    min-width: 2ch;
+    text-align: center;
+    font-weight: 600;
+}
+
+#hk-levels {
+    display: block;
+    width: 100%;
+    height: auto;
+    font-family: "Titillium Web", sans-serif;
+}
+
+.hk-axis {
+    fill: none;
+    stroke: #8c8c8c;
+    stroke-width: 1.2;
+}
+
+.hk-axis-label {
+    font-size: 15px;
+    font-style: italic;
+    fill: #4a4a4a;
+}
+
+.hk-tick {
+    stroke: #8c8c8c;
+    stroke-width: 1;
+}
+
+.hk-alpha {
+    stroke: #c9d1da;
+    stroke-width: 1;
+    stroke-dasharray: 4 4;
+}
+
+.hk-tick-label {
+    font-size: 11px;
+    fill: #6c757d;
+}
+
+.hk-level {
+    cursor: pointer;
+    outline: none;
+}
+
+.hk-hit {
+    fill: transparent;
+}
+
+.hk-line {
+    stroke: #0c2340;
+    stroke-width: 3;
+    stroke-linecap: round;
+}
+
+.hk-level:hover .hk-line,
+.hk-level:focus-visible .hk-line {
+    stroke: #006a9e;
+}
+
+.hk-level:focus-visible .hk-hit {
+    fill: rgba(0, 106, 158, 0.12);
+}
+
+.hk-level.selected .hk-line {
+    stroke: #f2a900;
+    stroke-width: 5;
+}
+
+.hk-electron {
+    fill: none;
+    stroke: #c0272d;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.hk-level-label {
+    font-size: 12px;
+    fill: #4a4a4a;
+}
+
+.hk-level-label.selected {
+    font-weight: 600;
+    fill: #0c2340;
+}
+
+/* 3D orbital viewer */
+.hk-orbital-info {
+    font-size: 15px;
+    color: #4a4a4a;
+}
+
+.hk-canvas {
+    position: relative;
+    aspect-ratio: 1;
+    border-radius: var(--card-radius);
+    background: radial-gradient(circle at 50% 45%, #ffffff 0%, #eef2f6 70%);
+    overflow: hidden;
+}
+
+.hk-canvas canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+}
+
+.hk-viewer-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 20px;
+    text-align: center;
+    color: #6c757d;
+}
+
+.hk-viewer-empty[hidden] {
+    display: none;
+}
+
+.hk-iso {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 8px;
+    font-size: 15px;
+    color: #4a4a4a;
+}
+
+.hk-iso input {
+    flex: 1;
+    accent-color: #007dba;
+}
+
+.hk-help {
+    max-width: 85ch;
+    margin: 20px 0 0;
+}
+
+.hk-help summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: #0c2340;
+}
+
+/* Medium screens: editor and levels on top, viewer below */
+@media (max-width: 1100px) {
+    .hk-app {
+        grid-template-columns: minmax(0, 1fr) 290px;
+    }
+
+    .hk-viewer {
+        grid-column: 1 / -1;
+    }
+
+    .hk-canvas {
+        aspect-ratio: 16 / 10;
+    }
+}
+
+/* Phones: one column */
+@media (max-width: 700px) {
+    .hk {
+        padding: 5px 12px 20px;
+    }
+
+    .hk-app {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    #hk-levels {
+        max-width: 300px;
+        margin: 0 auto;
+    }
+
+    .hk-canvas {
+        aspect-ratio: 1;
+    }
+}
