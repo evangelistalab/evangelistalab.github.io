@@ -43,8 +43,9 @@
     <main class="hk">
         <div class="hk-intro">
             <h1>Hückel Playground <span class="hk-tag">Experimental</span></h1>
-            <p>Build a π system by clicking or dragging on the grid. The energy levels update as you draw; click a
-                level to see its molecular orbital in 3D (drag to rotate, scroll to zoom).</p>
+            <p>Build a π system on the grid: pick an atom type, then click or drag to place atoms (clicking an atom
+                of the same type removes it). The energy levels update as you draw; click a level to see its molecular
+                orbital in 3D (drag to rotate, scroll to zoom).</p>
         </div>
 
         <div class="hk-app">
@@ -54,7 +55,16 @@
                     <button type="button" id="hk-clear" class="hk-button">Clear</button>
                 </div>
                 <div id="hk-examples" class="hk-examples" aria-label="Example molecules"></div>
-                <svg id="hk-lattice" role="img" aria-label="Honeycomb grid. Click a point to add or remove a carbon atom."></svg>
+                <div class="hk-toolbar">
+                    <div class="hk-palette-box">
+                        <div id="hk-palette" class="hk-segmented hk-palette" role="group" aria-label="Atom type to place"></div>
+                        <p class="hk-legend"><span class="hk-legend-lp">••</span> in-plane lone pair
+                            <span class="hk-legend-pi">••</span> lone pair in the p orbital (π)</p>
+                    </div>
+                    <div id="hk-view" class="hk-segmented" role="group" aria-label="What the grid shows"></div>
+                </div>
+                <svg id="hk-lattice" role="img" aria-label="Honeycomb grid. Click a point to add, change, or remove an atom."></svg>
+                <p id="hk-view-note" class="hk-view-note"></p>
                 <p id="hk-stats" class="hk-stats" aria-live="polite"></p>
             </section>
 
@@ -69,6 +79,13 @@
                     </div>
                 </div>
                 <svg id="hk-levels"></svg>
+                <div class="hk-export" role="group" aria-label="Export">
+                    <span class="hk-row-label">Export</span>
+                    <button type="button" id="hk-export-matrix" class="hk-chip" title="The Hückel matrix M as a CSV table">Matrix .csv</button>
+                    <button type="button" id="hk-export-results" class="hk-chip" title="Orbitals, charges, and bond orders as CSV tables">Results .csv</button>
+                    <button type="button" id="hk-export-python" class="hk-chip" title="A NumPy script that repeats this calculation">Python .py</button>
+                    <button type="button" id="hk-copy-python" class="hk-chip" title="Copy the NumPy script, e.g. into a notebook">Copy Python</button>
+                </div>
             </section>
 
             <section class="hk-panel hk-viewer" aria-labelledby="hk-orbital-title">
@@ -78,7 +95,7 @@
                 </div>
                 <div class="hk-canvas">
                     <canvas aria-label="3D view of the selected molecular orbital"></canvas>
-                    <p id="hk-viewer-empty" class="hk-viewer-empty" hidden>Place some carbon atoms to see an orbital.</p>
+                    <p id="hk-viewer-empty" class="hk-viewer-empty" hidden>Place some atoms to see an orbital.</p>
                 </div>
                 <label class="hk-iso">Isosurface
                     <input type="range" id="hk-iso" min="0.01" max="0.12" step="0.005" value="0.05">
@@ -88,16 +105,38 @@
 
         <details class="hk-help">
             <summary>How it works</summary>
-            <p>In Hückel theory each carbon contributes one 2p orbital to the π system. All carbons share the same
-                on-site energy α, neighboring carbons interact with the same coupling β, and everything else is
-                neglected. The orbital energies are then E = α + xβ, where the numbers x are the eigenvalues of the
-                molecule's connectivity (adjacency) matrix. Because β is negative, levels with positive x are bonding
-                and lie below α.</p>
+            <p>In Hückel theory each atom contributes one 2p orbital to the π system, and only two kinds of
+                interaction are kept: the energy of an electron on an atom, α, and the coupling between bonded atoms,
+                β. For a hydrocarbon the orbital energies are E = α + xβ, where the numbers x are the eigenvalues of
+                the molecule's connectivity (adjacency) matrix. Because β is negative, levels with positive x are
+                bonding and lie below α.</p>
+            <p>Heteroatoms are included by changing these two parameters: an atom X gets α<sub>X</sub> = α + hβ and
+                a bond C–X gets β<sub>CX</sub> = kβ (a bond X–Y uses k<sub>X</sub>k<sub>Y</sub>). How many π
+                electrons an atom supplies depends on its bonding. Every atom here is sp<sup>2</sup>: its three
+                in-plane directions hold σ bonds and lone pairs, and its p orbital is left for the π system. A
+                nitrogen with two σ bonds keeps its lone pair in the plane and puts one electron in the p orbital;
+                a nitrogen with three σ bonds has no room left in the plane, so its lone pair goes into the p orbital
+                and both electrons join the π system. The palette and the grid draw each atom this way, with the
+                hydrogens it carries. The h and k values are the classic ones of A. Streitwieser, <em>Molecular
+                Orbital Theory for Organic Chemists</em> (1961):</p>
+            <table class="hk-param-table">
+                <thead>
+                    <tr><th></th><th>Atom</th><th>π electrons</th><th>h</th><th>k</th></tr>
+                </thead>
+                <tbody id="hk-params"></tbody>
+            </table>
             <p>Electrons fill the levels from the bottom, two per orbital, spreading out over degenerate levels
-                before pairing (Hund's rule). The circles on the grid show the coefficient of each carbon in the
-                selected orbital: their area is proportional to the coefficient squared, and their color gives its
-                sign. The 3D view builds the same orbital from carbon 2p Slater functions.</p>
-            <p>The page address records the molecule, so you can bookmark or share it.</p>
+                before pairing (Hund's rule). From the occupied orbitals come the charge and bond-order matrix
+                P<sub>ij</sub> = Σ<sub>k</sub> n<sub>k</sub>c<sub>ik</sub>c<sub>jk</sub>: its diagonal is the π
+                population of each atom (the net π charge is the number of electrons the atom supplies minus its
+                population), and its entry for a bonded pair is the π bond order. When a degenerate level is only
+                partly filled, its electrons are shared evenly among its orbitals for these numbers. Every molecule
+                you can draw on this grid is alternant (its atoms split into two sets with bonds only between
+                them), so a neutral hydrocarbon always has zero π charges (the Coulson–Rushbrooke theorem); a
+                heteroatom or a net charge is needed to polarize it.</p>
+            <p>The 3D view builds each orbital from 2p Slater functions on the atoms. The page address records the
+                molecule, so you can bookmark or share it, and the export buttons give the Hückel matrix, the
+                results, or a NumPy script that repeats the calculation.</p>
         </details>
     </main>
     <script src="js/script.js"></script>

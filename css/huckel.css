@@ -82,9 +82,136 @@
 
 .hk-examples {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     gap: 6px;
-    margin-bottom: 8px;
+    margin-bottom: 10px;
+}
+
+.hk-example-row,
+.hk-export {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.hk-row-label {
+    margin-right: 2px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: #6c757d;
+}
+
+.hk-export {
+    margin-top: 8px;
+}
+
+.hk-chip:disabled {
+    opacity: 0.35;
+    cursor: default;
+    color: #0c2340;
+    background: none;
+}
+
+/* Atom palette and grid view: segmented button groups */
+.hk-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px 12px;
+    margin-bottom: 6px;
+}
+
+.hk-segmented {
+    display: inline-flex;
+    flex-wrap: wrap;
+    border: 1px solid #c9d1da;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.hk-segmented button {
+    font: 600 14px "Titillium Web", sans-serif;
+    color: #0c2340;
+    background: #ffffff;
+    border: 0;
+    border-right: 1px solid #e3e6ea;
+    padding: 3px 10px;
+    cursor: pointer;
+}
+
+.hk-segmented button:last-child {
+    border-right: 0;
+}
+
+.hk-segmented button:hover {
+    background: #eef2f6;
+}
+
+.hk-segmented button[aria-pressed="true"] {
+    color: #ffffff;
+    background: #0c2340;
+}
+
+.hk-palette button {
+    padding: 2px 3px;
+    line-height: 0;
+}
+
+/* The icons are dark, so mark the chosen atom with a light fill and outline */
+.hk-palette button[aria-pressed="true"] {
+    background: #d6e9f5;
+    box-shadow: inset 0 0 0 2px #007dba;
+}
+
+.hk-icon {
+    width: 40px;
+    height: 40px;
+}
+
+.hk-palette-box {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.hk-legend {
+    margin: 0;
+    font-size: 13px;
+    color: #6c757d;
+}
+
+.hk-legend-lp,
+.hk-legend-pi {
+    font-weight: 700;
+    letter-spacing: -0.1em;
+    color: #0c2340;
+}
+
+.hk-legend-pi {
+    margin-left: 8px;
+    color: #c0272d;
+}
+
+.hk-example {
+    font-size: 14px;
+    color: #6c757d;
+}
+
+.hk-param-table {
+    border-collapse: collapse;
+    margin: 4px 0 12px;
+    font-size: 16px;
+}
+
+.hk-param-table th,
+.hk-param-table td {
+    padding: 3px 14px 3px 0;
+    vertical-align: middle;
+    text-align: left;
+    border-bottom: 1px solid #e3e6ea;
 }
 
 .hk-chip {
@@ -117,24 +244,104 @@
 
 .hk-bonds line {
     stroke: #3a3a3a;
-    stroke-width: 0.13;
     stroke-linecap: round;
 }
 
-.hk-lobes circle {
+.hk-overlay circle {
     fill-opacity: 0.9;
 }
 
-.hk-lobes .pos {
+.hk-overlay .pos {
     fill: #f2a900;
 }
 
-.hk-lobes .neg {
+.hk-overlay .neg {
     fill: #007dba;
 }
 
-.hk-atoms circle {
-    fill: #2a2a2a;
+/* Net charges: red for excess electrons, purple for a deficit */
+.hk-overlay .qneg {
+    fill: #c0272d;
+    fill-opacity: 0.35;
+}
+
+.hk-overlay .qpos {
+    fill: #6a4c93;
+    fill-opacity: 0.35;
+}
+
+/* Element colors, shared by the grid, the palette icons, and the parameter table */
+circle.el-C { fill: #2a2a2a; }
+circle.el-N { fill: #3050f8; }
+circle.el-O { fill: #d62828; }
+circle.el-B { fill: #e8a0a0; }
+circle.el-F { fill: #4caf50; }
+
+#hk-lattice text,
+.hk-icon text {
+    font-family: "Titillium Web", sans-serif;
+    pointer-events: none;
+}
+
+/* Lewis structures: hydrogens, bond stubs, lone pairs */
+.hk-stub {
+    stroke: #3a3a3a;
+    stroke-width: 0.09;
+    stroke-linecap: round;
+}
+
+.hk-h {
+    font-size: 0.34px;
+    font-weight: 600;
+    fill: #4a4a4a;
+}
+
+.hk-lone-pair {
+    fill: #0c2340;
+}
+
+.hk-pi-pair {
+    fill: #c0272d;
+}
+
+.hk-overbonded {
+    fill: none;
+    stroke: #c0272d;
+    stroke-width: 0.05;
+    stroke-dasharray: 0.1 0.07;
+}
+
+.hk-el-label,
+.hk-number {
+    font-size: 0.32px;
+    font-weight: 700;
+    fill: #ffffff;
+}
+
+.hk-el-label.el-B,
+.hk-number.el-B {
+    fill: #0c2340;
+}
+
+.hk-number {
+    font-size: 0.32px;
+}
+
+/* Charge and bond-order values, with a white halo so they read over bonds */
+.hk-value {
+    font-size: 0.3px;
+    font-weight: 600;
+    fill: #0c2340;
+    stroke: #ffffff;
+    stroke-width: 0.09px;
+    paint-order: stroke;
+}
+
+.hk-view-note {
+    min-height: 1.4em;
+    margin: 4px 0 0;
+    font-size: 14px;
+    color: #6c757d;
 }
 
 .hk-hover {
@@ -145,7 +352,7 @@
 }
 
 .hk-stats {
-    margin: 6px 0 0;
+    margin: 2px 0 0;
     font-size: 16px;
     color: #4a4a4a;
 }
