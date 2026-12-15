@@ -706,6 +706,44 @@ main .pub-title:hover {
     color: #4a4a4a;
 }
 
+/* Teaching page: section headings aligned with the course cards */
+.teaching-section {
+    box-sizing: border-box;
+    width: 90%;
+    max-width: 960px;
+    margin: 10px auto 12px;
+    padding: 0 4px;
+    font-size: 26px;
+    color: #0c2340;
+}
+
+/* Course card with a thumbnail, for the interactive tools */
+.app-card {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+    padding: 15px 20px;
+
+    h2 {
+        margin-top: 0;
+    }
+
+    h2 a {
+        color: inherit;
+    }
+}
+
+.app-thumb {
+    flex: none;
+}
+
+.app-thumb img {
+    display: block;
+    width: 160px;
+    height: 160px;
+    border-radius: var(--card-radius);
+}
+
 .research_body {
     display: block;
     flex-basis: 70%;
@@ -923,6 +961,10 @@ main .pub-title:hover {
 
     .alumni-table {
         padding: 20px 0;
+    }
+
+    .app-card {
+        flex-direction: column;
     }
 
     .hero {
