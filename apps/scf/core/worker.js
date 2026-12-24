@@ -3,6 +3,7 @@
 // calculation by terminating the worker, which also ends its helpers.
 
 import { Clock, addTimes } from './clock.js';
+import { axialTensors } from './dichroism.js';
 import { excitedStates } from './excited.js';
 import { evaluateField, fieldsOf } from './fields.js';
 import { nuclearGradient } from './gradient.js';
@@ -14,6 +15,7 @@ import { optimizeGeometry } from './optimize.js';
 import { potentialGrid } from './potential.js';
 import { principal, properties } from './properties.js';
 import { runSCF } from './scf.js';
+import { isChiral } from './structure.js';
 import { kindOfPoint, normalModes } from './vibrations.js';
 
 const TIGHT = { tolerance: 1e-6 };      // for what depends on the response of the orbitals
@@ -83,8 +85,9 @@ async function calculate(input, report) {
     const unready = { error: 'This needs a converged calculation.' };
     if (input.vibrations) {
         result.vibrations = !ready ? unready : await attempt('hessian', async calc => {
-            const { hess, dipoles, polarizability } = await nuclearHessian(calc, report);
-            return { modes: normalModes(result.atoms, hess, dipoles), polarizability: { tensor: polarizability, principal: principal(polarizability) } };
+            const { hess, dipoles, polarizability, vectors } = await nuclearHessian(calc, report);
+            const axial = isChiral(result.atoms) ? await axialTensors(calc, vectors, report) : null;
+            return { modes: normalModes(result.atoms, hess, dipoles, axial), polarizability: { tensor: polarizability, principal: principal(polarizability) } };
         });
     }
     if (input.excited) {

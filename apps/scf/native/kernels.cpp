@@ -10,3 +10,4 @@
 #include "properties.hpp"       // moments, potentials and magnetic fields
 #include "grid.hpp"             // functions and densities at points in space
 #include "functionals.hpp"      // exchange and correlation
+#include "nonlocal.hpp"         // correlation between distant points

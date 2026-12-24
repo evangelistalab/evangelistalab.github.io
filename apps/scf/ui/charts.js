@@ -24,7 +24,7 @@ function frame({ width, height }, [left, right, top, bottom], xs, ys) {
     const x = v => left + (width - left - right) * (v - xs[0]) / (xs[1] - xs[0]);
     const y = v => height - bottom - (height - top - bottom) * (v - ys[0]) / (ys[1] - ys[0]);
     return {
-        parts, add, x, y,
+        parts, add, x, y, left, right: width - right,
         tickX(v, text, { line = true, anchor = 'middle' } = {}) {
             if (line) add('line', { x1: x(v), x2: x(v), y1: y(ys[0]), y2: y(ys[1]), class: 'qc-gridline' });
             add('text', { x: x(v), y: height - bottom + 16, 'text-anchor': anchor, class: 'qc-tick' }, text);
@@ -37,8 +37,8 @@ function frame({ width, height }, [left, right, top, bottom], xs, ys) {
         curve: (points, name) => add('polyline', { points: points.map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(' '), class: `qc-curve ${name}` }),
         // A line of a spectrum, with what to do on events on it or close to it
         stick(at, to, title, events, attributes = {}) {
-            const ends = { x1: x(at), x2: x(at), y1: y(ys[0]), y2: y(to) };
-            const group = svg('g', { class: 'qc-stick', ...attributes }, svg('title', {}, title), svg('line', ends), svg('line', { ...ends, y2: y(ys[1]), class: 'qc-near' }));
+            const ends = { x1: x(at), x2: x(at), y1: y(0), y2: y(to) };
+            const group = svg('g', { class: 'qc-stick', ...attributes }, svg('title', {}, title), svg('line', ends), svg('line', { ...ends, y1: y(ys[0]), y2: y(ys[1]), class: 'qc-near' }));
             for (const [type, act] of Object.entries(events)) group.addEventListener(type, act);
             parts.push(group);
         },
@@ -81,22 +81,41 @@ export function drawConvergence(node, label, data) {
     });
 }
 
-// Infrared spectrum of normal modes: a stick for each, under a sum of Lorentzian lines
-export function drawInfrared(node, modes, pick) {
-    const HALF_WIDTH = 12;
-    const lines = modes.map((m, k) => ({ at: m.frequency, height: m.intensity, k })).filter(l => l.at > 0);
-    const end = Math.max(4000, 500 * Math.ceil(Math.max(0, ...lines.map(l => l.at + 100)) / 500));
-    const curve = sample([0, end], v => lines.reduce((s, l) => s + l.height / (1 + ((v - l.at) / HALF_WIDTH) ** 2), 0));
-    const top = Math.max(1e-3, ...curve.map(c => c[1]), ...lines.map(l => l.height)) * 1.05;
+// The range of the vertical axis for some values and zero, up to at least smallest; with
+// dichroism, also below zero
+function rangeOf(values, smallest, dichroism) {
+    return [dichroism ? Math.min(-smallest, ...values) : 0, Math.max(smallest, ...values)].map(v => 1.05 * v);
+}
+
+// Numbers and a unit on the vertical axis, and a line at zero if it goes on below
+function addValues(f, [bottom, top], text) {
+    for (const v of ticks([bottom, top], 5)) f.tickY(v, (v || 0).toLocaleString('en-US').replace('-', '−'));
+    if (bottom < 0) f.add('line', { x1: f.left, x2: f.right, y1: f.y(0), y2: f.y(0), class: 'qc-zero' });
+    f.add('text', { x: 2, y: 13, class: 'qc-axis-label' }, text);
+}
+
+// Height of a stick, not too small to pick it
+const visible = (height, [bottom, top]) => (height < 0 ? -1 : 1) * Math.max(Math.abs(height), 0.015 * (top - bottom));
+
+// Infrared spectrum of normal modes, with a Lorentzian line for each: absorption, as ε, or with
+// dichroism the difference Δε between left and right circularly polarized light. lines: [{ at
+// (cm⁻¹), strength, key, title }], with intensities in km/mol, or rotatory strengths in 10⁻⁴⁴
+// esu² cm². width: full width at half maximum in cm⁻¹; range: what to show, or null for all
+export function drawInfrared(node, lines, { width, range, dichroism }, pick) {
+    const [low, high] = range ?? [0, Math.max(4000, 500 * Math.ceil(Math.max(0, ...lines.map(l => l.at + 100)) / 500))];
+    // Areas in L mol⁻¹ cm⁻², or in thousandths of that
+    const sticks = lines.map(l => ({ ...l, height: (dichroism ? 4.3545e-3 * l.at : 43.4294) * l.strength / (Math.PI * width / 2) }));
+    const curve = sample([low, high], v => sticks.reduce((s, l) => s + l.height / (1 + ((v - l.at) / (width / 2)) ** 2), 0), 2500);
+    const shown = sticks.filter(l => l.at >= low && l.at <= high);
+    const values = rangeOf([...curve.map(c => c[1]), ...shown.map(l => l.height)], 0.01, dichroism);
     draw(node, size => {
         // High wavenumbers on the left, as usual
-        const f = frame(size, [8, 8, 10, 40], [end, 0], [0, top]);
-        for (let v = 0; v <= end; v += 500) f.tickX(v, v, { anchor: v === 0 ? 'end' : v === end ? 'start' : 'middle' });
+        const f = frame(size, [52, 12, 24, 40], [high, low], values);
+        addValues(f, values, dichroism ? 'Δε (10⁻³ L mol⁻¹ cm⁻¹)' : 'ε (L mol⁻¹ cm⁻¹)');
+        for (const v of ticks([low, high], size.width / 70)) f.tickX(v, v);
         f.labelX('Wavenumber (cm⁻¹)');
         f.curve(curve, 'qc-absorption');
-        for (const { at, height, k } of lines) {
-            f.choice(at, Math.max(height, 0.02 * top), `mode-${k}`, `Mode ${k + 1}: ${fixed(at, 1)} cm⁻¹, ${fixed(height, 1)} km/mol`, pick);
-        }
+        for (const l of shown) f.choice(l.at, visible(l.height, values), l.key, l.title, pick);
         return f.parts;
     });
 }
@@ -112,11 +131,13 @@ function colorOf(nm) {
     return `rgb(${a.map((v, q) => Math.round(v + (b[q] - v) * (nm - w0) / (w1 - w0))).join()})`;
 }
 
-// Absorption spectrum of excited states, lines: [{ energy in Eh, strength, key, title }],
-// as the molar extinction coefficient ε. Each line is a Gaussian in the energy, with an
-// area of f. width: full width at half maximum in eV; unit: 'nm' or 'eV'; end: energy of
-// the highest state computed, beyond which the spectrum is not complete
-export function drawAbsorption(node, lines, { width, unit, end }, pick) {
+// Spectrum of excited states, lines: [{ energy in Eh, strength, key, title }]: absorption, as
+// the molar extinction coefficient ε, for the strength f; or with dichroism, the difference
+// Δε between left and right circularly polarized light. That is the same with four times the
+// rotatory strength in place of the dipole strength, so with 8/3 ω R for f. Each line is a
+// Gaussian in the energy. width: full width at half maximum in eV; unit: 'nm' or 'eV'; end:
+// energy of the highest state computed, beyond which the spectrum is not complete
+export function drawElectronic(node, lines, { width, unit, end, dichroism }, pick) {
     const sigma = width / (2 * Math.sqrt(Math.LN2)) * CM / EV;              // half width at 1/e, in cm⁻¹
     const convert = v => (unit === 'nm' ? NM_EV / v : v);                   // either way
     const sticks = lines.map(l => ({ ...l, at: l.energy * EV, height: 1.3062974e8 * l.strength / sigma }));
@@ -126,24 +147,26 @@ export function drawAbsorption(node, lines, { width, unit, end }, pick) {
     const low = Math.max(0.8 * Math.min(...sticks.map(l => l.at)), unit === 'nm' ? 0.1 * high : 0);
     const range = [low, high].map(convert).sort((a, b) => a - b);
     const curve = sample(range, v => sticks.reduce((s, l) => s + l.height * Math.exp(-(((convert(v) - l.at) * CM / EV / sigma) ** 2)), 0));
-    const top = Math.max(1, ...curve.map(c => c[1])) * 1.05;
+    // Lines with opposite signs can cancel, and be higher than the curve
+    const shown = sticks.filter(l => l.at > low);
+    const values = rangeOf([...curve.map(c => c[1]), ...shown.map(l => l.height)], dichroism ? 0.1 : 1, dichroism);
     draw(node, size => {
-        const f = frame(size, [58, 12, 24, 48], range, [0, top]);
+        const f = frame(size, [58, 12, 24, 48], range, values);
+        const [bottom, top] = values.map(f.y);
         const strip = (from, to, y, height, more, ...children) => {
             const [a, b] = [f.x(convert(from)), f.x(convert(to))].sort((p, q) => p - q);
             f.add('rect', { x: a, width: b - a, y, height, ...more }, ...children);
         };
-        strip(last, high, f.y(top), f.y(0) - f.y(top), { class: 'qc-beyond' }, svg('title', {}, 'Beyond the highest state computed'));
-        for (const v of ticks([0, top], 5)) f.tickY(v, v.toLocaleString('en-US'));
+        strip(last, high, top, bottom - top, { class: 'qc-beyond' }, svg('title', {}, 'Beyond the highest state computed'));
+        addValues(f, values, `${dichroism ? 'Δε' : 'ε'} (L mol⁻¹ cm⁻¹)`);
         for (const v of ticks(range, size.width / 70)) f.tickX(v, +v.toFixed(3));
         f.labelX(unit === 'nm' ? 'Wavelength (nm)' : 'Energy (eV)');
-        f.add('text', { x: 2, y: 13, class: 'qc-axis-label' }, 'ε (L mol⁻¹ cm⁻¹)');
         for (let nm = 380; nm < 750; nm += 5) {
             const [from, to] = [NM_EV / (nm + 5), NM_EV / nm];
-            if (from >= low && to <= high) strip(from, to, f.y(0), 5, { fill: colorOf(nm + 2.5), stroke: colorOf(nm + 2.5) });
+            if (from >= low && to <= high) strip(from, to, bottom, 5, { fill: colorOf(nm + 2.5), stroke: colorOf(nm + 2.5) });
         }
         f.curve(curve, 'qc-absorption');
-        for (const l of sticks) if (l.at > low) f.choice(convert(l.at), Math.max(l.height, 0.015 * top), l.key, l.title, pick);
+        for (const l of shown) f.choice(convert(l.at), visible(l.height, values), l.key, l.title, pick);
         return f.parts;
     });
 }

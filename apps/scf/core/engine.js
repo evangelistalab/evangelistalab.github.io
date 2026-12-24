@@ -10,22 +10,13 @@
 // engine-response.js and engine-derivatives.js add what follows an SCF calculation.
 
 import { loadMolecule, makeBasis, makeFitting } from './basis.js';
+import { toFitted } from './fit.js';
 import { METHODS } from './functionals.js';
 import { evaluateBlock, makeGrid, reach } from './grid.js';
 import { alloc64, f64, kernels, put64, read, scoped, zeros64 } from './native.js';
 import { balance, cut, slice } from './share.js';
 
 const MAX_GRID_MEMORY = 1.6e9;          // bytes for basis functions kept on the grid, in all parts
-
-// L of the metric (P|Q) = L Lᵀ of the loaded molecule
-export function metricFactor(naux) {
-    return scoped(() => {
-        const M = alloc64(naux * naux);
-        kernels.metric(M);
-        if (!kernels.cholesky(naux, M)) throw new Error('The fitting metric is singular. Are two atoms on top of each other?');
-        return read(M, naux * naux);
-    });
-}
 
 // Rows of a matrix with no columns for the functions of a block, for the kernels
 export function rowsOf({ O, no }, index) {
@@ -46,8 +37,9 @@ export class Engine {
         this.atoms = atoms;
         this.basis = makeBasis(atoms, set);
         this.aux = makeFitting(atoms, fitting);
+        this.method = null;                             // only with a functional
         this.grid = null;
-        this.gga = 0;
+        this.nonlocal = null;
         this.components = 1;
         this.responseGrids = {};
         this.responseMemory = null;
@@ -62,6 +54,7 @@ export class Engine {
         const [first, last] = slice(this.aux.n, this.part, this.parts);
         this.nq = last - first;
         this.B = alloc64(n * (n + 1) / 2 * this.nq);
+        this.weights = alloc64(this.nq);
         return this.blocks(6, kernels.oneElectron);
     }
 
@@ -129,11 +122,12 @@ export class Engine {
         });
     }
 
-    // Turn them into B = L⁻¹ (P|μν), and cut them into a piece for every engine
-    fit({ L }) {
+    // Turn them into B, and cut them into a piece for every engine. fit: from makeFit
+    fit({ fit }) {
         const naux = this.aux.n;
         const nr = this.rows.length;
-        scoped(() => kernels.forward(nr, naux, put64(L), this.raw));
+        f64(this.weights, this.nq).set(fit.weights.subarray(...slice(naux, this.part, this.parts)));
+        toFitted(fit, nr, this.raw);
         const pieces = cut(f64(this.raw, nr * naux), naux, this.parts);
         kernels.release(this.mark);
         return { rows: Int32Array.from(this.rows), pieces };
@@ -150,7 +144,7 @@ export class Engine {
     }
 
     // Contributions to J (packed) of the density D, from packDensity, and to K of each
-    // O Oᵀ. In single precision, K takes half the time.
+    // O Oᵀ, with its weights. In single precision, K takes half the time.
     coulombExchange({ D, Os, single = false }) {
         const { n } = this.basis;
         const { nq } = this;
@@ -162,7 +156,7 @@ export class Engine {
         });
         const Ks = Os.map(({ O, no }) => scoped(() => {
             const K = zeros64(n * n);
-            if (no) kernels.exchange(single ? 1 : 0, n, no, nq, this.B, put64(O), K);
+            if (no) kernels.exchange(single ? 1 : 0, n, no, nq, this.B, this.weights, put64(O), K);
             return read(K, n * n);
         }));
         return { J, Ks };
@@ -178,8 +172,7 @@ export class Engine {
     // Returns the number of points in this part
     makeGrid({ method, level }) {
         this.method = METHODS[method];
-        this.gga = this.method.gga ? 1 : 0;
-        this.components = this.gga ? 4 : 1;             // the density, and its gradient
+        this.components = this.method.tau ? 5 : 4;      // the density, its gradient, and that of the kinetic energy
         const { grid, total } = this.blocksOf(level);
         this.grid = grid;
         this.responseGrids[level] = grid;
@@ -189,37 +182,54 @@ export class Engine {
     // The blocks of this part of a grid, with the functions that reach them, and the
     // number of points
     blocksOf(level) {
-        const { blocks, total } = makeGrid(this.atoms, level, this.part, this.parts);
+        const { blocks, total } = makeGrid(this.atoms, level, { accuracy: this.method?.grid, part: this.part, parts: this.parts });
         const grid = blocks.map(block => ({ ...block, ...reach(this.atoms, this.basis, block.range) })).filter(b => b.index.length);
         let memory = 0;
         for (const block of grid) {
-            memory += 8 * block.n * block.index.length * this.components;
+            memory += 8 * block.n * block.index.length * 4;
             // Beyond this, evaluate the functions whenever they are needed
-            if (memory < MAX_GRID_MEMORY / this.parts) block.phi = evaluateBlock(block, this.gga);
+            if (memory < MAX_GRID_MEMORY / this.parts) block.phi = evaluateBlock(block, 1);
         }
         return { grid, total };
     }
 
-    // use(block, phi) for every block of a grid, with the functions in kernel memory and
-    // derivatives of them beyond those that the functional needs
+    // use(block, phi) for every block of a grid, with the functions and their gradients in
+    // kernel memory, and more orders of derivatives
     eachBlock(use, { more = 0, grid = this.grid } = {}) {
         for (const block of grid ?? []) {
-            scoped(() => use(block, (more === 0 && block.phi) || evaluateBlock(block, this.gga + more)));
+            scoped(() => use(block, (more === 0 && block.phi) || evaluateBlock(block, 1 + more)));
         }
     }
 
     // Densities rho of the orbitals of each spin on a block, from their rows o[spin],
-    // the weighted derivatives f of the energy with respect to ρ and ∇ρ (both spins ×
+    // the weighted derivatives f of the energy with respect to them (both spins ×
     // components × points, in kernel memory), and the energy and number of electrons
     potentialOnBlock(block, phi, o, Os) {
         const { n: np, index } = block;
         const size = np * this.components;
         const [rho, f] = [alloc64(Os.length * size), alloc64(Os.length * size)];
         const sums = zeros64(2);
-        Os.forEach(({ no }, s) => kernels.density(index.length, np, no, o[s], phi, this.gga, rho + 8 * s * size));
-        kernels.functional(np, put64(this.method.terms), this.gga, Os.length, block.w, rho, f, sums);
+        Os.forEach(({ no }, s) => kernels.density(index.length, np, no, o[s], phi, this.components, rho + 8 * s * size));
+        kernels.functional(np, put64(this.method.terms), this.components, Os.length, block.w, rho, f, sums);
         const [energy, electrons] = read(sums, 2);
         return { rho, f, size, energy, electrons };
+    }
+
+    // Values of orbitals with coefficients C (nf × no) and their gradients, from those of
+    // the functions phi: 4 × no × points, in kernel memory
+    orbitalValues(nf, np, no, C, phi) {
+        const psi = zeros64(4 * no * np);
+        for (let c = 0; c < 4 && no; c++) kernels.gemm(no, nf, np, 1, C, 1, no, phi + 8 * c * nf * np, np, 1, psi + 8 * c * no * np, np);
+        return psi;
+    }
+
+    // Add a matrix v between the functions index, in kernel memory, to V, n × n
+    addBlock(v, index, V) {
+        const from = f64(v, index.length ** 2);
+        for (let i = 0, at = 0; i < index.length; i++) {
+            const row = index[i] * this.basis.n;
+            for (let j = 0; j < index.length; j++, at++) V[row + index[j]] += from[at];
+        }
     }
 
     // Exchange–correlation energy, electrons, and half of a potential matrix for each
@@ -236,12 +246,8 @@ export class Engine {
             electrons += xc.electrons;
             Vs.forEach((V, s) => {
                 const v = zeros64(nf * nf);
-                kernels.potentialMatrix(single ? 1 : 0, nf, np, phi, this.gga, xc.f + 8 * s * xc.size, v);
-                const from = f64(v, nf * nf);
-                for (let i = 0, at = 0; i < nf; i++) {
-                    const row = index[i] * n;
-                    for (let j = 0; j < nf; j++, at++) V[row + index[j]] += from[at];
-                }
+                kernels.potentialMatrix(single ? 1 : 0, nf, np, phi, this.components, xc.f + 8 * s * xc.size, v);
+                this.addBlock(v, index, V);
             });
         });
         return { energy, electrons, Vs };

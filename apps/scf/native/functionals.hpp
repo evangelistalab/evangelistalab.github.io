@@ -1,44 +1,56 @@
-// Exchange-correlation functionals, spin-polarized, with first derivatives by hand
-// and second derivatives from the same code run on dual numbers.
+// Exchange-correlation functionals, spin-polarized. The variables are the densities rho_a
+// and rho_b, their gradients in s_st = grad rho_s . grad rho_t, and the kinetic energy
+// densities tau_s = 1/2 sum_i |grad psi_i|^2.
 //
-// Every piece adds its energy density and derivatives, times a weight, to o:
-// de/d(rho_a), de/d(rho_b), de/d(s_aa), de/d(s_ab), de/d(s_bb), where
-// s_st = grad rho_s . grad rho_t.
+// Every piece adds its energy density and derivatives by these variables, times a weight,
+// to o. The older ones have first derivatives by hand, and the others from dual numbers.
+// Second derivatives come from running the same code on dual numbers.
 
 static const double TINY = 1e-14;
+static const int VARIABLES = 7;                     // rho_a, rho_b, s_aa, s_ab, s_bb, tau_a, tau_b
 
-// A number with its derivatives by the five variables
-struct Dual {
-    double v, d[5];
+// A number with its derivatives by N variables. T can itself be such a number.
+template <class T, int N> struct Dual {
+    T v, d[N];
     Dual() {}
-    Dual(double x) : v(x), d{0, 0, 0, 0, 0} {}
+    Dual(double x) : v(x) { for (int i = 0; i < N; i++) d[i] = T(0.0); }
 };
-static inline Dual chain(const Dual &a, double v, double dv) { Dual r; r.v = v; for (int i = 0; i < 5; i++) r.d[i] = dv * a.d[i]; return r; }
-static inline Dual operator+(const Dual &a, const Dual &b) { Dual r; r.v = a.v + b.v; for (int i = 0; i < 5; i++) r.d[i] = a.d[i] + b.d[i]; return r; }
-static inline Dual operator-(const Dual &a, const Dual &b) { Dual r; r.v = a.v - b.v; for (int i = 0; i < 5; i++) r.d[i] = a.d[i] - b.d[i]; return r; }
-static inline Dual operator-(const Dual &a) { return chain(a, -a.v, -1); }
-static inline Dual operator*(const Dual &a, const Dual &b) { Dual r; r.v = a.v * b.v; for (int i = 0; i < 5; i++) r.d[i] = a.d[i] * b.v + a.v * b.d[i]; return r; }
-static inline Dual operator/(const Dual &a, const Dual &b) { Dual r; double q = 1 / b.v; r.v = a.v * q; for (int i = 0; i < 5; i++) r.d[i] = (a.d[i] - r.v * b.d[i]) * q; return r; }
-#define MIXED(op) static inline Dual operator op(const Dual &a, double b) { return a op Dual(b); } static inline Dual operator op(double a, const Dual &b) { return Dual(a) op b; }
-MIXED(+) MIXED(-) MIXED(/)
-static inline Dual operator*(const Dual &a, double b) { return chain(a, a.v * b, b); }
-static inline Dual operator*(double a, const Dual &b) { return chain(b, a * b.v, a); }
-static inline Dual sqrt(const Dual &a) { double s = ::sqrt(a.v); return chain(a, s, s > 0 ? 0.5 / s : 0); }
-static inline Dual cbrt(const Dual &a) { double s = ::cbrt(a.v); return chain(a, s, s != 0 ? 1 / (3 * s * s) : 0); }
-static inline Dual exp(const Dual &a) { double s = ::exp(a.v); return chain(a, s, s); }
-static inline Dual log(const Dual &a) { return chain(a, ::log(a.v), 1 / a.v); }
-static inline Dual atan(const Dual &a) { return chain(a, ::atan(a.v), 1 / (1 + a.v * a.v)); }
-static inline Dual asinh(const Dual &a) { return chain(a, ::asinh(a.v), 1 / ::sqrt(1 + a.v * a.v)); }
+#define DUAL template <class T, int N> static inline Dual<T, N>
+#define EACH(of) Dual<T, N> r; for (int i = 0; i < N; i++) r.d[i] = of
+DUAL chain(const Dual<T, N> &a, const T &v, const T &dv) { EACH(dv * a.d[i]); r.v = v; return r; }
+DUAL operator+(const Dual<T, N> &a, const Dual<T, N> &b) { EACH(a.d[i] + b.d[i]); r.v = a.v + b.v; return r; }
+DUAL operator-(const Dual<T, N> &a, const Dual<T, N> &b) { EACH(a.d[i] - b.d[i]); r.v = a.v - b.v; return r; }
+DUAL operator-(const Dual<T, N> &a) { EACH(-a.d[i]); r.v = -a.v; return r; }
+DUAL operator*(const Dual<T, N> &a, const Dual<T, N> &b) { EACH(a.d[i] * b.v + a.v * b.d[i]); r.v = a.v * b.v; return r; }
+DUAL operator/(const Dual<T, N> &a, const Dual<T, N> &b) { T q = 1 / b.v, v = a.v * q; EACH((a.d[i] - v * b.d[i]) * q); r.v = v; return r; }
+DUAL operator+(const Dual<T, N> &a, double b) { Dual<T, N> r = a; r.v = a.v + b; return r; }
+DUAL operator-(const Dual<T, N> &a, double b) { Dual<T, N> r = a; r.v = a.v - b; return r; }
+DUAL operator*(const Dual<T, N> &a, double b) { EACH(a.d[i] * b); r.v = a.v * b; return r; }
+DUAL operator/(const Dual<T, N> &a, double b) { return a * (1 / b); }
+DUAL operator+(double a, const Dual<T, N> &b) { return b + a; }
+DUAL operator-(double a, const Dual<T, N> &b) { return -b + a; }
+DUAL operator*(double a, const Dual<T, N> &b) { return b * a; }
+DUAL operator/(double a, const Dual<T, N> &b) { T v = a / b.v; return chain(b, v, -(v / b.v)); }
+#undef EACH
 static inline double value(double a) { return a; }
-static inline double value(const Dual &a) { return a.v; }
+template <class T, int N> static inline double value(const Dual<T, N> &a) { return value(a.v); }
+DUAL sqrt(const Dual<T, N> &a) { T s = sqrt(a.v); return chain(a, s, value(s) > 0 ? 0.5 / s : T(0.0)); }
+DUAL cbrt(const Dual<T, N> &a) { T s = cbrt(a.v); return chain(a, s, value(s) != 0 ? 1 / (3 * s * s) : T(0.0)); }
+DUAL exp(const Dual<T, N> &a) { T s = exp(a.v); return chain(a, s, s); }
+DUAL log(const Dual<T, N> &a) { return chain(a, log(a.v), 1 / a.v); }
+DUAL atan(const Dual<T, N> &a) { return chain(a, atan(a.v), 1 / (1 + a.v * a.v)); }
+DUAL asinh(const Dual<T, N> &a) { return chain(a, asinh(a.v), 1 / sqrt(1 + a.v * a.v)); }
+DUAL erf(const Dual<T, N> &a) { return chain(a, erf(a.v), 2 / ::sqrt(PI) * exp(-(a.v * a.v))); }
+#undef DUAL
+template <int N, class T> static inline Dual<T, N> variable(const T &x, int k) { Dual<T, N> r(0.0); r.v = x; r.d[k] = T(1.0); return r; }
 
 template <class T> static inline T pow2(const T &x) { return x * x; }
 template <class T> static inline T pow3(const T &x) { return x * x * x; }
 template <class T> static inline T pow4(const T &x) { return pow2(x * x); }
 template <class T> static inline T atLeast(const T &x, double m) { return value(x) > m ? x : T(m); }
 
-template <class T> struct In { T ra, rb, saa, sab, sbb; };
-template <class T> struct Out { T e, va, vb, saa, sab, sbb; };
+template <class T> struct In { T ra, rb, saa, sab, sbb, ta, tb; };
+template <class T> struct Out { T e, va, vb, saa, sab, sbb, ta, tb; };
 
 static const double T43 = 2 * ::cbrt(2.0) - 2;
 static const double FZZ = 8 / (9 * T43);            // f''(0)
@@ -131,6 +143,14 @@ template <class T> static Local<T> pw92(const T &rs, const T &z) {
         pwFit(rs, 0.01554535, 0.20548, 14.1189, 6.1977, 3.3662, 0.62517), Electron<T>{-a.e, -a.d}, z);
 }
 
+// The same with constants rounded as in the paper, which the functionals that go back to
+// B97 use: energy per electron, and for electrons of one spin only
+template <class T> static T pw92Same(const T &rs) { return pwFit(rs, 0.015545, 0.20548, 14.1189, 6.1977, 3.3662, 0.62517).e; }
+template <class T> static T pw92Rounded(const T &rs, const T &z) {
+    Electron<T> a = pwFit(rs, 0.016887, 0.11125, 10.357, 3.6231, 0.88026, 0.49671);
+    return interpolate(pwFit(rs, 0.031091, 0.21370, 7.5957, 3.5876, 1.6382, 0.49294), Electron<T>{pw92Same(rs), T(0)}, Electron<T>{-a.e, -a.d}, z).e;
+}
+
 static const double RS = ::cbrt(3 / (4 * PI));
 template <class T, class F> static void local(double w, const In<T> &i, Out<T> &o, F eps) {
     T r = i.ra + i.rb, z = (i.ra - i.rb) / r, rs = RS / cbrt(r);
@@ -143,12 +163,17 @@ template <class T, class F> static void local(double w, const In<T> &i, Out<T> &
 
 // ---------------------------------------------------------------- gradient-corrected correlation
 
+// A polarization of all electrons, where some derivatives diverge, slightly reduced
+template <class T> static T notQuite(const T &z) {
+    const double most = 1 - 1e-12;
+    return value(z) > most ? T(most) : value(z) < -most ? T(-most) : z;
+}
+
 template <class T> static void pbeC(double w, const In<T> &i, Out<T> &o) {
     const double beta = 0.06672455060314922;
     static const double gamma = (1 - ::log(2.0)) / (PI * PI), b = beta / gamma;
     T r = i.ra + i.rb, z = (i.ra - i.rb) / r, rs = RS / cbrt(r);
-    if (value(z) > 1 - 1e-12) z = T(1 - 1e-12);
-    if (value(z) < -1 + 1e-12) z = T(-1 + 1e-12);
+    z = notQuite(z);
     Local<T> l = pw92(rs, z);
     T c1 = cbrt(1 + z), c2 = cbrt(1 - z), phi = (c1 * c1 + c2 * c2) / 2, dphi = (1 / c1 - 1 / c2) / 3;
     T g3 = gamma * pow3(phi), uSigma = PI / (16 * phi * phi * cbrt(3 * PI * PI * r) * r * r);
@@ -206,41 +231,162 @@ template <class T> static void lyp(double w, const In<T> &i, Out<T> &o) {
     o.sab = o.sab + c * 2 * both;
 }
 
+// ---------------------------------------------------------------- pieces given by their energy alone
+
+// Add w times energy(rho, s, tau) of each spin
+template <class T, class F> static void eachSpin(double w, const In<T> &i, Out<T> &o, F energy) {
+    auto one = [&](const T &r, const T &s, const T &t, T &dr, T &ds, T &dt) {
+        if (value(r) < TINY) return;
+        Dual<T, 3> e = energy(variable<3>(r, 0), variable<3>(s, 1), variable<3>(t, 2));
+        o.e = o.e + w * e.v; dr = dr + w * e.d[0]; ds = ds + w * e.d[1]; dt = dt + w * e.d[2];
+    };
+    one(i.ra, i.saa, i.ta, o.va, o.saa, o.ta);
+    one(i.rb, i.sbb, i.tb, o.vb, o.sbb, o.tb);
+}
+
+// Short-range part of the exchange energy e of electrons with density r, for the repulsion
+// erfc(omega r) / r: that of a uniform gas with the density at which it would have this
+// energy (Iikura, Tsuneda, Yanai and Hirao, J. Chem. Phys. 115, 3540)
+template <class T> static T shortRange(double omega, const T &r, const T &e) {
+    T q = -4.5 * PI / (omega * omega) * r * r / e;              // (k_F / omega)^2
+    if (value(q) > 1) {
+        T y = sqrt(q), h = (1 - exp(-q)) / q;
+        return e * (1 - 4.0 / 3 * (::sqrt(PI) * erf(y) / y - (h * (q - 0.5) + 0.5) / q));
+    }
+    T sum(0);
+    double f = 1.0 / 1307674368000;                             // 1 / k!
+    for (int k = 15; k > 0; f *= k--) sum = -q * (sum + f * (2.0 / (2 * k + 1) - 1.0 / (k + 1) - 0.5 / ((k + 1) * (k + 2))));
+    return -4.0 / 3 * e * sum;
+}
+
+template <class T> static T becke88Energy(const T &r, const T &s0) {
+    T r43 = r * cbrt(r), x = sqrt(atLeast(s0, 1e-20 * pow2(value(r43)))) / r43;
+    return -(r43 * (CX + 0.0042 * x * x / (1 + 6 * 0.0042 * x * asinh(x))));
+}
+
+// Functionals after B97 (Becke, J. Chem. Phys. 107, 8554), here with short-range exchange
+// (Chai and Head-Gordon, J. Chem. Phys. 128, 084106): the energies of the uniform gas times
+// power series in u = g x / (1 + g x), for x = s / rho^(8/3). Five coefficients c each for
+// exchange, and for the correlation of the same and of opposite spins.
+template <class T> static T series(const double *c, double g, const T &x) {
+    T u = g * x / (1 + g * x);
+    return c[0] + u * (c[1] + u * (c[2] + u * (c[3] + u * c[4])));
+}
+template <class T> static void b97(double omega, const double *c, const In<T> &i, Out<T> &o) {
+    eachSpin(1, i, o, [&](const auto &r, const auto &s, const auto &) {
+        auto r13 = cbrt(r), x = s / pow2(r * r13);
+        return shortRange(omega, r, -CX * r * r13) * series(c, 0.004, x) + r * pw92Same(RS / r13) * series(c + 5, 0.2, x);
+    });
+    if (value(i.ra) < TINY || value(i.rb) < TINY) return;
+    typedef Dual<T, 4> D;
+    D a = variable<4>(i.ra, 0), b = variable<4>(i.rb, 1), saa = variable<4>(i.saa, 2), sbb = variable<4>(i.sbb, 3);
+    D a13 = cbrt(a), b13 = cbrt(b), r = a + b;
+    D x = 0.5 * (saa / pow2(a * a13) + sbb / pow2(b * b13));
+    D e = r * pw92Rounded(RS / cbrt(r), (a - b) / r) - a * pw92Same(RS / a13) - b * pw92Same(RS / b13);
+    e = e * series(c + 10, 0.006, x);
+    o.e = o.e + e.v; o.va = o.va + e.d[0]; o.vb = o.vb + e.d[1]; o.saa = o.saa + e.d[2]; o.sbb = o.sbb + e.d[3];
+}
+
+// r2SCAN (Furness, Kaplan, Ning, Perdew and Sun, J. Phys. Chem. Lett. 11, 8208). It goes
+// between limits for one orbital (alpha = 0) and for slowly varying densities (alpha = 1).
+static const double ETA = 0.001, DP4 = 0.361 * 0.361 * 0.361 * 0.361;
+static const double KF = ::cbrt(3 * PI * PI);                 // k_F / rho^(1/3)
+struct Switch { double c1, c2, d, a[8]; };                      // between the limits
+static const Switch EXCHANGE = {0.667, 0.8, 1.24, {1, -0.667, -0.4445555, -0.663086601049, 1.451297044490, -0.887998041597, 0.234528941479, -0.023185843322}};
+static const Switch CORRELATION = {0.64, 1.5, 0.7, {1, -0.64, -0.4352, -1.535685604549, 3.061560252175, -1.915710236206, 0.516884468372, -0.051848879792}};
+static double slopeAt1(const Switch &f) { double s = 0; for (int k = 1; k < 8; k++) s += k * f.a[k]; return s; }
+
+template <class T> static T between(const Switch &f, const T &alpha) {
+    if (value(alpha) <= 0) return exp(-f.c1 * alpha / (1 - alpha));
+    if (value(alpha) > 2.5) return -f.d * exp(f.c2 / (1 - alpha));
+    T s(f.a[7]);
+    for (int k = 6; k >= 0; k--) s = s * alpha + f.a[k];
+    return s;
+}
+
+// Of electrons without polarization, with density r and s = |grad r|^2
+template <class T> static T r2scanExchange(const T &r, const T &s, const T &tau) {
+    static const double c = (20.0 / 27 + ETA * 5 / 3) * 0.174 * slopeAt1(EXCHANGE);
+    const double k1 = 0.065, h0 = 1.174;
+    T r13 = cbrt(r), uniform = KF * KF * r * r13 * r13;             // k_F^2 rho
+    T p = atLeast(s / (4 * r * uniform), 1e-16), weizsaecker = s / (8 * r);
+    T alpha = (tau - weizsaecker) / (0.3 * uniform + ETA * weizsaecker);
+    T x = (c * exp(-(p * p) / DP4) + 10.0 / 81) * p, h1 = 1 + k1 - k1 / (1 + x / k1);
+    T enhance = (h1 + between(EXCHANGE, alpha) * (h0 - h1)) * (1 - exp(-4.9479 / sqrt(sqrt(p))));
+    static const double most = 0.75 * ::cbrt(3 / PI);
+    return -most * r * r13 * enhance;
+}
+
+template <class T> static T r2scanCorrelation(const T &ra, const T &rb, const T &s, const T &tau) {
+    const double b1 = 0.0285764, b2 = 0.0889, b3 = 0.125541, chi = 0.12802585262625815;
+    static const double gamma = (1 - ::log(2.0)) / (PI * PI), slope = slopeAt1(CORRELATION);
+    T r = ra + rb, z = notQuite((ra - rb) / r), r13 = cbrt(r), rs = RS / r13, root = sqrt(rs);
+    T up = cbrt(1 + z), down = cbrt(1 - z), up2 = up * up, down2 = down * down;
+    T phi = (up2 + down2) / 2, g3 = gamma * pow3(phi), ds = ((1 + z) * up2 + (1 - z) * down2) / 2;
+    T uniform = KF * KF * r * r13 * r13, weizsaecker = s / (8 * r), p = s / (4 * r * uniform);
+    T alpha = (tau - weizsaecker) / (0.3 * uniform * ds + ETA * weizsaecker);
+    // For one orbital
+    T z6 = pow2(z * z * z), polarized = (1 - 2.363 * (::cbrt(2.0) - 1) * fzeta(z)) * (1 - z6 * z6);
+    T den = 1 + b2 * root + b3 * rs, l0 = -b1 / den, dl0 = b1 * (b2 / (2 * root) + b3) / (den * den);
+    T e0 = (l0 + b1 * log(1 + (exp(-l0 / b1) - 1) * (1 - 1 / sqrt(sqrt(1 + 4 * chi * p))))) * polarized;
+    // For slowly varying densities
+    Local<T> l = pw92(rs, z);
+    T w1 = exp(-l.e / g3) - 1, t2 = PI / 16 * s / (phi * phi * KF * r13 * r * r);
+    T y = 0.06672455060314922 * (1 + 0.1 * rs) / (1 + 0.1778 * rs) * t2 / (gamma * w1);
+    T dy = slope / 27 / (g3 * ds * w1) * (20 * rs * (dl0 * polarized - l.drs) - 45 * ETA * (l0 * polarized - l.e)) * p * exp(-(p * p) / DP4);
+    T e1 = l.e + g3 * log(1 + w1 * (1 - 1 / sqrt(sqrt(1 + 4 * (y - dy)))));
+    return r * (e1 + between(CORRELATION, alpha) * (e0 - e1));
+}
+
+template <class T> static void r2scan(double w, const In<T> &i, Out<T> &o) {
+    eachSpin(w, i, o, [](const auto &r, const auto &s, const auto &t) { return 0.5 * r2scanExchange(2 * r, 4 * s, 2 * t); });
+    Dual<T, 4> e = r2scanCorrelation(variable<4>(i.ra, 0), variable<4>(i.rb, 1), variable<4>(i.saa + 2 * i.sab + i.sbb, 2), variable<4>(i.ta + i.tb, 3));
+    o.e = o.e + w * e.v; o.va = o.va + w * e.d[0]; o.vb = o.vb + w * e.d[1];
+    T s = w * e.d[2], t = w * e.d[3];
+    o.saa = o.saa + s; o.sab = o.sab + 2 * s; o.sbb = o.sbb + s;
+    o.ta = o.ta + t; o.tb = o.tb + t;
+}
+
 // ---------------------------------------------------------------- interface
 
-// Weights m of slater, vwn5, vwnRPA, becke88, pbeX, pbeC and lyp
+// What a functional is made of: weights of the pieces, and then omega and the coefficients
+// of b97
+enum { SLATER, VWN5, VWN_RPA, BECKE88, SHORT_BECKE88, PBE_X, PBE_C, LYP, R2SCAN, OMEGA, B97 };
+
 template <class T> static Out<T> energyDensity(const double *m, const In<T> &i) {
-    Out<T> o = {T(0), T(0), T(0), T(0), T(0), T(0)};
-    if (m[0]) slater(m[0], i, o);
-    if (m[1]) local(m[1], i, o, [](const T &rs, const T &z) { return vwn5(rs, z); });
-    if (m[2]) local(m[2], i, o, [](const T &rs, const T &z) { return vwnRPA(rs, z); });
-    if (m[3]) bySpin(m[3], i, o, [](const T &r, const T &s, T &e, T &dr, T &ds) { becke88(r, s, e, dr, ds); });
-    if (m[4]) bySpin(m[4], i, o, [](const T &r, const T &s, T &e, T &dr, T &ds) { pbeX(r, s, e, dr, ds); });
-    if (m[5]) pbeC(m[5], i, o);
-    if (m[6]) lyp(m[6], i, o);
+    Out<T> o = {T(0), T(0), T(0), T(0), T(0), T(0), T(0), T(0)};
+    if (m[SLATER]) slater(m[SLATER], i, o);
+    if (m[VWN5]) local(m[VWN5], i, o, [](const T &rs, const T &z) { return vwn5(rs, z); });
+    if (m[VWN_RPA]) local(m[VWN_RPA], i, o, [](const T &rs, const T &z) { return vwnRPA(rs, z); });
+    if (m[BECKE88]) bySpin(m[BECKE88], i, o, [](const T &r, const T &s, T &e, T &dr, T &ds) { becke88(r, s, e, dr, ds); });
+    if (m[SHORT_BECKE88]) eachSpin(m[SHORT_BECKE88], i, o, [&](const auto &r, const auto &s, const auto &) { return shortRange(m[OMEGA], r, becke88Energy(r, s)); });
+    if (m[PBE_X]) bySpin(m[PBE_X], i, o, [](const T &r, const T &s, T &e, T &dr, T &ds) { pbeX(r, s, e, dr, ds); });
+    if (m[PBE_C]) pbeC(m[PBE_C], i, o);
+    if (m[LYP]) lyp(m[LYP], i, o);
+    if (m[R2SCAN]) r2scan(m[R2SCAN], i, o);
+    if (m[B97]) b97(m[OMEGA], m + B97, i, o);
     return o;
 }
 
 static const double SMALLEST = 1e-11;               // density that counts
 
-static In<double> variables(int np, int gga, int spins, const double *rho, int k) {
-    const double *a = rho + k, *b = rho + (spins == 2 ? (gga ? 4 : 1) * np : 0) + k;
-    In<double> i = {*a > 0 ? *a : 0, *b > 0 ? *b : 0, 0, 0, 0};
-    if (gga) for (int q = 1; q < 4; q++) {
+static In<double> variables(int np, int nq, int spins, const double *rho, int k) {
+    const double *a = rho + k, *b = rho + (spins == 2 ? nq * np : 0) + k;
+    In<double> i = {*a > 0 ? *a : 0, *b > 0 ? *b : 0, 0, 0, 0, 0, 0};
+    for (int q = 1; q < 4; q++) {
         i.saa += a[q * np] * a[q * np];
         i.sab += a[q * np] * b[q * np];
         i.sbb += b[q * np] * b[q * np];
     }
+    if (nq > 4) { i.ta = a[4 * np]; i.tb = b[4 * np]; }
     return i;
 }
 
-// Weighted derivatives f of the energy by the density of each spin and, with gga,
-// by its gradient, at np points with weights w. rho and f: spins x (1 or 4) x np.
-// sums[0] += energy, sums[1] += electrons
-API(void, functional)(int np, const double *m, int gga, int spins, const double *w, const double *rho, double *f, double *sums) {
-    int nq = gga ? 4 : 1;
+// Weighted derivatives f of the energy by the nq quantities of rho for each spin (see
+// grid.hpp), at np points with weights w. sums[0] += energy, sums[1] += electrons
+API(void, functional)(int np, const double *m, int nq, int spins, const double *w, const double *rho, double *f, double *sums) {
     for (int k = 0; k < np; k++) {
-        In<double> i = variables(np, gga, spins, rho, k);
+        In<double> i = variables(np, nq, spins, rho, k);
         for (int s = 0; s < spins; s++) for (int q = 0; q < nq; q++) f[(s * nq + q) * np + k] = 0;
         sums[1] += w[k] * (i.ra + i.rb);
         if (i.ra + i.rb < SMALLEST) continue;
@@ -249,58 +395,61 @@ API(void, functional)(int np, const double *m, int gga, int spins, const double 
         for (int s = 0; s < spins; s++) {
             double *v = f + s * nq * np + k;
             *v = w[k] * (s ? o.vb : o.va);
-            if (!gga) continue;
             const double *own = rho + s * nq * np + k, *other = rho + (spins == 2 ? 1 - s : 0) * nq * np + k;
             for (int q = 1; q < 4; q++) v[q * np] = w[k] * (2 * (s ? o.sbb : o.saa) * own[q * np] + o.sab * other[q * np]);
+            if (nq > 4) v[4 * np] = w[k] * (s ? o.tb : o.ta);
         }
     }
 }
 
-// Weighted first and second derivatives of the energy density by the five
-// variables: 5 + 25 numbers per point
-API(void, functionalSecond)(int np, const double *m, int gga, int spins, const double *w, const double *rho, double *out) {
-    for (int k = 0; k < np; k++, out += 30) {
-        In<double> i = variables(np, gga, spins, rho, k);
-        for (int x = 0; x < 30; x++) out[x] = 0;
+// Weighted first and second derivatives of the energy density by its variables, SECOND
+// numbers per point
+static const int SECOND = VARIABLES * (1 + VARIABLES);
+API(void, functionalSecond)(int np, const double *m, int nq, int spins, const double *w, const double *rho, double *out) {
+    for (int k = 0; k < np; k++, out += SECOND) {
+        In<double> i = variables(np, nq, spins, rho, k);
+        for (int x = 0; x < SECOND; x++) out[x] = 0;
         if (i.ra + i.rb < SMALLEST) continue;
-        double x[5] = {i.ra, i.rb, i.saa, i.sab, i.sbb};
-        Dual d[5];
-        for (int a = 0; a < 5; a++) { d[a] = Dual(x[a]); d[a].d[a] = 1; }
-        Out<Dual> o = energyDensity(m, In<Dual>{d[0], d[1], d[2], d[3], d[4]});
-        const Dual *v[5] = {&o.va, &o.vb, &o.saa, &o.sab, &o.sbb};
+        double x[VARIABLES] = {i.ra, i.rb, i.saa, i.sab, i.sbb, i.ta, i.tb};
+        Dual<double, VARIABLES> d[VARIABLES];
+        for (int a = 0; a < VARIABLES; a++) d[a] = variable<VARIABLES>(x[a], a);
+        Out<Dual<double, VARIABLES>> o = energyDensity(m, In<Dual<double, VARIABLES>>{d[0], d[1], d[2], d[3], d[4], d[5], d[6]});
+        const Dual<double, VARIABLES> *v[VARIABLES] = {&o.va, &o.vb, &o.saa, &o.sab, &o.sbb, &o.ta, &o.tb};
         // A spin without density does not respond
-        bool off[5] = {i.ra < SMALLEST, i.rb < SMALLEST, i.ra < SMALLEST, i.ra < SMALLEST || i.rb < SMALLEST, i.rb < SMALLEST};
-        for (int a = 0; a < 5; a++) {
+        bool noA = i.ra < SMALLEST, noB = i.rb < SMALLEST, off[VARIABLES] = {noA, noB, noA, noA || noB, noB, noA, noB};
+        for (int a = 0; a < VARIABLES; a++) {
             out[a] = w[k] * v[a]->v;
-            for (int b = 0; b < 5; b++) if (!off[a] && !off[b]) out[5 + 5 * a + b] = w[k] * v[a]->d[b];
+            for (int b = 0; b < VARIABLES; b++) if (!off[a] && !off[b]) out[VARIABLES * (1 + a) + b] = w[k] * v[a]->d[b];
         }
     }
 }
 
-// Change df of the f of functional() for a change drho of the density and its
-// gradient, from the output of functionalSecond
-static void functionalResponse(int np, int gga, int spins, int triplet, const double *rho, const double *second, const double *drho, double *df) {
-    int nq = gga ? 4 : 1, step = spins == 2 ? nq * np : 0;
+// Changes df of the f of functional() for count changes drho of the densities, one after
+// the other, from the output of functionalSecond
+API(void, functionalResponse)(int count, int np, int nq, int spins, int triplet, const double *rho, const double *second, const double *drho, double *df) {
+    int step = spins == 2 ? nq * np : 0;
     double t = triplet ? -1 : 1;            // the change of the other spin of a closed shell
-    for (int k = 0; k < np; k++, second += 30) {
-        const double *a = rho + k, *b = a + step, *da = drho + k, *db = da + step;
-        double x[5] = {*da, t * *db, 0, 0, 0}, v[5];
-        if (gga) for (int q = np; q < 4 * np; q += np) {
+    for (int y = 0; y < count; y++, drho += spins * nq * np, df += spins * nq * np) for (int k = 0; k < np; k++) {
+        const double *a = rho + k, *b = a + step, *da = drho + k, *db = da + step, *first = second + k * SECOND;
+        double x[VARIABLES] = {*da, t * *db, 0, 0, 0, 0, 0}, v[VARIABLES];
+        for (int q = np; q < 4 * np; q += np) {
             x[2] += 2 * a[q] * da[q];
             x[3] += t * a[q] * db[q] + b[q] * da[q];
             x[4] += 2 * t * b[q] * db[q];
         }
-        for (int i = 0; i < 5; i++) {
+        if (nq > 4) { x[5] = da[4 * np]; x[6] = t * db[4 * np]; }
+        for (int i = 0; i < VARIABLES; i++) {
             v[i] = 0;
-            for (int j = 0; j < 5; j++) v[i] += second[5 + 5 * i + j] * x[j];
+            for (int j = 0; j < VARIABLES; j++) v[i] += first[VARIABLES * (1 + i) + j] * x[j];
         }
         for (int s = 0; s < spins; s++) {
             double *f = df + s * nq * np + k;
             *f = v[s];
             const double *own = s ? b : a, *other = s ? a : b, *dOwn = s ? db : da, *dOther = s ? da : db;
             int ss = s ? 4 : 2;
-            if (gga) for (int q = np; q < 4 * np; q += np)
-                f[q] = 2 * (v[ss] * own[q] + second[ss] * dOwn[q]) + v[3] * other[q] + t * second[3] * dOther[q];
+            for (int q = np; q < 4 * np; q += np)
+                f[q] = 2 * (v[ss] * own[q] + first[ss] * dOwn[q]) + v[3] * other[q] + t * first[3] * dOther[q];
+            if (nq > 4) f[4 * np] = v[5 + s];
         }
     }
 }

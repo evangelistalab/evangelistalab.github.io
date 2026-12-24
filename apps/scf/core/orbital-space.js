@@ -10,6 +10,7 @@
 
 import { axpy, columns, dot, largest, matmul, part, stack, total } from './linalg.js';
 import { NO_MEMORY, describe } from './native.js';
+import { nonlocalChanges, nonlocalPotential } from './nonlocal.js';
 import { reorthonormalize } from './orbitals.js';
 
 const BATCH_BYTES = 6e7;                // of changes in an engine at a time
@@ -20,8 +21,8 @@ const ROUGH = 1e-2;                     // the same relative to the right-hand s
 
 export class OrbitalSpace {
     // calc: from the result of runSCF
-    constructor({ basis: { n }, naux, orbitals, Os, pool, exx, responseGrid }) {
-        Object.assign(this, { n, naux, pool, exx, responseGrid, closed: Os.length === 1, size: 0 });
+    constructor({ basis: { n }, naux, orbitals, Os, pool, exact, nonlocal, responseGrid }) {
+        Object.assign(this, { n, naux, pool, exact, nonlocal: nonlocal && Boolean(responseGrid), responseGrid, closed: Os.length === 1, size: 0 });
         // O and V, coefficients of the no occupied and nv virtual orbitals of each spin,
         // and where its part of a vector starts
         this.states = orbitals.map(({ C, eps, m }, s) => {
@@ -40,11 +41,13 @@ export class OrbitalSpace {
     // store for exact exchange, if there is enough memory: one for A + B, or two for
     // A − B as well
     async prepare({ matrices = 0 } = {}) {
-        const { exx, pool, states } = this;
-        const start = stored => pool.run('prepareResponse', () => ({ orbitals: states, exx, level: this.responseGrid, stored }));
+        const { exact, pool, states } = this;
+        const start = stored => pool.run('prepareResponse', () => ({ orbitals: states, exact, level: this.responseGrid, stored }));
         const bytes = states.reduce((sum, { no, nv }) => sum + 4 * matrices * no * no * nv * (nv + 1) / 2, 0);
         this.stored = false;
-        if (exx > 0 && bytes > 0 && bytes < MAX_STORED) {
+        // For the changes of the nonlocal correlation
+        if (this.nonlocal) await nonlocalPotential(pool, this.Os, { second: true });
+        if (exact && bytes > 0 && bytes < MAX_STORED) {
             try {
                 await start(matrices);
                 await this.storeExchange();
@@ -131,7 +134,12 @@ export class OrbitalSpace {
         const products = await this.inBatches(X.length / size, async (from, to) => {
             const some = X.slice(from * size, to * size);
             const parts = await this.pool.run('response', () => ({ X: some, count: to - from, ...options }));
-            return parts[0].map((_, k) => total(parts.map(p => p[k])));
+            const found = parts[0].map((_, k) => total(parts.map(p => p[k])));
+            // This depends on the total density, which does not change in a triplet
+            if (this.nonlocal && !options.rough && !options.triplet && options.symmetric !== false) {
+                axpy(1, this.toVirtual(await nonlocalChanges(this.pool, this.toOrbitals(some), to - from)), found[0]);
+            }
+            return found;
         });
         for (const Y of products) for (let k = 0; k < Y.length; k++) Y[k] += gaps[k % size] * X[k];
         return products;
@@ -146,7 +154,14 @@ export class OrbitalSpace {
         const [virtual, ...occupied] = await this.inBatches(Ss[s].length / sizes[s], async (from, to) => {
             const some = Ss.map((S, k) => S.slice(from * sizes[k], to * sizes[k]));
             const parts = await this.pool.run('responseWithin', () => ({ Ss: some, count: to - from, antisymmetric }));
-            return [total(parts.map(p => p.virtual)), ...sizes.map((_, k) => total(parts.map(p => p.occupied[k])))];
+            const found = [total(parts.map(p => p.virtual)), ...sizes.map((_, k) => total(parts.map(p => p.occupied[k])))];
+            if (this.nonlocal && !antisymmetric) {
+                const C1s = this.states.map(({ O, no }, k) => stack(Array.from({ length: to - from }, (_, y) => matmul(O, part(some[k], y, no * no), this.n, no, no))));
+                const changes = await nonlocalChanges(this.pool, C1s, to - from);
+                axpy(1, this.toVirtual(changes), found[0]);
+                this.toOccupied(changes).forEach((M, k) => axpy(1, M, found[k + 1]));
+            }
+            return found;
         });
         return { virtual, occupied };
     }
@@ -167,11 +182,11 @@ export class OrbitalSpace {
         const target = new Float64Array(R.length / this.size).fill(CONVERGED);
         const byGaps = async r => r.map((x, k) => x / this.gaps[k % this.size]);
         if (field) {
-            if (!this.exx) return byGaps(R);
+            if (!this.exact) return byGaps(R);
             return this.conjugateGradients(R, target, async X => (await this.multiply(X, { symmetric: false, antisymmetric: true }))[0], byGaps, progress);
         }
         const full = async X => (await this.multiply(X))[0];
-        if (!this.responseGrid || (this.exx > 0 && !this.stored)) return this.conjugateGradients(R, target, full, byGaps, progress);
+        if (!this.responseGrid || (this.exact && !this.stored)) return this.conjugateGradients(R, target, full, byGaps, progress);
         const rough = async X => (await this.multiply(X, { rough: true }))[0];
         const nearly = r => this.conjugateGradients(r, Array.from({ length: r.length / this.size }, (_, y) => ROUGH * largest(part(r, y, this.size))), rough, byGaps);
         return this.conjugateGradients(R, target, full, nearly, progress);

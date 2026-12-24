@@ -4,20 +4,27 @@
 
 import { DerivativeEngine } from './engine-derivatives.js';
 import { rowsOf } from './engine.js';
-import { part as partOf } from './linalg.js';
+import { axpy, density, part as partOf, stack } from './linalg.js';
+import { position } from './vectors.js';
 import { alloc64, f64, kernels, put64, read, scoped, zeros64 } from './native.js';
 
 export class PropertyEngine extends DerivativeEngine {
+    // This part of ⟨μ|∇|ν⟩ and of ⟨μ|r_k ∇_l + ∇_l r_k|ν⟩ / 2, 12 × n × n with only one side of
+    // the diagonal
+    momentum() {
+        return this.blocks(12, kernels.momentum);
+    }
+
     // From this part's pairs: derivatives by a magnetic field of the overlap S and of the
     // one-electron and Coulomb matrices H, 3 × n × n with only one side of the diagonal;
     // and for the exchange of each spin, X = Σ_λiP (μλ|P)' O_λi C_ij^P, 3 × n × no, and
     // A = Σ_μν O_μi (μν|P)' O_νj, 3 × no × no × naux.
-    magneticMatrices({ c, Os, Cs, exx }) {
+    magneticMatrices({ c, Os, Cs }) {
         const { groups, n } = this.basis;
         const naux = this.aux.n;
         const [S, H] = [new Float64Array(3 * n * n), new Float64Array(3 * n * n)];
         return scoped(() => {
-            const factors = this.densityFactors({ Os, Cs, c, exchange: exx });
+            const factors = this.densityFactors({ Os, Cs, c });
             const spins = factors.spins.map(({ s, no, o, Y }) => ({ s, no, o, Y, X: zeros64(3 * n * no), A: zeros64(3 * no * no * naux) }));
             for (const a of new Set(this.pairs.map(pair => pair[0]))) {
                 const A = groups[a];
@@ -79,31 +86,77 @@ export class PropertyEngine extends DerivativeEngine {
         });
     }
 
-    // Half of the matrices, to add to their transposes, of the exchange–correlation
-    // potential times each coordinate, with its action on the coordinate itself: for each
-    // spin 3 × n × n
+    // For each spin, matrices of the exchange–correlation potential for a magnetic field, 3 ×
+    // n × n: half of the potential times each coordinate, with its action on the coordinate
+    // itself, to add to its transpose; and turning, from kernels.kineticMoments, or null if the
+    // functional does not depend on the density of the kinetic energy
     potentialMoments({ Os }) {
         const { n } = this.basis;
-        const Ms = Os.map(() => new Float64Array(3 * n * n));
+        const Ms = Os.map(() => ({ moments: new Float64Array(3 * n * n), turning: this.components > 4 ? new Float64Array(3 * n * n) : null }));
+        const add = (block, phi, nq, fOf) => {
+            const { index, n: np } = block;
+            const nf = index.length;
+            const size = nq * np;
+            const own = alloc64(size);
+            Ms.forEach(({ moments, turning }, s) => {
+                ['x', 'y', 'z'].forEach((axis, q) => scoped(() => {
+                    const v = zeros64(nf * nf);
+                    const [from, to, r] = [f64(fOf(s), size), f64(own, size), f64(block[axis], np)];
+                    for (let k = 0; k < size; k++) to[k] = r[k % np] * from[k];
+                    for (let k = 0; k < np; k++) to[k] += from[(q + 1) * np + k];
+                    kernels.potentialMatrix(0, nf, np, phi, nq, own, v);
+                    this.addBlock(v, index, partOf(moments, q, n * n));
+                }));
+                if (turning) scoped(() => {
+                    const N = zeros64(3 * nf * nf);
+                    kernels.kineticMoments(nf, np, phi, this.pointsOf(block), this.centersOf(index), fOf(s) + 8 * 4 * np, N);
+                    for (let q = 0; q < 3; q++) this.addBlock(N + 8 * q * nf * nf, index, partOf(turning, q, n * n));
+                });
+            });
+        };
+        this.eachBlock((block, phi) => {
+            const { f, size } = this.potentialOnBlock(block, phi, Os.map(orbitals => rowsOf(orbitals, block.index)), Os);
+            add(block, phi, this.components, s => f + 8 * s * size);
+        });
+        if (this.nonlocal) this.eachBlock((block, phi) => add(block, phi, 4, () => block.f), { grid: this.nonlocal.grid });
+        return Ms;
+    }
+
+    // x, y, z of the points of a block, 3 × points, and the places of some functions
+    pointsOf({ x, y, z, n }) {
+        return put64(Float64Array.from([x, y, z].flatMap(at => Array.from(f64(at, n)))));
+    }
+
+    centersOf(index) {
+        return put64(Float64Array.from(Array.from(index).flatMap(i => position(this.atoms[this.basis.atomOf[i]]))));
+    }
+
+    // What the density of the kinetic energy adds to the magnetic shielding tensors at some
+    // points, [x, y, z, ...]: 9 numbers for each, from kernels.currentMoments, for orbitals Os
+    // and changes D1s of the density of each spin by the field, 3 × n × n
+    currentMoments({ Os, D1s, points }) {
+        const { n } = this.basis;
+        const out = new Float64Array(3 * points.length);
+        if (this.components < 5) return out;
+        const both = Os.length === 1 ? 2 : 1;
+        const Ds = Os.map(({ O, no }) => density(O, n, no));
         this.eachBlock((block, phi) => {
             const { index, n: np } = block;
             const nf = index.length;
             const { f, size } = this.potentialOnBlock(block, phi, Os.map(orbitals => rowsOf(orbitals, index)), Os);
-            const own = alloc64(size);
-            Ms.forEach((M, s) => ['x', 'y', 'z'].forEach((axis, q) => scoped(() => {
-                const v = zeros64(nf * nf);
-                const [from, to, r] = [f64(f + 8 * s * size, size), f64(own, size), f64(block[axis], np)];
-                for (let k = 0; k < size; k++) to[k] = r[k % np] * from[k];
-                if (this.gga) for (let k = 0; k < np; k++) to[k] += from[(q + 1) * np + k];
-                kernels.potentialMatrix(0, nf, np, phi, this.gga, own, v);
-                const values = f64(v, nf * nf);
-                for (let i = 0, at = 0; i < nf; i++) {
-                    const row = (q * n + index[i]) * n;
-                    for (let j = 0; j < nf; j++, at++) M[row + index[j]] += values[at];
-                }
-            })));
+            const [at, centers, places, sums] = [this.pointsOf(block), this.centersOf(index), put64(points), zeros64(out.length)];
+            const between = M => {
+                const some = new Float64Array(nf * nf);
+                for (let i = 0; i < nf; i++) for (let j = 0; j < nf; j++) some[i * nf + j] = M[index[i] * n + index[j]];
+                return some;
+            };
+            Ds.forEach((D, s) => scoped(() => {
+                const D1 = put64(stack([0, 1, 2].map(q => between(partOf(D1s[s], q, n * n)))));
+                kernels.currentMoments(nf, np, phi, at, centers, put64(between(D)), D1, f + 8 * (s * size + 4 * np), points.length / 3, places, sums);
+            }));
+            axpy(both, f64(sums, out.length), out);
         });
-        return Ms;
+        return out;
     }
 
     // This part of the magnetic shielding tensors at some points, [x, y, z, ...]: from
@@ -157,7 +210,7 @@ export class PropertyEngine extends DerivativeEngine {
             const { n: np, index } = block;
             const values = orbitals => {
                 const rho = alloc64(np);
-                kernels.density(orbitals.rows.length, np, orbitals.no, rowsOf(orbitals, orbitals.rows), orbitals.phi, 0, rho);
+                kernels.density(orbitals.rows.length, np, orbitals.no, rowsOf(orbitals, orbitals.rows), orbitals.phi, 1, rho);
                 return read(rho, np);
             };
             const weighted = Os.map(({ O, no }) => values({ O, no, rows: index, phi }));

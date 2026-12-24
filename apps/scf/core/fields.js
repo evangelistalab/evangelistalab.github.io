@@ -60,7 +60,7 @@ export function evaluateField({ atoms, basis }, { orbital, densities }, { center
             }
             for (const { weight, O, no } of densities ?? []) {
                 const rho = alloc64(np);
-                kernels.density(nf, np, no, rowsOf({ O, no }, block.index), phi, 0, rho);
+                kernels.density(nf, np, no, rowsOf({ O, no }, block.index), phi, 1, rho);
                 axpy(weight, f64(rho, np), values);
             }
             steps.forEach(([i, j, k], p) => { field[i0 + i + size * (j0 + j + size * (k0 + k))] = values[p]; });

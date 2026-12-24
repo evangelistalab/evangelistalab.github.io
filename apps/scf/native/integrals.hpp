@@ -120,8 +120,9 @@ API(void, screening)(int ia, int ib, int count, const double *list, double *out)
 // ---------------------------------------------------------------- density fitting
 
 // Coulomb integrals between the Hermite functions up to degree L at P, with
-// exponent p, and all fitting functions: H (functions x naux)
-static void hermiteFit(int L, double p, const double *P, double *__restrict H) {
+// exponent p, and all fitting functions: H (functions x naux). With omega, for the
+// repulsion erf(omega r) / r at long range only.
+static void hermiteFit(int L, double p, const double *P, double *__restrict H, double omega = 0) {
     int nh = NH(L), atom = -1;
     V R[NH(LMAX)], X[3];
     double r2 = 0;
@@ -139,6 +140,11 @@ static void hermiteFit(int L, double p, const double *P, double *__restrict H) {
             double q = g.q[k];
             alpha[k] = p * q / (p + q);
             scale[k] = g.c[k] * 34.986836655249725 / (p * q * sqrt(p + q));     // 2 pi^(5/2)
+            if (omega) {
+                double part = omega * omega / (alpha[k] + omega * omega);
+                alpha[k] *= part;
+                scale[k] *= sqrt(part);
+            }
             for (int i = 0; i < t.l; i++) scale[k] *= -0.5 / q;
         }
         hermiteR(L + t.l, alpha, r2, X, scale, R);
@@ -159,14 +165,14 @@ static void hermiteFit(int L, double p, const double *P, double *__restrict H) {
 // use(atom, P, c, h, H) for every term of the fitting functions P: c times the Hermite
 // function h, and the integrals H of these, of degrees up to more than its own, with
 // all fitting functions
-template <class F> static void eachFit(int more, F use) {
+template <class F> static void eachFit(double omega, int more, F use) {
     Scope scope;
     double *H = temp<double>((double)NH(LAUX + more) * naux);
     for (int f = 0; f < nfit; f++) for (int k = 0; k < 2; k++) {
         const Fit &t = fits[f];
         double q = fitData[f].q[k], c = fitData[f].c[k] * pow(2 * q, -t.l);
         if (c == 0) continue;
-        hermiteFit(t.l + more, q, xyz + 4 * t.atom, H);
+        hermiteFit(t.l + more, q, xyz + 4 * t.atom, H, omega);
         for (int m = 0; m < 2 * t.l + 1; m++) {
             const Solid &S = solid[t.l][m];
             for (int x = 0; x < S.n; x++) use(t.atom, (k ? t.s1 : t.s0) + m, c * S.c[x], S.h[x], H);
@@ -174,10 +180,11 @@ template <class F> static void eachFit(int more, F use) {
     }
 }
 
-// Coulomb metric (P|Q)
-API(void, metric)(double *M) {
+// Coulomb metric (P|Q). Here and for its derivatives, omega > 0 stands for the repulsion
+// erf(omega r) / r instead of 1 / r.
+API(void, metric)(double omega, double *M) {
     memset(M, 0, sizeof(double) * naux * naux);
-    eachFit(0, [&](int, int P, double c, int h, const double *H) { axpy(c, H + h * naux, M + P * naux, naux); });
+    eachFit(omega, 0, [&](int, int P, double c, int h, const double *H) { axpy(c, H + h * naux, M + P * naux, naux); });
 }
 
 // T += expansions H of some products (rows x functions up to degree L) times the integrals

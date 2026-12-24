@@ -20,6 +20,7 @@ MOLECULES = json.loads((HERE.parent / 'molecules.json').read_text())
 FITTING = 'def2-universal-jkfit'
 BOHR = 0.529177210903
 DEBYE = 2.541746473
+ROTATORY = 1e4 * DEBYE**2  # 10⁻⁴⁰ esu² cm² in 1 e² bohr²
 EV = 27.211386245988
 
 

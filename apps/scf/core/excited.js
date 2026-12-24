@@ -8,12 +8,23 @@
 // Fock matrix with the density. The Tamm–Dancoff approximation (TDA), which for
 // Hartree–Fock is configuration interaction singles (CIS), leaves out B: A X = ω X.
 //
+// Molecules that differ from their mirror image absorb left and right circularly polarized
+// light differently (circular dichroism). The rotatory strength of a state n tells how much:
+//
+//   R = Im ⟨0|μ|n⟩ · ⟨n|m|0⟩ = α / (2 ω) ⟨0|∇|n⟩ · ⟨0|r × ∇|n⟩,
+//
+// with the magnetic moment m, and with the electric one μ from the velocity of the electrons.
+// So R does not depend on where the origin is, as it would with μ = −r in a finite basis.
+//
 // The lowest solutions are found in a small space that grows by the errors of the
 // current ones (Davidson; Stratmann, Scuseria and Frisch, J. Chem. Phys. 109, 8218).
 
-import { columns, dot, eigh, matmul } from './linalg.js';
+import { momentumMatrices } from './dichroism.js';
+import { addProjectorVelocity } from './ecp.js';
+import { columns, dot, eigh, matmul, part } from './linalg.js';
 import { OrbitalSpace } from './orbital-space.js';
 import { SmallSpace } from './small-space.js';
+import { ALPHA } from './units.js';
 
 const CONVERGED = 1e-4;                 // norm of the errors of the equations
 const MAX_ITERATIONS = 60;
@@ -26,7 +37,7 @@ const KEPT = 1e-3;                      // smallest weight of a natural transiti
 // for closed shells; tamm: use the TDA. Returns
 //   states: by increasing energy { spin: 'singlet', 'triplet' or null for open shells,
 //     energy in Eh, strength (of the oscillator), dipole of the transition in e bohr,
-//     transitions: [{ spin, from, to, weight }] between orbitals };
+//     rotation (the rotatory strength) in e² bohr², transitions: [{ spin, from, to, weight }] between orbitals };
 //   unstable: spins for which the ground state is not a minimum of the energy, and
 //     excitation energies are not real or negative;
 //   natural: for each state, its pairs of natural transition orbitals
@@ -46,22 +57,35 @@ export async function excitedStates(calc, { count, spins = 'singlet', tamm = fal
             else unstable.push(kind);
         }
     }
+    if (!found.length) return { states: [], natural: [], unstable };
     found.sort((a, b) => a.omega - b.omega);
 
     const dipoles = space.toVirtual(space.timesOccupied(calc.dipole));
+    const velocities = space.toVirtual(space.timesOccupied(await velocityMatrices(calc)));
     const results = found.map(({ omega, R, L, kind }) => {
         // Both spins of a closed shell contribute the same, or cancel in a triplet
         const factor = kind === 'triplet' ? 0 : closed ? -Math.SQRT2 : -1;
         const dipole = Array.from(matmul(dipoles, R, 3, space.size, 1), d => factor * d);
+        const velocity = matmul(velocities, L, 6, space.size, 1).map(v => factor * v);
         const transitions = space.states.flatMap(({ no, nv, start }, spin) => Array.from({ length: no * nv }, (_, k) => ({
             spin, from: k % no, to: no + Math.floor(k / no), weight: R[start + k] * L[start + k],          // X² − Y²
         }))).filter(t => t.weight > SHOWN).sort((a, b) => b.weight - a.weight);
         return {
-            state: { spin: kind, energy: omega, strength: 2 / 3 * omega * dot(dipole, dipole), dipole, transitions },
+            state: { spin: kind, energy: omega, strength: 2 / 3 * omega * dot(dipole, dipole), dipole,
+                rotation: ALPHA / (2 * omega) * dot(part(velocity, 0, 3), part(velocity, 1, 3)), transitions },
             pairs: naturalOrbitals(space, R.map((r, k) => (r + L[k]) / 2)),
         };
     });
     return { states: results.map(r => r.state), natural: results.map(r => r.pairs), unstable };
+}
+
+// Matrices of the velocity ∇ and of r × ∇, for x, y and z of both, with core potentials
+async function velocityMatrices(calc) {
+    const { gradient, moments } = await momentumMatrices(calc);
+    const turning = [[5, 7], [6, 2], [1, 3]].map(([p, m]) => moments[p].map((x, i) => x - moments[m][i]));
+    const Ms = [...gradient, ...turning];
+    addProjectorVelocity(calc.atoms, calc.basis, calc.set, Ms);
+    return Ms;
 }
 
 // Lowest solutions { omega, R = X + Y, L = X − Y } with R · L = 1, or null if there are

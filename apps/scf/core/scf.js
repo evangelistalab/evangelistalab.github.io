@@ -5,7 +5,9 @@
 //
 // so the Coulomb and exchange matrices need no four-index integrals:
 //
-//   J_μν = Σ_Q B_μν^Q Σ_λσ B_λσ^Q D_λσ,   K_μν = Σ_iQ (B O)_μi^Q (B O)_νi^Q.
+//   J_μν = Σ_Q B_μν^Q Σ_λσ B_λσ^Q D_λσ,   K_μν = Σ_iQ (B O)_μi^Q w_Q (B O)_νi^Q,
+//
+// with the fraction of exact exchange in the weights w (fit.js).
 
 import { FITTING, basisName, loadElements, loadMolecule, makeAtoms, makeBasis, makeFitting } from './basis.js';
 import { Clock } from './clock.js';
@@ -13,11 +15,12 @@ import { Diis } from './diis.js';
 import { dispersion } from './dispersion.js';
 import { addProjectors } from './ecp.js';
 import { ELEMENTS } from './elements.js';
-import { metricFactor } from './engine.js';
+import { makeFit } from './fit.js';
 import { METHODS } from './functionals.js';
 import { atomsGuess, freeAtoms, screeningCharges } from './guess.js';
 import { axpy, columns, density, dot, fromTriangles, largest, matmul, packDensity, total, unpack } from './linalg.js';
 import { loadKernels, releaseAll } from './native.js';
+import { nonlocalPotential } from './nonlocal.js';
 import { repulsion } from './nuclei.js';
 import { diagonalize, inverseSqrt, reorthonormalize, rotateOrbitals } from './orbitals.js';
 import { choosePool } from './pool.js';
@@ -31,6 +34,8 @@ const SINGLE = { exchange: true, functional: true };
 const DOUBLE = { exchange: false, functional: false };
 // The response of the orbitals does not need as many points as the energy
 const RESPONSE_GRIDS = { coarse: 'coarse', medium: 'coarse', fine: 'medium' };
+
+const hasExchange = method => Boolean(method.exx || method.long);
 
 // Number of α and β electrons, or an error in words
 function countElectrons(atoms, charge, multiplicity) {
@@ -57,8 +62,9 @@ function countElectrons(atoms, charge, multiplicity) {
 // The result has the energies; with check, stability, the curvatures of examine in
 // second-order.js, and lowered, the energy won by leaving other solutions; and calc,
 // which stays in this thread, for what comes after:
-//   atoms, basis, set, naux; free, from freeAtoms; exx, the fraction of exact exchange, and dft;
-//   S, T (of the kinetic energy) and dipole [x, y, z], n × n; L, from metricFactor; pool, which holds the rest;
+//   atoms, basis, set, naux; free, from freeAtoms; exact, dft and nonlocal, true for exact
+//   exchange, a functional and nonlocal correlation; S, T (of the kinetic energy) and dipole
+//   [x, y, z], n × n; fit, from makeFit; pool, which holds the rest;
 //   responseGrid, null without a functional; dispersion, null or what that function returns;
 //   Os, the occupied orbitals { O, no } of each spin (one for closed shells), with
 //   their density D and Fock matrices Fs; and all orbitals { C, eps, m } of these.
@@ -73,7 +79,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
     const counts = (nAlpha === nBeta ? [nAlpha] : [nAlpha, nBeta]).map(k => k - core / 2);
     if (Math.min(...counts) < 0) throw new Error('This charge would take electrons from the core that the basis set leaves out.');
     const classical = { nuclear: repulsion(atoms) };
-    const correction = input.dispersion && method.d3 ? await dispersion(atoms, method.d3) : null;
+    const correction = await dispersion(atoms, method, input.dispersion);
     if (correction) classical.dispersion = correction.energy;
 
     report('stage', 'Starting guess');
@@ -95,7 +101,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
     const setup = pool.run('setup', () => ({ atoms, set, fitting }));
     const integrals = pool.run('integrals', () => null, { progress: f => report('progress', f) });
     // While the engines work, this thread factors the metric
-    const L = metricFactor(naux);
+    const fit = makeFit(naux, method);
     const [S, T, V, ...dipole] = fromTriangles(await setup, n);
     addProjectors(atoms, basis, set, V);
     // Orthonormal combinations of the basis functions. The orbitals of a nearby
@@ -107,7 +113,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
         throw new Error(`${basisName(input.basis)} has only ${X.m} orbital${X.m === 1 ? '' : 's'} here, too few for this many electrons.`);
     }
     await integrals;
-    const fits = await pool.run('fit', () => ({ L }));
+    const fits = await pool.run('fit', () => ({ fit }));
     await pool.run('collect', part => fits.map(f => ({ rows: f.rows, piece: f.pieces[part] })), {
         transfer: parts => parts.map(p => p.piece.buffer),
     });
@@ -137,7 +143,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
     }
     let found = await iterate(problem, X, counts, first, tolerance, report);
     const { history } = found;
-    const system = { basis, S, pool, exx: method.exx, dft: Boolean(method.terms) };
+    const system = { basis, S, pool, exact: hasExchange(method), dft: Boolean(method.terms), nonlocal: Boolean(method.vv10) };
     const goDown = async from => {
         report('stage', 'Second-order SCF');
         return descend(system, counts, from, Os => fockMatrices(problem, Os, DOUBLE), tolerance, ({ energy, error }) => {
@@ -166,7 +172,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
         gridElectrons: method.terms ? state.electrons + core : null, time: clock.time,
         size: { basis: n, fitting: naux, grid: gridPoints },
         calc: {
-            ...system, atoms, set, naux, free, T, dipole, L,
+            ...system, atoms, set, naux, free, T, dipole, fit,
             responseGrid: method.terms ? input.responseGrid ?? RESPONSE_GRIDS[level] : null, dispersion: correction,
             Os, D: state.D, Fs: state.Fs, orbitals,
         },
@@ -184,36 +190,43 @@ async function fockMatrices({ n, T, V, H, classical, method, pool, clock }, Os, 
     const D = Ds.length === 1 ? Ds[0].map(x => 2 * x) : Ds[0].map((x, i) => x + Ds[1][i]);
     const packed = packDensity(D, n);
     clock.lap('algebra');
-    const jk = pool.run('coulombExchange', () => ({ D: packed, Os: method.exx > 0 ? Os : [], single: single.exchange }));
+    const jk = pool.run('coulombExchange', () => ({ D: packed, Os: hasExchange(method) ? Os : [], single: single.exchange }));
     // Queue the next task for the workers right away; without workers, wait to time
     // the two separately
     if (pool.parts === 1) await jk;
     const xc = method.terms ? pool.run('exchangeCorrelation', () => ({ Os, single: single.functional })) : null;
+    const nonlocal = method.vv10 ? nonlocalPotential(pool, Os) : null;
     const parts = await jk;
     const J = unpack(total(parts.map(p => p.J)), n);
     const energy = { ...classical, kinetic: dot(D, T), attraction: dot(D, V), coulomb: 0.5 * dot(D, J), exchange: 0, xc: 0 };
     const Fs = Ds.map((Ds_, s) => {
         const F = H.map((h, i) => h + J[i]);
-        if (method.exx > 0) {
+        if (hasExchange(method)) {
             const K = total(parts.map(p => p.Ks[s]));
-            axpy(-method.exx, K, F);
-            energy.exchange -= 0.5 * (Ds.length === 1 ? 2 : 1) * method.exx * dot(Ds_, K);
+            axpy(-1, K, F);
+            energy.exchange -= 0.5 * (Ds.length === 1 ? 2 : 1) * dot(Ds_, K);
         }
         return F;
     });
     clock.lap('jk');
     let electrons = 0;
+    const addHalf = (half, F) => {
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) F[i * n + j] += half[i * n + j] + half[j * n + i];
+    };
     if (xc) {
         const done = await xc;
-        Fs.forEach((F, s) => {
-            const half = total(done.map(p => p.Vs[s]));
-            for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) F[i * n + j] += half[i * n + j] + half[j * n + i];
-        });
+        Fs.forEach((F, s) => addHalf(total(done.map(p => p.Vs[s])), F));
         for (const p of done) {
             energy.xc += p.energy;
             electrons += p.electrons;
         }
         clock.lap('xc');
+    }
+    if (nonlocal) {
+        const { energy: found, V: half } = await nonlocal;
+        energy.nonlocal = found;
+        Fs.forEach(F => addHalf(half, F));
+        clock.lap('nonlocal');
     }
     energy.total = Object.values(energy).reduce((a, b) => a + b, 0);
     return { D, Fs, energy, electrons };
@@ -239,7 +252,7 @@ async function iterate(problem, X, counts, orbitals, tolerance, report) {
         // need more
         const previous = single;
         const before = iteration <= DIFFICULT ? history.at(-1)?.error ?? 1 : 0;
-        single = { exchange: method.exx > 0 && before > 10 * Math.max(tolerance, noise), functional: before > noise };
+        single = { exchange: hasExchange(method) && before > 10 * Math.max(tolerance, noise), functional: before > noise };
         const state = await fockMatrices(problem, Os, single);
         const errors = state.Fs.map((F, s) => commutator(F, S, Os[s], X));
         const error = Math.max(...errors.map(largest));

@@ -314,10 +314,36 @@ API(void, eigh)(int n, double *V, double *d) {
     }
 }
 
+// Multiply every row of X (r x n) by the matrix whose rows are V (n x n), X <- X V, or by its
+// transpose, in place
+API(void, rotate)(int r, int n, const double *V, int transposed, double *X) {
+    Scope scope;
+    double *Y = temp<double>((double)least(r, MC) * n);
+    for (int r0 = 0; r0 < r; r0 += MC) {
+        int nr = least(r - r0, MC);
+        memset(Y, 0, sizeof(double) * nr * n);
+        multiply<double>(nr, n, n, 1, X + r0 * n, n, 1, V, transposed ? 1 : n, transposed ? n : 1, Y, n);
+        memcpy(X + r0 * n, Y, sizeof(double) * nr * n);
+    }
+}
+
 // ---------------------------------------------------------------- Coulomb and exchange
 //
 // The fitted integrals B have a row of nq fitting functions for every product
-// mu >= nu, at mu (mu + 1) / 2 + nu. Orbitals O are n x no.
+// mu >= nu, at mu (mu + 1) / 2 + nu. Orbitals O are n x no. In exchange, each fitting
+// function Q has a weight w_Q (see core/fit.js).
+
+// Multiply the elements for each fitting function, in all rows of Y, by its weight or the
+// root of it
+template <class R> static void weighRows(int rows, int nq, const double *w, bool root, R *Y) {
+    Scope scope;
+    R *c = temp<R>(nq);
+    for (int q = 0; q < nq; q++) c[q] = (R)(root ? sqrt(w[q]) : w[q]);
+    for (int r = 0; r < rows; r++) {
+        R *__restrict y = Y + (size_t)r * nq;
+        for (int q = 0; q < nq; q++) y[q] *= c[q];
+    }
+}
 
 // Y_(mu,iQ) = sum_nu O_nu,i B_munu^Q, for the first nq of the all fitting functions in a
 // row of B
@@ -349,20 +375,21 @@ template <class R> static void transformHalf(int n, int no, int nq, const double
 
 API(void, halfTransform)(int n, int no, int nq, const double *B, const double *O, double *Y) { transformHalf(n, no, nq, B, O, Y, nq); }
 
-template <class R> static void exchangeMatrix(int n, int no, int nq, const double *B, const double *O, double *K) {
+template <class R> static void exchangeMatrix(int n, int no, int nq, const double *B, const double *w, const double *O, double *K) {
     Scope scope;
     int m = no * nq;
     R *Y = temp<R>((double)n * m);
     transformHalf(n, no, nq, B, O, Y, nq);
+    weighRows(n * no, nq, w, true, Y);
     multiply<R>(n, m, n, 1, Y, m, 1, Y, 1, m, K, n, true);
     for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) K[i * n + j] = K[j * n + i];
 }
 
-// Exchange matrix K += sum_iQ Y_mu,iQ Y_nu,iQ. Single precision takes half the time,
+// Exchange matrix K += sum_iQ Y_mu,iQ w_Q Y_nu,iQ. Single precision takes half the time,
 // with errors of about 1e-7 of the largest terms.
-API(void, exchange)(int single, int n, int no, int nq, const double *B, const double *O, double *K) {
-    if (single) exchangeMatrix<float>(n, no, nq, B, O, K);
-    else exchangeMatrix<double>(n, no, nq, B, O, K);
+API(void, exchange)(int single, int n, int no, int nq, const double *B, const double *w, const double *O, double *K) {
+    if (single) exchangeMatrix<float>(n, no, nq, B, w, O, K);
+    else exchangeMatrix<double>(n, no, nq, B, w, O, K);
 }
 
 // ---------------------------------------------------------------- response
@@ -389,38 +416,41 @@ API(void, orbitalPairs)(int n, int no, int nv, int nq, const double *B, const do
     multiply<float>(nv, n, m, 1, V, 1, nv, Y, m, 1, Bai, m);
 }
 
-// Exchange, times -x, for the changes C1 Ot + O C1t (sum) and C1 Ot - O C1t (difference)
-// of a density, with C1 = V x: nv x no. Either may be null.
-API(void, exchangeResponse)(int n, int no, int nv, int nq, double x, const double *B, const double *O, const double *V, const double *C1,
+// Minus the exchange for the changes C1 Ot + O C1t (sum) and C1 Ot - O C1t (difference) of
+// a density, with C1 = V x: nv x no. Either may be null.
+API(void, exchangeResponse)(int n, int no, int nv, int nq, const double *w, const double *B, const double *O, const double *V, const double *C1,
                             const float *Bij, const float *Bai, double *sum, double *difference) {
     Scope scope;
     int m = no * nq;
     float *Y1 = temp<float>((double)n * m), *B1 = zeroed<float>((double)no * m), *half = zeroed<float>((double)n * no);
     double *first = zeroed<double>((double)nv * no), *second = zeroed<double>((double)nv * no);
     transformHalf(n, no, nq, B, C1, Y1, nq);
+    weighRows(n * no, nq, w, false, Y1);
     multiply<float>(no, n, m, 1, O, 1, no, Y1, m, 1, B1, m);
-    multiply<float>(n, m, no, -x, Y1, m, 1, Bij, 1, m, half, no);
+    multiply<float>(n, m, no, -1, Y1, m, 1, Bij, 1, m, half, no);
     multiply<float>(nv, n, no, 1, V, 1, nv, half, no, 1, first, no);
-    multiply<float>(nv, m, no, -x, Bai, m, 1, B1, 1, m, second, no);
+    multiply<float>(nv, m, no, -1, Bai, m, 1, B1, 1, m, second, no);
     if (sum) for (int i = 0; i < nv * no; i++) sum[i] += first[i] + second[i];
     if (difference) for (int i = 0; i < nv * no; i++) difference[i] += first[i] - second[i];
 }
 
 // The same for the density 2 O s Ot, with any matrix s, between two occupied orbitals (no x
 // no) and between a virtual and an occupied one (nv x no)
-API(void, exchangeWithin)(int no, int nv, int nq, double x, const double *s, const float *Bij, const float *Bai, double *oo, double *vo) {
+API(void, exchangeWithin)(int no, int nv, int nq, const double *w, const double *s, const float *Bij, const float *Bai, double *oo, double *vo) {
     Scope scope;
     int m = no * nq;
     float *Z = zeroed<float>((double)no * m);
     for (int i = 0; i < no; i++) multiply<float>(no, no, nq, 1, s, no, 1, Bij + i * m, nq, 1, Z + i * m, nq);
-    multiply<float>(no, m, no, -2 * x, Bij, m, 1, Z, 1, m, oo, no);
-    multiply<float>(nv, m, no, -2 * x, Bai, m, 1, Z, 1, m, vo, no);
+    weighRows(no * no, nq, w, false, Z);
+    multiply<float>(no, m, no, -2, Bij, m, 1, Z, 1, m, oo, no);
+    multiply<float>(nv, m, no, -2, Bai, m, 1, Z, 1, m, vo, no);
 }
 
 // The matrices that give this exchange at once,
-//     sum, difference (ai,bj) = -x [(ab|ij) +- (aj|ib)],
+//     sum, difference (ai,bj) = -[(ab|ij) +- (aj|ib)],
 // are stored for blocks a0 <= a < a1 and b < a1, which are (a1 - a0) no x a1 no. First,
 // B_ab^Q = sum_mu V_mu,a Y_(mu,bQ) of a block, (a1 - a0) x a1 x Q
+API(void, weighSingle)(int rows, int nq, const double *w, int root, float *Y) { weighRows(rows, nq, w, root, Y); }
 API(void, halfTransformSingle)(int n, int nv, int nq, const double *B, int all, const double *V, float *Y) { transformHalf(n, nv, nq, B, V, Y, all); }
 
 API(void, virtualPairs)(int n, int nv, int nq, int a0, int a1, const double *V, const float *Y, float *Bab) {
@@ -428,7 +458,7 @@ API(void, virtualPairs)(int n, int nv, int nq, int a0, int a1, const double *V, 
     multiply<float>(a1 - a0, n, a1 * nq, 1, V + a0, 1, nv, Y, nv * nq, 1, Bab, a1 * nq);
 }
 
-// Then, for some fitting functions at a time, parallel (ab x ij, with i >= j) += (ab|ij) and
+// Then, for some fitting functions at a time and B times the roots of the weights, parallel (ab x ij, with i >= j) += (ab|ij) and
 // crossed (aj x bi) += (aj|bi)
 API(void, addPairs)(int no, int a0, int a1, int nq, const float *Bab, const float *Bij, const float *Bai, float *parallel, float *crossed) {
     int rows = a1 - a0, pairs = no * (no + 1) / 2;
@@ -436,13 +466,13 @@ API(void, addPairs)(int no, int a0, int a1, int nq, const float *Bab, const floa
     multiply<float>(rows * no, nq, a1 * no, 1, Bai + a0 * no * nq, nq, 1, Bai, 1, nq, crossed, a1 * no);
 }
 
-API(void, storePairs)(int no, int a0, int a1, double x, const float *parallel, const float *crossed, float *sum, float *difference) {
+API(void, storePairs)(int no, int a0, int a1, const float *parallel, const float *crossed, float *sum, float *difference) {
     int pairs = no * (no + 1) / 2, width = a1 * no;
     for (int a = 0; a < a1 - a0; a++) for (int b = 0; b < a1; b++, parallel += pairs) for (int i = 0; i < no; i++) for (int j = 0; j < no; j++) {
         float p = parallel[i >= j ? i * (i + 1) / 2 + j : j * (j + 1) / 2 + i], c = crossed[(a * no + j) * width + b * no + i];
         int at = (a * no + i) * width + b * no + j;
-        sum[at] -= (float)x * (p + c);
-        if (difference) difference[at] -= (float)x * (p - c);
+        sum[at] -= p + c;
+        if (difference) difference[at] -= p - c;
     }
 }
 

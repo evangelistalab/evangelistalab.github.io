@@ -3,11 +3,12 @@
 
 import { dot, eigh, matmul } from './linalg.js';
 import { massOf, rigidMotions, rotorMoments, without } from './structure.js';
-import { CM } from './units.js';
-import { norm, position } from './vectors.js';
+import { ALPHA, CM, ROTATORY } from './units.js';
+import { inner, norm, position } from './vectors.js';
 
 const WAVENUMBER = 5140.4871;           // cm⁻¹ of a harmonic frequency of 1 (Eh/bohr²/u)^½
 const INTENSITY = 974.8801;             // km/mol for a dipole derivative of 1 e/u^½
+const ROTATION = 1e4 * ROTATORY * ALPHA * (WAVENUMBER / CM) ** 2;       // 10⁻⁴⁴ esu² cm² for a product of 1 e/u^½ and 1 atomic unit/u^½
 const FORCELESS = 4.5e-4;               // Eh/bohr, largest force at a stationary point
 const TINY = 30;                        // cm⁻¹, imaginary frequencies that small numerical errors can cause
 
@@ -24,10 +25,11 @@ export function kindOfPoint(force, modes = null) {
 }
 
 // atoms in any unit; hess in Eh/bohr²; dipoles, derivatives of the dipole (3 × 3
-// atoms, in e). Returns the modes by increasing frequency: { frequency in cm⁻¹,
-// negative if imaginary; intensity in km/mol; displacements, 3 per atom, with the
-// largest atom moving by 1 }.
-export function normalModes(atoms, hess, dipoles) {
+// atoms, in e); axial, null or the axial tensors of dichroism.js. Returns the modes by
+// increasing frequency: { frequency in cm⁻¹, negative if imaginary; intensity in km/mol;
+// rotation, null or the rotatory strength in 10⁻⁴⁴ esu² cm²; displacements, 3 per atom, with
+// the largest atom moving by 1 }.
+export function normalModes(atoms, hess, dipoles, axial = null) {
     const n3 = 3 * atoms.length;
     const masses = atoms.map(a => massOf(a.symbol));
     const rigid = rigidMotions(atoms.map(position), masses);
@@ -40,11 +42,13 @@ export function normalModes(atoms, hess, dipoles) {
     const { values, vectors } = eigh(F, n3);
     return Array.from({ length: n3 - rigid.length }, (_, k) => {
         const move = weights.map((w, i) => vectors[i * n3 + k] * w);
-        const change = [0, 1, 2].map(q => dot(move, dipoles.subarray(q * n3, (q + 1) * n3)));
+        const along = tensors => [0, 1, 2].map(q => dot(move, tensors.subarray(q * n3, (q + 1) * n3)));
+        const change = along(dipoles);
         const farthest = Math.max(...atoms.map((__, a) => norm(move.subarray(3 * a, 3 * a + 3))));
         return {
             frequency: Math.sign(values[k]) * Math.sqrt(Math.abs(values[k])) * WAVENUMBER,
-            intensity: INTENSITY * norm(change) ** 2, displacements: Array.from(move, v => v / farthest),
+            intensity: INTENSITY * norm(change) ** 2, rotation: axial && ROTATION * inner(change, along(axial)),
+            displacements: Array.from(move, v => v / farthest),
         };
     });
 }

@@ -68,10 +68,17 @@
                 <div class="qc-fields">
                     <label>Charge <input type="number" id="qc-charge" value="0" step="1"></label>
                     <label>Multiplicity <input type="number" id="qc-multiplicity" value="1" min="1" step="1"></label>
-                    <label class="qc-wide">Method <select id="qc-method"></select></label>
+                    <div class="qc-wide qc-ladder">
+                        <label for="qc-method-button">Method</label>
+                        <select id="qc-method" hidden></select>
+                        <button type="button" id="qc-method-button" class="qc-choice" role="combobox" aria-haspopup="listbox"
+                            aria-expanded="false" aria-controls="qc-methods"></button>
+                        <div id="qc-methods" class="qc-methods" role="listbox" aria-label="Methods, on Jacob's ladder" hidden></div>
+                    </div>
                     <label class="qc-wide">Dispersion correction <select id="qc-dispersion">
                             <option value="none">None</option>
                             <option value="d3">D3(BJ)</option>
+                            <option value="own" hidden>Part of the method</option>
                         </select></label>
                     <label class="qc-wide">Basis set <select id="qc-basis"></select></label>
                     <label class="qc-wide">Starting guess <select id="qc-guess">
@@ -277,24 +284,37 @@
                         <p id="qc-excited-warning" class="qc-small qc-error"></p>
                         <div class="qc-split">
                             <div class="qc-list">
-                                <div class="qc-row qc-state qc-head" aria-hidden="true"><span></span><span>eV</span><span>nm</span><span title="Oscillator strength">f</span><span>Main transition</span></div>
+                                <div class="qc-row qc-state qc-head" aria-hidden="true"><span></span><span>eV</span><span>nm</span><span id="qc-strength" title="Oscillator strength">f</span><span>Main transition</span></div>
                                 <div id="qc-states" role="group" aria-label="Excited states: select one to see where its electron goes"></div>
                             </div>
-                            <div id="qc-absorption-panel">
-                                <div class="qc-slider">
-                                    <label for="qc-width">Line width</label>
-                                    <input type="range" id="qc-width" min="0.1" max="1" step="0.05" value="0.4">
-                                    <span id="qc-width-value"></span>
-                                    <span role="group" aria-label="Unit" class="qc-chips">
-                                        <button type="button" id="qc-unit-nm" class="qc-chip" aria-pressed="true">nm</button>
-                                        <button type="button" id="qc-unit-ev" class="qc-chip" aria-pressed="false">eV</button>
-                                    </span>
+                            <div id="qc-spectrum-panel">
+                                <div role="group" aria-label="Spectrum" class="qc-chips">
+                                    <button type="button" id="qc-spectrum-uv" class="qc-chip" aria-pressed="true">Absorption</button>
+                                    <button type="button" id="qc-spectrum-cd" class="qc-chip" aria-pressed="false">Circular dichroism</button>
                                 </div>
-                                <svg id="qc-absorption" class="qc-plot" role="img" aria-label="Calculated absorption spectrum"></svg>
+                                <p id="qc-not-chiral" hidden>This geometry is the same as its mirror image, so it absorbs left and right
+                                    circularly polarized light equally and has no circular dichroism. Among the examples,
+                                    C₃H₆O (propylene oxide) has one.</p>
+                                <div id="qc-spectrum-plot">
+                                    <div class="qc-slider">
+                                        <label for="qc-width">Line width</label>
+                                        <input type="range" id="qc-width" min="0.1" max="1" step="0.05" value="0.4">
+                                        <span id="qc-width-value"></span>
+                                        <span role="group" aria-label="Unit" class="qc-chips">
+                                            <button type="button" id="qc-unit-nm" class="qc-chip" aria-pressed="true">nm</button>
+                                            <button type="button" id="qc-unit-ev" class="qc-chip" aria-pressed="false">eV</button>
+                                        </span>
+                                    </div>
+                                    <svg id="qc-spectrum" class="qc-plot" role="img" aria-label="Calculated absorption spectrum"></svg>
+                                    <p class="qc-small"><span id="qc-about-cd" hidden>How much more left than right circularly
+                                        polarized light the molecule absorbs, from the rotatory strengths R (in
+                                        10⁻⁴⁰ esu² cm²). Its mirror image has the same spectrum upside down. Even the signs
+                                        need a good basis set, best with diffuse functions, such as def2-SVPD. </span>In the
+                                        shaded region there are more states than were computed.<span id="qc-triplets"> Triplets are left
+                                        out of the spectrum: they absorb almost no light.</span></p>
+                                </div>
                                 <p class="qc-small">Select a state to see where its electron comes from (the hole) and
-                                    where it goes, as natural transition orbitals. In the shaded region there are more
-                                    states than were computed.<span id="qc-triplets"> Triplets are left out of the spectrum: they
-                                    absorb almost no light.</span></p>
+                                    where it goes, as natural transition orbitals.</p>
                             </div>
                         </div>
                     </div>
@@ -309,11 +329,32 @@
                         <p id="qc-modes-warning" class="qc-small qc-error"></p>
                         <div class="qc-split">
                             <div class="qc-list">
-                                <div class="qc-row qc-mode qc-head" aria-hidden="true"><span></span><span>cm⁻¹</span><span>IR, km/mol</span></div>
+                                <div class="qc-row qc-mode qc-head" aria-hidden="true"><span></span><span>cm⁻¹</span><span id="qc-mode-strength">IR, km/mol</span></div>
                                 <div id="qc-modes" role="group" aria-label="Normal modes: select one to animate it"></div>
                             </div>
                             <div>
-                                <svg id="qc-infrared" class="qc-plot" role="img" aria-label="Calculated infrared spectrum"></svg>
+                                <div role="group" aria-label="Spectrum of the vibrations" class="qc-chips">
+                                    <button type="button" id="qc-infrared-ir" class="qc-chip" aria-pressed="true">Infrared</button>
+                                    <button type="button" id="qc-infrared-cd" class="qc-chip" aria-pressed="false">Circular dichroism</button>
+                                </div>
+                                <p id="qc-modes-not-chiral" hidden>This geometry is the same as its mirror image, so its vibrations
+                                    absorb left and right circularly polarized light equally and have no circular dichroism. Among
+                                    the examples, those of C₃H₆O (propylene oxide) do.</p>
+                                <div id="qc-infrared-plot">
+                                    <div class="qc-slider">
+                                        <label for="qc-infrared-width">Line width</label>
+                                        <input type="range" id="qc-infrared-width" min="8" max="48" step="4" value="24">
+                                        <span id="qc-infrared-width-value"></span>
+                                        <span role="group" aria-label="Range" class="qc-chips">
+                                            <button type="button" id="qc-infrared-all" class="qc-chip" aria-pressed="true">All</button>
+                                            <button type="button" id="qc-fingerprint" class="qc-chip" aria-pressed="false" title="600 to 1800 cm⁻¹">Fingerprint</button>
+                                        </span>
+                                    </div>
+                                    <svg id="qc-infrared" class="qc-plot" role="img" aria-label="Calculated infrared spectrum"></svg>
+                                    <p id="qc-about-vcd" class="qc-small" hidden>How much more left than right circularly polarized infrared
+                                        light the vibrations absorb, from the rotatory strengths R (in 10⁻⁴⁴ esu² cm²). The mirror
+                                        image has the same spectrum upside down.</p>
+                                </div>
                                 <p class="qc-small">Select a mode to animate it in the 3D view, and again to stop it.
                                     Harmonic frequencies are usually a few percent higher than measured ones.</p>
                             </div>
@@ -398,12 +439,19 @@
                 error this makes in the total energy is below 0.001 E<sub>h</sub> for the examples we checked, up to
                 benzene, and it is what makes the program fast enough for a web page.</p>
             <p>DFT adds an exchange–correlation energy that depends on the density at each point in space, summed
-                over a grid of points around every atom. Hybrid functionals (B3LYP and PBE0) also mix in part of the
-                Hartree–Fock exchange.</p>
-            <p>None of these functionals has the attraction between electrons that move together at a distance, called
-                dispersion, and Hartree–Fock misses it too. It holds molecules together in liquids and crystals: without
+                over a grid of points around every atom. The menu sorts the functionals by what else they use, on the
+                rungs of what is called Jacob's ladder. GGAs (PBE and BLYP) add the gradient of the density, and
+                meta-GGAs (r²SCAN) also the density of the kinetic energy. Hybrids (PBE0 and B3LYP) replace part of
+                their exchange by that of Hartree–Fock, which is exact. Range-separated hybrids (CAM-B3LYP, ωB97X-D and
+                ωB97X-V) have more of it for electrons that are far apart, which matters most for excited states that
+                move an electron over a distance. Results tend to get better from one rung to the next, but not for
+                every molecule or property.</p>
+            <p>Hartree–Fock and most of these functionals miss the attraction between electrons that move together at a
+                distance, called dispersion. It holds molecules together in liquids and crystals: without
                 it, two methane molecules repel each other with B3LYP. The D3 correction adds it as a sum over pairs of
-                atoms, at almost no cost. It changes energies, geometries and vibrations, but not the orbitals.</p>
+                atoms, at almost no cost. It changes energies, geometries and vibrations, but not the orbitals.
+                ωB97X-D always has a similar sum, called D2. ωB97X-V instead gets dispersion from the density itself, as
+                a sum over all pairs of grid points (VV10), which takes longer.</p>
             <p>Each calculation also gives the forces on the nuclei. Where they all vanish, the geometry is a stationary
                 point of the energy, but only for that method and basis set: another one moves it a little.
                 Optimizing the geometry follows the forces downhill to such a point, usually the nearest minimum. The search keeps any symmetry it starts with, so a flat ammonia molecule stays flat: start from a
@@ -422,6 +470,17 @@
                 few pairs of orbitals as possible, often one: an electron leaves the hole and enters the other. Expect errors of a few
                 tenths of an eV, and larger ones when the electron moves far from the hole. High states that spread
                 far from the molecule also need the diffuse functions of def2-SVPD or def2-TZVPD.</p>
+            <p>A chiral molecule, one that differs from its mirror image, absorbs left and right circularly polarized
+                light differently. This circular dichroism has opposite signs for the two mirror images, so a comparison
+                with a measured spectrum tells which one is in a sample. The rotatory strength <i>R</i> of a state depends
+                on the electric and the magnetic moment of its transition and on the angle between them, which makes it
+                more sensitive to the geometry, the functional and the basis set than <i>f</i>. Trust the signs of the
+                strong bands more than their heights. Flexible molecules show an average over all their shapes, but a
+                calculation is for one of them.</p>
+            <p>Vibrations have circular dichroism too (VCD). It is thousands of times weaker than infrared absorption,
+                but there are many bands to compare, and their signs are more reliable than those of excited states. The
+                magnetic moment of a vibration needs the response of the electrons both to moving the nuclei and to a
+                magnetic field, so the program computes it only for chiral molecules.</p>
             <p>In a magnetic field, the electrons start to circulate and shield the nuclei. The program computes this
                 response with basis functions that depend on the field (GIAOs), so that the results do not depend on
                 where the origin is. The chemical shift compares the shielding of a nucleus with that in a reference,
@@ -440,17 +499,27 @@
                 which is also used in place of SAP when there are core potentials; DIIS convergence, or a trust-region
                 second-order method after 30 iterations;
                 Becke partitioning with Lebedev angular grids; analytic gradients, with the fitted two-electron density contracted directly with the derivative
-                integrals and without the small contribution of the moving grid; BFGS optimization from Lindh's model Hessian; a smaller grid for the response of the orbitals; Hirshfeld charges with spherical Hartree–Fock atoms, and ESP charges
+                integrals and without the small contribution of the moving grid; BFGS optimization from Lindh's model Hessian; a smaller grid for the response of the orbitals; rotatory strengths of excited states in the velocity form, and those of vibrations by <a href="https://doi.org/10.1021/j100251a006">Stephens' theory</a> with <a href="https://doi.org/10.1016/0009-2614(96)00154-6">GIAOs</a>, neither of which depends on the origin; Hirshfeld charges with spherical Hartree–Fock atoms, and ESP charges
                 fitted on four shells around the molecule (Merz–Singh–Kollman); g-tensors with the effective nuclear charges of
                 <a href="https://doi.org/10.1021/j100205a033">Koseki, Schmidt and Gordon</a>, for H to Ar; nuclear moments from
                 N. J. Stone's tables for the IAEA. The integrals and matrix products run in
                 WebAssembly, and larger calculations are shared among several web workers. B3LYP uses the VWN RPA correlation fit, as in most
-                programs. The D3 correction has the damping of
+                programs. <a href="https://doi.org/10.1021/acs.jpclett.0c02405">r²SCAN</a> and
+                <a href="https://doi.org/10.1039/b810189b">ωB97X-D</a> get 1.5 times as many grid points along the
+                distance from each atom, and ωB97X-D also more at each distance, because they are less smooth than the
+                others. In
+                <a href="https://doi.org/10.1016/j.cplett.2004.06.011">CAM-B3LYP</a>, ωB97X-D and
+                <a href="https://doi.org/10.1039/c3cp54374a">ωB97X-V</a>, the long-range exchange has the same fit as the
+                rest of the repulsion. VV10 has a smaller grid than the rest of the functional. With r²SCAN, the
+                shieldings include the <a href="https://doi.org/10.1016/j.cplett.2004.04.049">change of the kinetic energy density</a>
+                with the field. The D3 correction has the damping of
                 <a href="https://doi.org/10.1002/jcc.21759">Becke and Johnson</a>, with its published parameters for each
                 method, and leaves out the term for three atoms. No spin–orbit coupling or, up to Kr, relativity is included. Basis sets and core
                 potentials are from the
                 <a href="https://www.basissetexchange.org">Basis Set Exchange</a>.</p>
         </details>
+    </main>
+
     <script src="/js/script.js"></script>
     <script type="module" src="ui/app.js"></script>
 </body>

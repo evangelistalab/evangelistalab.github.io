@@ -266,22 +266,22 @@ API(void, firstDerivative)(int ia, int groups, int n, double *out) {
 // ---------------------------------------------------------------- the metric
 
 // Derivatives of (P|Q) by the center of P: 3 x naux x naux
-API(void, metricDerivative)(double *out) {
+API(void, metricDerivative)(double omega, double *out) {
     memset(out, 0, sizeof(double) * 3 * naux * naux);
-    eachFit(1, [&](int, int P, double c, int h, const double *H) {
+    eachFit(omega, 1, [&](int, int P, double c, int h, const double *H) {
         for (int e = 0; e < 3; e++) axpy(c, H + UP[h][e] * naux, out + (e * naux + P) * naux, naux);
     });
 }
 
 // grad += 1/2 sum_PQ G_PQ d(P|Q) and hess += 1/2 sum_PQ G_PQ d2(P|Q), for symmetric G
-API(void, metricGradient)(const double *G, double *grad) {
-    eachFit(1, [&](int A, int P, double c, int h, const double *H) {
+API(void, metricGradient)(double omega, const double *G, double *grad) {
+    eachFit(omega, 1, [&](int A, int P, double c, int h, const double *H) {
         for (int e = 0; e < 3; e++) grad[3 * A + e] += c * dot(H + UP[h][e] * naux, G + P * naux, naux);
     });
 }
-API(void, metricHessian)(const double *G, double *hess) {
+API(void, metricHessian)(double omega, const double *G, double *hess) {
     int n = 3 * natom;
-    eachFit(2, [&](int A, int P, double c, int h, const double *H) {
+    eachFit(omega, 2, [&](int A, int P, double c, int h, const double *H) {
         for (int k = 0; k < 3; k++) for (int l = 0; l < 3; l++) {
             const double *d2 = H + UP[UP[h][k]][l] * naux, *g = G + P * naux;
             for (int C = 0; C < natom; C++) {

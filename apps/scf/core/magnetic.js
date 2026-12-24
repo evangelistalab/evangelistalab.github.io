@@ -17,9 +17,11 @@
 // α² m · (r − C) × p / |r − C|³, and the shielding is σ = ∂²E/∂B∂m.
 
 import { addProjectorMoments } from './ecp.js';
+import { toFitted } from './fit.js';
 import { fittedDensities } from './gradient.js';
 import { axpy, density, dot, fromTriangles, matmul, part, stack, total } from './linalg.js';
-import { kernels, put64, read, scoped } from './native.js';
+import { put64, read, scoped } from './native.js';
+import { nonlocalPotential } from './nonlocal.js';
 import { OrbitalSpace } from './orbital-space.js';
 import { principal } from './properties.js';
 import { cut } from './share.js';
@@ -27,10 +29,10 @@ import { findBonds, findRings } from './structure.js';
 import { ALPHA, BOHR, G_ELECTRON } from './units.js';
 import { cross, minus, plus, position, times, unit } from './vectors.js';
 
-// Derivatives of the density of each spin by the field, 3 × n × n. calc: from a well
-// converged result of runSCF
+// Derivatives by the field: D1s, of the density of each spin, 3 × n × n; and vectors, the u of
+// the orbitals. calc: from a well converged result of runSCF
 export async function magneticResponse(calc, report = () => {}) {
-    const { atoms, basis, set, naux, pool, L, exx, dft } = calc;
+    const { atoms, basis, set, pool, fit, exact, dft, nonlocal } = calc;
     const { n, atomOf } = basis;
     const space = new OrbitalSpace({ ...calc, responseGrid: null });
     const { states, Os } = space;
@@ -39,11 +41,14 @@ export async function magneticResponse(calc, report = () => {}) {
     const D = total(Os.map(({ O, no }) => density(O, n, no)));
     if (space.closed) for (let i = 0; i < D.length; i++) D[i] *= 2;
     const { c, Cs } = await fittedDensities(calc, Os, D);
-    const parts = await pool.run('magneticMatrices', () => ({ c, Os, Cs, exx }));
+    const parts = await pool.run('magneticMatrices', () => ({ c, Os, Cs }));
     const [S, H] = ['S', 'H'].map(name => fromTriangles(parts.map(p => p[name]), n, -1));
     addProjectorMoments(atoms, basis, set, H);
-    // The potential of a functional is multiplied by (A − B) × r / 2
-    const potentials = dft ? (await pool.run('potentialMoments', () => ({ Os }))).reduce((sum, p) => sum.map((M, s) => total([M, p[s]]))) : [];
+    // The potential of a functional is multiplied by (A − B) × r / 2, and the momentum in the
+    // density of the kinetic energy changes as well
+    if (nonlocal) await nonlocalPotential(pool, Os);
+    const found = dft ? await pool.run('potentialMoments', () => ({ Os })) : [];
+    const [potentials, turning] = ['moments', 'turning'].map(name => (dft ? Os.map((_, s) => found[0][s][name] && total(found.map(p => p[s][name]))) : []));
     const places = Array.from(atomOf, A => position(atoms[A]));
     const Fs = states.map((_, s) => {
         const F = H.map(M => M.slice());
@@ -55,38 +60,45 @@ export async function magneticResponse(calc, report = () => {}) {
             F[1][i * n + j] += y / 2;
             F[2][i * n + j] += z / 2;
         }
+        if (turning[s]) F.forEach((Fq, q) => {
+            const N = part(turning[s], q, n * n);
+            for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) Fq[i * n + j] += (N[j * n + i] - N[i * n + j]) / 4;
+        });
         return F;
     });
 
     // The part −½ O S'_oo of the orbitals, and what follows from it
     const kept = states.map(({ O, no }) => stack(S.map(M => matmul(O, matmul(M, O, n, n, no), no, n, no, { ta: true }).map(x => -x / 2))));
     let fixed = null;
-    if (exx > 0) {
+    if (exact) {
         fixed = (await space.respondWithin(kept, { antisymmetric: true })).virtual;
-        axpy(-exx, await exchangeAtFixedOrbitals(space, naux, L, parts.map(p => p.exchange)), fixed);
+        axpy(-1, await exchangeAtFixedOrbitals(space, fit, parts.map(p => p.exchange)), fixed);
     }
     const right = stack(S.map((M, q) => space.toVirtual(states.map(({ O, no, eps }, s) => {
         const [SO, FO] = [M, Fs[s][q]].map(X => matmul(X, O, n, n, no));
         return SO.map((x, k) => eps[k % no] * x - FO[k]);
     })))).map((x, k) => x - (fixed?.[k] ?? 0));
-    const changes = space.toOrbitals(await space.solve(right, { field: true, progress: f => report('progress', f) }), 3);
-    return states.map(({ O, no }, s) => stack(S.map((_, q) => {
+    const vectors = await space.solve(right, { field: true, progress: f => report('progress', f) });
+    const changes = space.toOrbitals(vectors, 3);
+    const D1s = states.map(({ O, no }, s) => stack(S.map((_, q) => {
         const C1 = matmul(O, part(kept[s], q, no * no), n, no, no);
         axpy(1, part(changes[s], q, n * no), C1);
         const half = matmul(C1, O, n, no, n, { tb: true });
         return half.map((x, k) => x - half[(k % n) * n + Math.floor(k / n)]);
     })));
+    return { D1s, vectors };
 }
 
 // K' O between virtual and occupied orbitals, for the exchange matrix K with the
-// derivatives of the integrals: Σ_iP [(ai|P)' C_ij^P + C_ai^P (ij|P)'] as vectors
-async function exchangeAtFixedOrbitals(space, naux, L, parts) {
-    const { n, pool, states } = space;
+// derivatives of the integrals: Σ_iP [(ai|P)' C_ij^P + C_ai^P (ij|P)'] as vectors, where C is
+// C~ of fittedDensities
+async function exchangeAtFixedOrbitals(space, fit, parts) {
+    const { n, naux, pool, states } = space;
     const sum = (s, name) => total(parts.map(p => p[s][name]));
     const X = states.map(({ no }, s) => (no ? sum(s, 'X') : new Float64Array(0)));
     const pieces = states.map(({ no }, s) => (no ? scoped(() => {
         const A = put64(sum(s, 'A'));
-        kernels.forward(3 * no * no, naux, put64(L), A);
+        toFitted(fit, 3 * no * no, A);
         return cut(read(A, 3 * no * no * naux), naux, pool.parts);
     }) : null));
     const rest = await pool.run('exchangeOfPairs', k => ({ Zs: pieces.map(p => p?.[k] ?? null), count: 3 }));
@@ -112,8 +124,11 @@ async function momentTensors(calc, D, D1, points) {
 export async function shieldingTensors(calc, D1s, points) {
     const both = calc.Os.length === 1 ? 2 : 1;
     const D1 = total(D1s.map(M => M.slice())).map(x => both * x);
-    return (await momentTensors(calc, calc.D, D1, points)).map(tensors => {
-        const [diamagnetic, paramagnetic] = [tensors.diamagnetic, tensors.paramagnetic].map(M => M.map(x => 1e6 * x));
+    // The moments also change the density of the kinetic energy, if the functional has that
+    const currents = calc.dft ? total(await calc.pool.run('currentMoments', () => ({ Os: calc.Os, D1s, points: points.flat() }))) : null;
+    return (await momentTensors(calc, calc.D, D1, points)).map((tensors, k) => {
+        const more = currents ? part(currents, k, 9).map(x => ALPHA ** 2 * x) : null;
+        const [diamagnetic, paramagnetic] = [tensors.diamagnetic, tensors.paramagnetic.map((x, i) => x + (more?.[i] ?? 0))].map(M => M.map(x => 1e6 * x));
         return { total: diamagnetic.map((x, i) => x + paramagnetic[i]), diamagnetic, paramagnetic };
     });
 }
@@ -128,7 +143,7 @@ const effectiveCharge = Z => Z * (Z <= 2 ? 1 : Z <= 10 ? 0.3 + 0.05 * Z : 1.05 -
 // 3 × 3. A moment of the spin at a nucleus acts on the electrons as one of the nucleus
 // does, so spin–orbit coupling needs the same integrals as the shielding, with the density
 // of the unpaired electrons; and their mass increases with the kinetic energy.
-export async function gShift(calc, D1s) {
+async function gShift(calc, D1s) {
     const { atoms, basis: { n }, Os, T } = calc;
     const [D, D1] = [Os.map(({ O, no }) => density(O, n, no)), D1s].map(([up, down]) => up.map((x, i) => x - down[i]));
     const unpaired = Os[0].no - Os[1].no;
@@ -154,7 +169,7 @@ const symmetric = M => M.map((x, i) => (x + M[3 * (i % 3) + Math.floor(i / 3)]) 
 export async function magneticProperties(calc, report) {
     const { atoms } = calc;
     if (calc.Os.length > 1) checkCharges(atoms);
-    const D1s = await magneticResponse(calc, report);
+    const { D1s } = await magneticResponse(calc, report);
     if (calc.Os.length > 1) {
         const shift = await gShift(calc, D1s);
         return { g: principal(symmetric(shift)).sort((a, b) => a - b).map(x => G_ELECTRON + x), shift: (shift[0] + shift[4] + shift[8]) / 3 };

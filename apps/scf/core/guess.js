@@ -8,7 +8,9 @@
 import { loadSet } from './basis.js';
 import { addProjectors } from './ecp.js';
 import { CONFIGURATION } from './elements.js';
-import { Engine, metricFactor } from './engine.js';
+import { Engine } from './engine.js';
+import { makeFit } from './fit.js';
+import { METHODS } from './functionals.js';
 import { axpy, density, fromTriangles, packDensity, unpack } from './linalg.js';
 import { scoped } from './native.js';
 import { diagonalize, inverseSqrt } from './orbitals.js';
@@ -40,7 +42,7 @@ function atomOrbitals({ symbol, Z, charge }, set, fitting) {
         addProjectors(atoms, engine.basis, set, V);
         axpy(1, V, H);
         engine.integrals();
-        const { rows, pieces } = engine.fit({ L: metricFactor(engine.aux.n) });
+        const { rows, pieces } = engine.fit({ fit: makeFit(engine.aux.n, METHODS.hf) });
         engine.collect([{ rows, piece: pieces[0] }]);
 
         // Half occupations of the shells of each l. All functions with the same l

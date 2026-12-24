@@ -23,12 +23,13 @@ const MAX_ITERATIONS = 20;              // for a step, and for a curvature
 
 const norm = v => Math.sqrt(dot(v, v));
 
-// A small grid is enough for the directions of the steps, and for the signs of curvatures
-const roughSpace = calc => new OrbitalSpace({ ...calc, responseGrid: calc.dft ? 'small' : null });
+// A small grid is enough for the directions of the steps, and for the signs of curvatures,
+// and the nonlocal correlation is too small to matter
+const roughSpace = calc => new OrbitalSpace({ ...calc, nonlocal: false, responseGrid: calc.dft ? 'small' : null });
 
 // Go down in energy from some orbitals { C, m } of each spin. evaluate(Os) resolves to
-// the state of occupied orbitals, with its Fs and energy; system has basis, S, pool, exx
-// and dft, as calc from runSCF; record({ energy, error }) is called for each step, and
+// the state of occupied orbitals, with its Fs and energy; system has basis, S, pool,
+// exact and dft, as calc from runSCF; record({ energy, error }) is called for each step, and
 // returns false to stop. Resolves to { converged, orbitals, Os, state }.
 export async function descend(system, counts, start, evaluate, tolerance, record) {
     const { basis: { n }, S } = system;

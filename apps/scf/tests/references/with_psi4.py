@@ -4,13 +4,11 @@ import numpy as np
 import psi4
 from psi4.driver.procrouting.response.scf_response import tdscf_excitations
 
-from common import BOHR, DEBYE, EV, FITTING, MOLECULES, NUCLEI, basis_set, principal, quadrupole_coupling, traceless, write
+from common import BOHR, DEBYE, EV, FITTING, MOLECULES, NUCLEI, ROTATORY, basis_set, principal, quadrupole_coupling, traceless, write
 
 ALPHA = 7.2973525643e-3
 MHZ = 6.579683920502e9
 G_ELECTRON = 2.00231930436
-# Psi4's SVWN has another fit of the correlation energy than the app
-LDA = {'name': 'lda', 'x_functionals': {'LDA_X': {}}, 'c_functionals': {'LDA_C_VWN': {}}}
 
 psi4.core.be_quiet()
 
@@ -51,8 +49,6 @@ def prepare(key):
         'e_convergence': 1e-10, 'd_convergence': 1e-8, 'maxiter': 200, 'save_jk': True,
         'dft_spherical_points': 590, 'dft_radial_points': 99,
     })
-    if method == 'lda':
-        return mol, {'name': 'scf', 'dft_functional': LDA}
     if method.endswith('-d3'):
         # Without the term for three atoms
         return mol, {'name': method.replace('-d3', '-d3bj2b')}
@@ -117,15 +113,25 @@ def polarizability(key):
 
 
 # Lowest 7 states of each spin, [energy in eV, oscillator strength]
+# With exchange at long range, the residuals stay above 1e-6
+def excitations(wfn, key, **options):
+    return tdscf_excitations(wfn, states=12, tda=key.endswith('tda'), r_convergence=5e-6, maxiter=200, **options)
+
+
 def excited(key):
     _, wfn = converged(key)
     kinds = [('singlet', 'NONE'), ('triplet', 'ONLY')] if wfn.nalpha() == wfn.nbeta() else [('both', 'NONE')]
     out = {}
     for name, triplets in kinds:
-        states = tdscf_excitations(wfn, states=12, triplets=triplets, tda=key.endswith('tda'), r_convergence=1e-6, maxiter=200)
-        found = sorted([float(s['EXCITATION ENERGY']) * EV, float(s['OSCILLATOR STRENGTH (LEN)'])] for s in states)
+        found = sorted([float(s['EXCITATION ENERGY']) * EV, float(s['OSCILLATOR STRENGTH (LEN)'])] for s in excitations(wfn, key, triplets=triplets))
         out[name] = [[e, 0.0 if name == 'triplet' else f] for e, f in found][:7]
     return out
+
+
+# Energies and rotatory strengths
+def dichroism(key):
+    _, wfn = converged(key)
+    return sorted([float(s['EXCITATION ENERGY']) * EV, ROTATORY * ALPHA * float(s['ROTATORY STRENGTH (VEL)'])] for s in excitations(wfn, key))[:8]
 
 
 def properties(key):
@@ -175,19 +181,31 @@ def properties(key):
     return out
 
 
+# Of ωB97X-D
+def dispersion(key):
+    name, method = key.split()
+    assert method == 'wb97x-d'
+    mol, _ = prepare(f'{name} def2-svp hf')
+    pairs = psi4.driver.EmpiricalDispersion(name_hint='wb97x-d', level_hint='chg')
+    return {'energy': pairs.compute_energy(mol), 'gradient': pairs.compute_gradient(mol).np}
+
+
 def symmetric(values):                  # from xx, xy, xz, yy, yz, zz
     xx, xy, xz, yy, yz, zz = values
     return np.array([[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]])
 
 
 CASES = {
-    energy: [f'{m} def2-svp {f}' for m in ['h2o', 'o2', 'nh4+', 'ch2o'] for f in ['hf', 'lda', 'pbe', 'blyp', 'pbe0', 'b3lyp']]
+    energy: [f'{m} def2-svp {f}' for m in ['h2o', 'o2', 'nh4+', 'ch2o'] for f in ['hf', 'pbe', 'blyp', 'r2scan', 'pbe0', 'b3lyp', 'cam-b3lyp', 'wb97x-d', 'wb97x-v']]
     + ['ch3cl sto-3g blyp', 'hi def2-tzvp pbe', 'n2 cc-pvtz b3lyp', 'h2o pcseg-2 pbe0', 'ch2o def2-tzvpp hf'],
     gradient: [f'{m} def2-svp {f}' for m in ['h2o', 'ch2o', 'o2', 'hi'] for f in ['hf', 'b3lyp']]
-    + [f'ch4-dimer def2-svp {f}-d3' for f in ['hf', 'pbe', 'blyp', 'pbe0', 'b3lyp']],
+    + [f'ch4-dimer def2-svp {f}-d3' for f in ['hf', 'pbe', 'blyp', 'pbe0', 'b3lyp']] + ['h2o def2-svp cam-b3lyp', 'o2 def2-svp wb97x-d'],
     vibrations: ['h2o def2-svp hf', 'h2o def2-svp hf-d3', 'h2o+ def2-svp hf', 'ch2o def2-svp hf', 'hi def2-svp hf', 'ch3cl def2-svp hf'],
-    excited: [f'{m} def2-svp {f} {t}' for m in ['h2o', 'ch2o', 'o2'] for f in ['hf', 'b3lyp'] for t in ['tda', 'full']],
+    excited: [f'{m} def2-svp {f} {t}' for m in ['h2o', 'ch2o', 'o2'] for f in ['hf', 'b3lyp'] for t in ['tda', 'full']]
+    + ['h2o def2-svp cam-b3lyp tda', 'h2o def2-svp cam-b3lyp full'],
+    dichroism: [f'h2o2 def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']] + ['h2o2 def2-svp cam-b3lyp full', 'h2o2+ def2-svp b3lyp full'],
     properties: ['h2o def2-svp hf', 'hi def2-svp b3lyp', 'ch2o def2-tzvp pbe', 'o2 def2-tzvp hf', 'ch3cl def2-svp blyp'],
+    dispersion: ['ch4-dimer wb97x-d', 'ch3cl wb97x-d', 'hi wb97x-d'],
 }
 
 if __name__ == '__main__':

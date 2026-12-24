@@ -3,17 +3,22 @@
 //
 //   E' = Σ D (T + V)' − Σ W S' + Σ Γ_μν^P (μν|P)' − ½ Σ γ_PQ (P|Q)' + E_xc' + E_nuc',
 //
-// where W is the energy-weighted density and, with x the fraction of exact
-// exchange, c = J⁻¹ (P|μν) D and C_ij = J⁻¹ (P|ij) for occupied orbitals i, j,
+// where W is the energy-weighted density and, with J = (P|Q), c = J⁻¹ (P|μν) D and
+// C_ij = J⁻¹ (P|ij) for occupied orbitals i, j. The repulsion in exact exchange can be another
+// one (fit.js), with a matrix K = x J + y J~ where J~ = (P|erf(ωr)/r|Q). Then, with
+// C~ = J⁻¹ K C,
 //
-//   Γ_μν^P = c^P D_μν − x Σ_σ Σ_ij O_μi C_ij^P O_νj,
-//   γ_PQ   = c^P c^Q − x Σ_σ Σ_ij C_ij^P C_ij^Q.
+//   Γ_μν^P = c^P D_μν − Σ_σ Σ_ij O_μi C~_ij^P O_νj,
+//   γ      = c cᵀ − Σ_σ Σ_ij (C~_ij C_ijᵀ + C_ij C~_ijᵀ − x C_ij C_ijᵀ),
 //
-// Only c and the small C_ij are stored. The engines build Γ as they go.
+// and there is one more term, −½ Σ_PQ J~'_PQ y Σ_σ Σ_ij C_ij^P C_ij^Q. Only c and the small
+// C_ij and C~_ij are stored. The engines build Γ as they go.
 
 import { addProjectorGradient } from './ecp.js';
+import { toCoefficients } from './fit.js';
 import { axpy, matmul, packDensity, total } from './linalg.js';
-import { kernels, put64, read, scoped, zeros64 } from './native.js';
+import { f64, kernels, put64, read, scoped, zeros64 } from './native.js';
+import { nonlocalPotential } from './nonlocal.js';
 import { addRepulsionGradient } from './nuclei.js';
 import { join } from './share.js';
 
@@ -26,39 +31,59 @@ export function energyWeighted({ basis: { n }, Fs }, Os) {
     }));
 }
 
-// Fitted densities c and C_ij (for each spin, if there is exact exchange), and −γ
-export async function fittedDensities({ basis, naux, pool, L, exx }, Os, D) {
-    const spins = Os.length === 1 ? 2 : 1;
-    const exchanging = exx > 0 ? Os : [];
+// The fitted density c, and for each spin, if there is exact exchange, plain: C_ij, and
+// Cs: C~_ij. metrics: what to contract with half the derivatives of (P|Q), and of the
+// repulsion at long range if there is one, as { omega, G }.
+export async function fittedDensities({ basis, naux, pool, fit, exact }, Os, D) {
+    const both = Os.length === 1 ? 2 : 1;
     const packed = packDensity(D, basis.n);
-    const parts = await pool.run('occupiedIntegrals', () => ({ D: packed, Os: exchanging }));
+    const parts = await pool.run('occupiedIntegrals', () => ({ D: packed, Os: exact ? Os : [] }));
     return scoped(() => {
-        const l = put64(L);
-        const g = zeros64(naux * naux);
-        const solve = (rows, pieces, factor) => {
-            const C = put64(join(pieces, rows, naux));
-            kernels.backward(rows, naux, l, C);
-            kernels.gemm(naux, rows, naux, factor, C, 1, naux, C, naux, 1, g, naux);
-            return read(C, rows * naux);
+        const [g, gLong] = [0, 1].map(() => zeros64(naux * naux));
+        const solve = (rows, B) => {
+            const C = put64(B);
+            toCoefficients(fit, rows, C);
+            return C;
         };
-        const c = solve(1, parts.map(p => p.d), -1);
-        const Cs = exchanging.map(({ no }, s) => (no ? solve(no * no, parts.map(p => p.Bs[s]), spins * exx) : new Float64Array(0)));
-        return { c, Cs, gamma: read(g, naux * naux) };
+        const add = (rows, factor, A, B, to) => kernels.gemm(naux, rows, naux, factor, A, 1, naux, B, naux, 1, to, naux);
+        const c = solve(1, join(parts.map(p => p.d), 1, naux));
+        add(1, -1, c, c, g);
+        const [plain, Cs] = [[], []];
+        if (exact) Os.forEach(({ no }, s) => {
+            const rows = no * no;
+            const B = join(parts.map(p => p.Bs[s]), rows, naux);
+            const C = solve(rows, B);
+            const K = solve(rows, B.map((b, k) => b * fit.weights[k % naux]));
+            // The term with x, split between the other two
+            const rest = put64(read(K, rows * naux));
+            axpy(-fit.x / 2, f64(C, rows * naux), f64(rest, rows * naux));
+            if (no) {
+                add(rows, both, rest, C, g);
+                add(rows, both, C, rest, g);
+                if (fit.y) add(rows, -both * fit.y, C, C, gLong);
+            }
+            plain.push(read(C, rows * naux));
+            Cs.push(read(K, rows * naux));
+        });
+        const metrics = [{ omega: 0, G: read(g, naux * naux) }];
+        if (exact && fit.y) metrics.push({ omega: fit.omega, G: read(gLong, naux * naux) });
+        return { c: read(c, naux), plain, Cs, metrics };
     });
 }
 
 // calc: from the result of runSCF. Returns [x1, y1, z1, x2, ...] in Eh/bohr.
 export async function nuclearGradient(calc) {
-    const { atoms, basis, set, pool, Os, D, exx, dispersion } = calc;
+    const { atoms, basis, set, pool, Os, D, nonlocal, dispersion } = calc;
     const n3 = 3 * atoms.length;
     const W = energyWeighted(calc, Os);
-    const { c, Cs, gamma } = await fittedDensities(calc, Os, D);
+    const { c, Cs, metrics } = await fittedDensities(calc, Os, D);
+    if (nonlocal) await nonlocalPotential(pool, Os);
 
     // The engines work on theirs while this thread does the rest
-    const working = pool.run('gradient', () => ({ D, W, c, Os, Cs, exchange: (Os.length === 1 ? 2 : 1) * exx }));
+    const working = pool.run('gradient', () => ({ D, W, c, Os, Cs }));
     const grad = scoped(() => {
         const g = zeros64(n3);
-        kernels.metricGradient(put64(gamma), g);
+        for (const { omega, G } of metrics) kernels.metricGradient(omega, put64(G), g);
         return read(g, n3);
     });
     addRepulsionGradient(atoms, grad);

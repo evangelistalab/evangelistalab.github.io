@@ -12,7 +12,7 @@
 
 import { axpy, dot, matmul, part } from './linalg.js';
 import { kernels, alloc64, put64, put32, f64, scoped } from './native.js';
-import { between, cross, norm, normalTo, times } from './vectors.js';
+import { between, cross, norm, normalTo, position, times } from './vectors.js';
 
 // Gauss–Legendre points and weights on [−1, 1]
 function gauss(n) {
@@ -155,6 +155,20 @@ export function addProjectors(atoms, basis, set, V) {
     project(atoms, basis, set, 0, (P, nk, w) => {
         axpy(1, matmul(P, P.map((x, i) => x * w[i % nk]), n, nk, n, { tb: true }), V);
     });
+}
+
+// Add what a core potential V does to the velocity of the electrons: [r, V] to the matrices
+// of ∇, and C × [r, V] for the potential of atom C to those of r × ∇, for x, y and z of both
+export function addProjectorVelocity(atoms, basis, set, Ms) {
+    const { n } = basis;
+    project(atoms, basis, set, 0, (P, nk, w, c) => {
+        const wP = part(P, 0, n * nk).map((x, i) => x * w[i % nk]);
+        const N = [1, 2, 3].map(q => matmul(part(P, q, n * nk), wP, n, nk, n, { tb: true }));
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+            const change = N.map(M => M[i * n + j] - M[j * n + i]);
+            [...change, ...cross(position(atoms[c]), change)].forEach((v, q) => { Ms[q][i * n + j] += v; });
+        }
+    }, { moments: true });
 }
 
 // Add the derivatives by a magnetic field along x, y and z (see magnetic.js) to the

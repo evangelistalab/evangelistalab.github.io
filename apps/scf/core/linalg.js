@@ -62,7 +62,7 @@ export function matmul(A, B, n, m, p, { ta = false, tb = false } = {}) {
 // O Oᵀ for O (n × no)
 export const density = (O, n, no) => matmul(O, O, n, no, n, { tb: true });
 
-function transpose(A, n, m) {
+export function transpose(A, n, m) {
     const T = new Float64Array(n * m);
     for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) T[j * n + i] = A[i * m + j];
     return T;

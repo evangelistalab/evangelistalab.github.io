@@ -1,24 +1,28 @@
 // The results panel: a tab for each kind of result, and the list of orbitals.
 
 import { $, all, center, el, fixed, percent, pickList, plural, seconds, signed, superscript, wavenumber } from './dom.js';
-import { drawAbsorption, drawConvergence, drawDerivative, drawInfrared, drawResonances } from './charts.js';
+import { drawConvergence, drawDerivative, drawElectronic, drawInfrared, drawResonances } from './charts.js';
 import { electronvolts, formulaOf, keyOf, nanometers, orbitalName, stateName, transitionNames } from './names.js';
 import { describePoint } from './point.js';
 import { METHODS } from '../core/functionals.js';
 import { ISOTOPES } from '../core/isotopes.js';
 import { REFERENCES } from '../core/references.js';
 import { averaged, chemicalShift, hyperfineLines, rotors, signals } from '../core/spectra.js';
-import { findAngles, findBonds, findDihedrals, massOf, momentsOfInertia, rotationalConstants, symmetryNumber } from '../core/structure.js';
-import { EV, G_ELECTRON, KJ } from '../core/units.js';
+import { findAngles, findBonds, findDihedrals, isChiral, massOf, momentsOfInertia, rotationalConstants, symmetryNumber } from '../core/structure.js';
+import { EV, G_ELECTRON, KJ, ROTATORY } from '../core/units.js';
 import { thermochemistry, zeroPointEnergy } from '../core/vibrations.js';
 
 const ATM = 101325;             // Pa
+const FINGERPRINT = [600, 1800]; // cm⁻¹, where most vibrations are of many atoms
 
 // Names of the parts of a calculation, for their times
 const PARTS = {
-    guess: 'starting guess', integrals: 'integrals', grid: 'grid', jk: 'Coulomb and exchange', xc: 'exchange–correlation',
+    guess: 'starting guess', integrals: 'integrals', grid: 'grid', jk: 'Coulomb and exchange', xc: 'exchange–correlation', nonlocal: 'nonlocal correlation',
     algebra: 'linear algebra', stability: 'test of the solution', gradient: 'forces', hessian: 'second derivatives', excited: 'excited states', properties: 'properties', magnetic: 'magnetic properties',
 };
+
+// How much exact exchange there is, at short and at long distances if that differs
+const share = ({ exx, long }) => (long ? `${Math.round(100 * exx)}–${percent(exx + long)}` : percent(exx));
 
 // show(what) puts something in the 3D view, and highlight(atoms) marks some atoms there
 export function createResults({ show, highlight }) {
@@ -81,9 +85,10 @@ export function createResults({ show, highlight }) {
             ['Kinetic', fixed(energy.kinetic, 6)],
             ['Electron–nucleus attraction', fixed(energy.attraction, 6)],
             ['Electron–electron Coulomb', fixed(energy.coulomb, 6)],
-            ...(method.exx ? [[method.terms ? `Exact exchange (${percent(method.exx)})` : 'Exchange', fixed(energy.exchange, 6)]] : []),
+            ...(method.exx ? [[method.terms ? `Exact exchange (${share(method)})` : 'Exchange', fixed(energy.exchange, 6)]] : []),
             ...(method.terms ? [['Exchange–correlation functional', fixed(energy.xc, 6)]] : []),
-            ...(input.dispersion ? [['Dispersion correction D3(BJ)', fixed(energy.dispersion, 6)]] : []),
+            ...(method.vv10 ? [['Nonlocal correlation (VV10)', fixed(energy.nonlocal, 6)]] : []),
+            ...(energy.dispersion !== undefined ? [[`Dispersion correction ${method.d2 ? 'of the method' : 'D3(BJ)'}`, fixed(energy.dispersion, 6)]] : []),
             // The inner electrons are missing from the energies with core potentials
             ...(result.core ? [] : [['Virial ratio −V/T', fixed(1 - (energy.total - (energy.dispersion ?? 0)) / energy.kinetic, 4)]]),
         ]);
@@ -231,49 +236,66 @@ export function createResults({ show, highlight }) {
 
     // ------------------------------------------------------------ excited states
 
+    // Of a pair of buttons, one is pressed
+    const isPressed = id => $(id).getAttribute('aria-pressed') === 'true';
+    function choose(ids, action) {
+        for (const id of ids) {
+            $(id).addEventListener('click', () => {
+                for (const other of ids) $(other).setAttribute('aria-pressed', other === id);
+                action();
+            });
+        }
+    }
+
     const pickState = key => result && show({ state: Number(key.split('-')[1]), pair: 0 });
 
     function showExcited() {
         const { states, unstable, tamm } = result.excited;
+        const dichroism = isPressed('spectrum-cd');
         const restricted = result.restricted;
         $('excited-warning').textContent = [
             ...unstable.map(kind => `The ground state is not stable towards ${kind ? `${kind} ` : ''}excitations, so they have no meaningful energy.${tamm ? '' : ` Try ${input.method === 'hf' ? 'CIS' : 'the Tamm–Dancoff approximation'}.`}`),
             ...(!restricted && states.some(s => s.energy * EV < 0.1) ? ['Another state has nearly the same energy as the ground state, so these energies are only a rough guide.'] : []),
         ].join(' ');
         const triplets = states.some(s => s.spin === 'triplet');
+        $('strength').textContent = dichroism ? 'R' : 'f';
+        $('strength').title = dichroism ? 'Rotatory strength (10⁻⁴⁰ esu² cm²)' : 'Oscillator strength';
         $('states').replaceChildren(...pickList(states.map((state, k) => {
             const transitions = transitionNames(state, result);
             return {
                 key: `state-${k}`, className: 'qc-row qc-state', title: transitions.map(t => `${t.name}: ${percent(t.weight)}`).join('\n'),
-                cells: [stateName(states, k), electronvolts(state.energy), fixed(nanometers(state.energy), 0), state.spin === 'triplet' ? '–' : fixed(state.strength, 3), transitions[0]?.name ?? 'many'],
+                cells: [stateName(states, k), electronvolts(state.energy), fixed(nanometers(state.energy), 0), state.spin === 'triplet' ? '–' : dichroism ? signed(state.rotation * ROTATORY, 1) : fixed(state.strength, 3), transitions[0]?.name ?? 'many'],
             };
         }), pickState));
         if (!states.length && !unstable.length) $('states').textContent = 'There are no empty orbitals to excite electrons to in this basis set.';
         $('triplets').hidden = !triplets;
-        drawUV();
+        drawSpectrum();
     }
 
-    function drawUV() {
+    function drawSpectrum() {
         const states = result?.excited?.states;
         if (!states) return;
+        const dichroism = isPressed('spectrum-cd');
         const lines = states.map((s, k) => ({
-            energy: s.energy, strength: s.strength, key: `state-${k}`, spin: s.spin,
-            title: `${stateName(states, k)}: ${electronvolts(s.energy)} eV, ${fixed(nanometers(s.energy), 0)} nm, f = ${fixed(s.strength, 3)}`,
+            energy: s.energy, strength: dichroism ? 8 / 3 * s.energy * s.rotation : s.strength, key: `state-${k}`, spin: s.spin,
+            title: `${stateName(states, k)}: ${electronvolts(s.energy)} eV, ${fixed(nanometers(s.energy), 0)} nm, ${dichroism ? `R = ${signed(s.rotation * ROTATORY, 1)}` : `f = ${fixed(s.strength, 3)}`}`,
         })).filter(l => l.spin !== 'triplet');
-        $('absorption-panel').hidden = !lines.length;
+        $('spectrum-panel').hidden = !lines.length;
         if (!lines.length) return;
-        const unit = $('unit-nm').getAttribute('aria-pressed') === 'true' ? 'nm' : 'eV';
+        const nothing = dichroism && !isChiral(atoms);
+        $('not-chiral').hidden = !nothing;
+        $('spectrum-plot').hidden = nothing;
+        $('about-cd').hidden = !dichroism;
+        if (nothing) return;
+        $('spectrum').setAttribute('aria-label', `Calculated ${dichroism ? 'circular dichroism' : 'absorption'} spectrum`);
+        const unit = isPressed('unit-nm') ? 'nm' : 'eV';
         const width = Number($('width').value);
         $('width-value').textContent = `${width.toFixed(2)} eV`;
-        drawAbsorption($('absorption'), lines, { unit, width, end: Math.max(...lines.map(l => l.energy)) }, pickState);
+        drawElectronic($('spectrum'), lines, { unit, width, dichroism, end: Math.max(...lines.map(l => l.energy)) }, pickState);
     }
-    $('width').addEventListener('input', drawUV);
-    for (const unit of ['nm', 'ev']) {
-        $(`unit-${unit}`).addEventListener('click', () => {
-            for (const other of ['nm', 'ev']) $(`unit-${other}`).setAttribute('aria-pressed', other === unit);
-            drawUV();
-        });
-    }
+    $('width').addEventListener('input', drawSpectrum);
+    choose(['unit-nm', 'unit-ev'], drawSpectrum);
+    choose(['spectrum-uv', 'spectrum-cd'], () => result?.excited?.states && showExcited());
 
     // ------------------------------------------------------------ vibrations
 
@@ -281,18 +303,44 @@ export function createResults({ show, highlight }) {
 
     function showVibrations() {
         const { modes } = result.vibrations;
+        const dichroism = isPressed('infrared-cd');
         const imaginary = modes.filter(m => m.frequency < 0).length;
         const { kind } = describePoint(result, input);
         $('modes-warning').textContent = kind === 'slope' ? 'The forces do not vanish at this geometry. Optimize it first for meaningful frequencies.'
             : kind === 'saddle' ? `${plural(imaginary, 'imaginary frequency', 'imaginary frequencies')}: the energy can still go down along ${imaginary === 1 ? 'that mode' : 'those modes'}.` : '';
+        $('mode-strength').textContent = dichroism ? 'R' : 'IR, km/mol';
+        $('mode-strength').title = dichroism ? 'Rotatory strength (10⁻⁴⁴ esu² cm²)' : 'Intensity of the infrared absorption';
         $('modes').replaceChildren(...pickList(modes.map((mode, k) => ({
-            key: `mode-${k}`, className: 'qc-row qc-mode', cells: [k + 1, wavenumber(mode.frequency), fixed(mode.intensity, 1)],
+            key: `mode-${k}`, className: 'qc-row qc-mode', cells: [k + 1, wavenumber(mode.frequency), dichroism ? signed(mode.rotation ?? 0, 1) : fixed(mode.intensity, 1)],
         })), pickMode));
         if (!modes.length) $('modes').textContent = 'An atom has no vibrations.';
-        drawInfrared($('infrared'), modes, pickMode);
+        drawModes();
         $('symmetry').value = symmetryNumber(atoms);
         showThermochemistry();
     }
+
+    function drawModes() {
+        const modes = result?.vibrations?.modes;
+        if (!modes) return;
+        const dichroism = isPressed('infrared-cd');
+        const lines = modes.map((m, k) => ({
+            at: m.frequency, strength: dichroism ? m.rotation : m.intensity, key: `mode-${k}`,
+            title: `Mode ${k + 1}: ${fixed(m.frequency, 1)} cm⁻¹, ${dichroism ? `R = ${signed(m.rotation ?? 0, 1)}` : `${fixed(m.intensity, 1)} km/mol`}`,
+        })).filter(l => l.at > 0);
+        // Rotatory strengths are only there if the molecule is chiral
+        const nothing = dichroism && !modes.some(m => m.rotation !== null);
+        $('modes-not-chiral').hidden = !nothing;
+        $('infrared-plot').hidden = nothing;
+        $('about-vcd').hidden = !dichroism;
+        if (nothing) return;
+        $('infrared').setAttribute('aria-label', `Calculated ${dichroism ? 'vibrational circular dichroism' : 'infrared'} spectrum`);
+        const width = Number($('infrared-width').value);
+        $('infrared-width-value').textContent = `${width} cm⁻¹`;
+        drawInfrared($('infrared'), lines, { width, dichroism, range: isPressed('fingerprint') ? FINGERPRINT : null }, pickMode);
+    }
+    $('infrared-width').addEventListener('input', drawModes);
+    choose(['infrared-all', 'fingerprint'], drawModes);
+    choose(['infrared-ir', 'infrared-cd'], () => result?.vibrations?.modes && showVibrations());
 
     function showThermochemistry() {
         if (!result?.vibrations?.modes) return;

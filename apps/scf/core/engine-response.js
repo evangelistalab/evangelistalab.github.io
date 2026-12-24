@@ -7,11 +7,13 @@
 // it are computed only once, (ab|ij) and (aj|ib) for all pairs of virtual and of
 // occupied orbitals.
 
-import { Engine, rowsOf } from './engine.js';
+import { NonlocalEngine } from './engine-nonlocal.js';
+import { rowsOf } from './engine.js';
 import { alloc64, alloc32, copy, f32, f64, kernels, put32, put64, putSingle, read, scoped, zeros64, zerosSingle } from './native.js';
 import { balance, slice } from './share.js';
 
 const BLOCK = 64;                       // rows of a stored block, at least about
+export const SECOND = 56;               // numbers per point of kernels.functionalSecond
 
 // The pairs a ≥ b of virtual orbitals in blocks from ≤ a < to, b < to, each with the part
 // that stores its integrals
@@ -22,19 +24,19 @@ function virtualBlocks(no, nv, parts) {
     return blocks.map((block, k) => ({ ...block, owner: owner[k] }));
 }
 
-export class ResponseEngine extends Engine {
+export class ResponseEngine extends NonlocalEngine {
     // What the response needs over and over, for some occupied orbitals O and virtual
     // ones V of each spin, and with a grid of some level, if there is a functional; stays
-    // until this is called again. stored: how many matrices to keep for exchange, 0, 1 (for
-    // A + B) or 2 (and A − B). If not 0, storeExchange has to follow.
-    prepareResponse({ orbitals, exx, level, stored }) {
+    // until this is called again. exact: is there exact exchange? stored: how many matrices
+    // to keep for it, 0, 1 (for A + B) or 2 (and A − B). If not 0, storeExchange has to follow.
+    prepareResponse({ orbitals, exact, level, stored }) {
         if (this.responseMemory !== null) kernels.release(this.responseMemory);
         const grid = level && (this.responseGrids[level] ??= this.blocksOf(level).grid);
         this.responseGrid = grid;
         this.responseMemory = kernels.mark();
         const { n } = this.basis;
         const { nq } = this;
-        this.exx = exx;
+        this.exact = exact;
         this.vectorSize = 0;
         this.reference = orbitals.map(({ O, V, no, nv }) => {
             const [o, v, Bij, Bai] = [put64(O), put64(V), alloc32(no * no * nq), alloc32(nv * no * nq)];
@@ -49,7 +51,7 @@ export class ResponseEngine extends Engine {
         });
         for (const block of grid ?? []) {
             const size = this.components * block.n;
-            block.response = { rho: alloc64(orbitals.length * size), second: alloc64(30 * block.n), psi: orbitals.map(({ no }) => alloc64(no * size)) };
+            block.response = { rho: alloc64(orbitals.length * size), second: alloc64(SECOND * block.n), psi: orbitals.map(({ no }) => alloc64(4 * no * block.n)) };
         }
         this.eachBlock((block, phi) => {
             const { index, n: np, response } = block;
@@ -57,7 +59,7 @@ export class ResponseEngine extends Engine {
             const { rho, size } = this.potentialOnBlock(block, phi, o, orbitals);
             copy(response.rho, rho, orbitals.length * size);
             this.secondDerivatives(block, orbitals.length, rho, response.second);
-            orbitals.forEach(({ no }, s) => copy(response.psi[s], this.orbitalValues(index.length, np, no, o[s], phi), no * size));
+            orbitals.forEach(({ no }, s) => copy(response.psi[s], this.orbitalValues(index.length, np, no, o[s], phi), 4 * no * np));
         }, { grid });
     }
 
@@ -77,9 +79,17 @@ export class ResponseEngine extends Engine {
                 return out;
             };
             const pairs = Array.from({ length: no }, (_, i) => Array.from({ length: i + 1 }, (__, j) => i * no + j)).flat();
-            const shared = { width, Bij: rows(Bij, pairs), Bai: rows(Bai, Array.from({ length: nv * no }, (_, k) => k)) };
+            // Each with the root of the weights for exchange
+            const weigh = (count, at) => kernels.weighSingle(count, width, this.weights + 8 * first, 1, at);
+            const [ij, ai] = [rows(Bij, pairs), rows(Bai, Array.from({ length: nv * no }, (_, k) => k))].map(all => scoped(() => {
+                const at = putSingle(all);
+                weigh(all.length / width, at);
+                return f32(at, all.length).slice();
+            }));
+            const shared = { width, Bij: ij, Bai: ai };
             const Y = alloc32(n * nv * width);
             if (no) kernels.halfTransformSingle(n, nv, width, this.B + 8 * first, nq, v, Y);
+            weigh(n * nv, Y);
             const own = Array.from({ length: this.parts }, (_, part) => (blocks ?? []).filter(b => b.owner === part).map(({ from, to }) => scoped(() => {
                 const size = (to - from) * to * width;
                 const Bab = alloc32(size);
@@ -98,23 +108,14 @@ export class ResponseEngine extends Engine {
             (blocks ?? []).filter(b => b.matrices).forEach(({ from, to, size, matrices }, k) => scoped(() => {
                 const [parallel, crossed] = [zerosSingle((to - from) * to * no * (no + 1) / 2), zerosSingle(size)];
                 for (const { width, Bij, Bai, own } of parts) kernels.addPairs(no, from, to, width, own[k], Bij, Bai, parallel, crossed);
-                kernels.storePairs(no, from, to, this.exx, parallel, crossed, matrices[0], matrices[1] ?? 0);
+                kernels.storePairs(no, from, to, parallel, crossed, matrices[0], matrices[1] ?? 0);
             }));
         }));
     }
 
-    // Weighted second derivatives of the functional on a block, out (30 × points)
+    // Weighted second derivatives of the functional on a block, out (SECOND × points)
     secondDerivatives({ n: np, w }, spins, rho, out) {
-        scoped(() => kernels.functionalSecond(np, put64(this.method.terms), this.gga, spins, w, rho, out));
-    }
-
-    // Values of orbitals with coefficients C (nf × no), and with gga their gradients,
-    // from those of the functions: components × no × points, in kernel memory. from gives
-    // the address of the functions for each component.
-    orbitalValues(nf, np, no, C, phi, from = c => phi + 8 * c * nf * np) {
-        const psi = zeros64(this.components * no * np);
-        for (let c = 0; c < this.components && no; c++) kernels.gemm(no, nf, np, 1, C, 1, no, from(c), np, 1, psi + 8 * c * no * np, np);
-        return psi;
+        scoped(() => kernels.functionalSecond(np, put64(this.method.terms), this.components, spins, w, rho, out));
     }
 
     // Change of the Fock matrices for count vectors X, as such vectors. For triplet, the
@@ -123,13 +124,13 @@ export class ResponseEngine extends Engine {
     // or this is the only one, without symmetric. rough: without the functional.
     response({ X, count, triplet = false, symmetric = true, antisymmetric = false, rough = false }) {
         const { n } = this.basis;
-        const { exx, nq, reference, vectorSize: size } = this;
+        const { exact, nq, reference, vectorSize: size } = this;
         return scoped(() => {
             const [x, single] = [put64(X), putSingle(X)];
             const results = [symmetric, antisymmetric].map(wanted => (wanted ? zeros64(X.length) : 0));
             const useGrid = this.responseGrid && symmetric && !rough;
             const C1s = reference.map(({ v, no, nv, start, blocks }) => {
-                if (!useGrid && (!exx || blocks)) return 0;
+                if (!useGrid && (!exact || blocks)) return 0;
                 const C1 = zeros64(count * n * no);
                 for (let y = 0; y < count && no; y++) kernels.gemm(n, nv, no, 1, v, nv, 1, x + 8 * (y * size + start), no, 1, C1 + 8 * y * n * no, no);
                 return C1;
@@ -138,7 +139,7 @@ export class ResponseEngine extends Engine {
                 const spins = reference.map(({ no, nv, start, Bai }) => ({ pairs: no * nv, B: Bai, x: single + 4 * start, outs: [{ pairs: no * nv, B: Bai, to: results[0] + 8 * start }] }));
                 this.coulombResponse(count, size, spins);
             }
-            if (exx > 0) reference.forEach(({ o, v, no, nv, start, Bij, Bai, blocks }, s) => {
+            if (exact) reference.forEach(({ o, v, no, nv, start, Bij, Bai, blocks }, s) => {
                 if (!no) return;
                 if (blocks) {
                     for (const { from, to, matrices } of blocks) {
@@ -147,7 +148,7 @@ export class ResponseEngine extends Engine {
                 } else {
                     for (let y = 0; y < count; y++) {
                         const [sum, difference] = results.map(result => result && result + 8 * (y * size + start));
-                        kernels.exchangeResponse(n, no, nv, nq, exx, this.B, o, v, C1s[s] + 8 * y * n * no, Bij, Bai, sum, difference);
+                        kernels.exchangeResponse(n, no, nv, nq, this.weights, this.B, o, v, C1s[s] + 8 * y * n * no, Bij, Bai, sum, difference);
                     }
                 }
             });
@@ -165,7 +166,7 @@ export class ResponseEngine extends Engine {
     // only exchange sees.
     responseWithin({ Ss, count, antisymmetric = false }) {
         const { n } = this.basis;
-        const { exx, nq, reference, vectorSize: size } = this;
+        const { exact, nq, reference, vectorSize: size } = this;
         return scoped(() => {
             const virtual = zeros64(count * size);
             const spins = reference.map(({ o, no, nv, start, Bij, Bai }, s) => {
@@ -173,7 +174,7 @@ export class ResponseEngine extends Engine {
                 for (let y = 0; y < count && no; y++) {
                     const at = 8 * y * no * no;
                     kernels.gemm(n, no, no, 1, o, no, 1, S + at, no, 1, C1 + 8 * y * n * no, no);
-                    if (exx > 0) kernels.exchangeWithin(no, nv, nq, exx, S + at, Bij, Bai, occupied + at, virtual + 8 * (y * size + start));
+                    if (exact) kernels.exchangeWithin(no, nv, nq, this.weights, S + at, Bij, Bai, occupied + at, virtual + 8 * (y * size + start));
                 }
                 return { occupied, C1, pairs: no * no, B: Bij, x: putSingle(Ss[s]), outs: [
                     { pairs: no * no, B: Bij, to: occupied, ld: no * no }, { pairs: nv * no, B: Bai, to: virtual + 8 * start },
@@ -192,7 +193,8 @@ export class ResponseEngine extends Engine {
         });
     }
 
-    // Vectors Σ_iQ B_ai^Q Z_ij^Q for count matrices Z, no × no × nq, of each spin
+    // Vectors Σ_iQ B_ai^Q w_Q Z_ij^Q for count matrices Z, no × no × nq, of each spin, and the
+    // weights w for exchange
     exchangeOfPairs({ Zs, count }) {
         const { nq, reference, vectorSize: size } = this;
         return scoped(() => {
@@ -200,6 +202,7 @@ export class ResponseEngine extends Engine {
             reference.forEach(({ no, nv, start, Bai }, s) => {
                 if (!no) return;
                 const Z = putSingle(Zs[s]);
+                kernels.weighSingle(count * no * no, nq, this.weights, 0, Z);
                 for (let y = 0; y < count; y++) for (let j = 0; j < no; j++) scoped(() => {
                     // Z_ij for all i and one j
                     const column = alloc32(no * nq);
@@ -230,14 +233,19 @@ export class ResponseEngine extends Engine {
     // count × n × no for each spin, in kernel memory
     gridChange(count, C1s, triplet = false) {
         const { n } = this.basis;
-        const { reference } = this;
+        const { reference, components } = this;
         if (!this.responseGrid) return [];
         const out = reference.map(({ no }) => zeros64(count * n * no));
+        const spins = reference.length;
         const [nos, from, to] = [reference.map(({ no }) => no), C1s, out].map(put32);
         this.eachBlock((block, phi) => {
+            const { index, n: np } = block;
             const { rho, second, psi } = block.response;
-            kernels.gridResponse(count, reference.length, triplet ? 1 : 0, n, block.index.length, put32(block.index), block.n, this.gga, phi,
-                rho, second, nos, put32(psi), from, to);
+            const size = count * spins * components * np;
+            const [drho, df, list, orbitals] = [alloc64(size), alloc64(size), put32(index), put32(psi)];
+            kernels.changesOfDensity(count, spins, n, index.length, list, np, components, phi, nos, orbitals, from, drho);
+            kernels.functionalResponse(count, np, components, spins, triplet ? 1 : 0, rho, second, drho, df);
+            kernels.changesOfPotential(count, spins, n, index.length, list, np, components, phi, nos, orbitals, df, to);
         }, { grid: this.responseGrid });
         return out;
     }

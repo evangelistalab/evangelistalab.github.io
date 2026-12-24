@@ -19,7 +19,7 @@ def dispersion(key):
     return {'energy': float(found['energy']), 'gradient': found['gradient'], 'hessian': np.reshape(model.get_hessian(damping)['hessian'], (size, size))}
 
 
-CASES = {dispersion: ['ch3cl b3lyp', 'hi pbe', 'ch4-dimer hf', *(f'mixture {f}' for f in ['hf', 'pbe', 'blyp', 'pbe0', 'b3lyp'])]}
+CASES = {dispersion: ['ch3cl b3lyp', 'hi pbe', 'ch4-dimer hf', *(f'mixture {f}' for f in ['hf', 'pbe', 'blyp', 'r2scan', 'pbe0', 'b3lyp', 'cam-b3lyp'])]}
 
 if __name__ == '__main__':
     write('dftd3', CASES)

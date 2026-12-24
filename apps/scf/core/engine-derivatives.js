@@ -6,10 +6,12 @@
 // change hands twice: they are computed by the basis functions that move, fitted by
 // pairs ij, and used by slices of the fitting functions.
 
+import { addSpins } from './engine-nonlocal.js';
 import { rowsOf } from './engine.js';
-import { ResponseEngine } from './engine-response.js';
+import { ResponseEngine, SECOND } from './engine-response.js';
+import { toFitted } from './fit.js';
 import { axpy, part as partOf } from './linalg.js';
-import { alloc64, f64, kernels, put32, put64, read, scoped, zeros64 } from './native.js';
+import { alloc64, copy, f64, kernels, put32, put64, read, scoped, zeros64 } from './native.js';
 import { cut, occupiedPairs, slice } from './share.js';
 
 export class DerivativeEngine extends ResponseEngine {
@@ -44,21 +46,21 @@ export class DerivativeEngine extends ResponseEngine {
         return put64(out);
     }
 
-    // What the two-electron density Γ is made of: c, and for each spin s with electrons
-    // the orbitals o and Y = Σ_j O_νj C_ij^P, as n × no × naux
-    densityFactors({ Os, Cs, c, exchange }) {
+    // What the two-electron density Γ is made of: c, and for each spin s with electrons, if
+    // there is exact exchange, the orbitals o and Y = Σ_j O_νj C_ij^P, as n × no × naux
+    densityFactors({ Os, Cs, c }) {
         const { n } = this.basis;
         const naux = this.aux.n;
-        const spins = Os.map(({ O, no }, s) => ({ s, no, O })).filter(({ no }) => no && exchange).map(({ s, no, O }) => {
+        const spins = Os.map(({ O, no }, s) => ({ s, no, O })).filter(({ no, s }) => no && Cs[s]).map(({ s, no, O }) => {
             const [o, Y] = [put64(O), zeros64(n * no * naux)];
             scoped(() => kernels.gemm(n, no, no * naux, 1, o, no, 1, put64(Cs[s]), no * naux, 1, Y, no * naux));
             return { s, no, o, Y };
         });
-        return { c: put64(c), spins, exchange };
+        return { c: put64(c), spins, both: Os.length === 1 ? 2 : 1 };
     }
 
     // Γ for a pair of groups, for both sides of the diagonal
-    pairDensity(a, b, D, { c, spins, exchange }) {
+    pairDensity(a, b, D, { c, spins, both }) {
         const { groups } = this.basis;
         const naux = this.aux.n;
         const [A, B] = [groups[a], groups[b]];
@@ -67,7 +69,7 @@ export class DerivativeEngine extends ResponseEngine {
         kernels.gemm(A.size * B.size, 1, naux, 1, this.pairBlock(D, a, b), 1, 1, c, naux, 1, G, naux);
         for (const { o, Y, no } of spins) {
             for (let j = 0; j < B.size; j++) {
-                kernels.gemm(A.size, no, naux, -exchange * twice, o + 8 * A.start * no, no, 1,
+                kernels.gemm(A.size, no, naux, -both * twice, o + 8 * A.start * no, no, 1,
                     Y + 8 * (B.start + j) * no * naux, naux, 1, G + 8 * j * naux, B.size * naux);
             }
         }
@@ -79,15 +81,15 @@ export class DerivativeEngine extends ResponseEngine {
     // This part of the gradient from the one-electron integrals, the three-center
     // integrals and the grid. The two-electron density
     //
-    //   Γ_μν^P = c^P D_μν − x Σ_σ Σ_ij O_μi C_ij^P O_νj
+    //   Γ_μν^P = c^P D_μν − Σ_σ Σ_ij O_μi C_ij^P O_νj
     //
     // is formed for one pair of groups at a time and contracted directly with the
     // derivative integrals.
-    gradient({ D, W, c, Os, Cs, exchange }) {
+    gradient({ D, W, c, Os, Cs }) {
         const n3 = 3 * this.atoms.length;
         const grad = scoped(() => {
             const g = zeros64(n3);
-            const factors = this.densityFactors({ Os, Cs, c, exchange });
+            const factors = this.densityFactors({ Os, Cs, c });
             for (const [a, b] of this.pairs) {
                 scoped(() => {
                     kernels.oneElectronGradient(a, b, this.pairBlock(D, a, b), this.pairBlock(W, a, b), g);
@@ -103,16 +105,21 @@ export class DerivativeEngine extends ResponseEngine {
     // Leaves out the small terms from the motion of the grid points
     gridGradient(Os, grad) {
         const { atomOf } = this.basis;
-        const spins = Os.length === 1 ? 2 : 1;
-        this.eachBlock((block, phi) => {
-            const { index, n: np } = block;
+        const both = Os.length === 1 ? 2 : 1;
+        // fOf gives the potential of each spin
+        const add = ({ index, n: np }, phi, nq, o, fOf) => {
             const nf = index.length;
-            const o = Os.map(orbitals => rowsOf(orbitals, index));
-            const { f, size } = this.potentialOnBlock(block, phi, o, Os);
             const out = zeros64(3 * nf);
-            Os.forEach(({ no }, s) => kernels.potentialGradient(nf, np, no, o[s], phi, this.gga, f + 8 * s * size, out));
-            f64(out, 3 * nf).forEach((g, k) => { grad[3 * atomOf[index[Math.floor(k / 3)]] + k % 3] += spins * g; });
+            Os.forEach(({ no }, s) => kernels.potentialGradient(nf, np, no, o[s], phi, nq, fOf(s), out));
+            f64(out, 3 * nf).forEach((g, k) => { grad[3 * atomOf[index[Math.floor(k / 3)]] + k % 3] += both * g; });
+        };
+        const rows = ({ index }) => Os.map(orbitals => rowsOf(orbitals, index));
+        this.eachBlock((block, phi) => {
+            const o = rows(block);
+            const { f, size } = this.potentialOnBlock(block, phi, o, Os);
+            add(block, phi, this.components, o, s => f + 8 * s * size);
         }, { more: 1 });
+        this.eachBlock((block, phi) => add(block, phi, 4, rows(block), () => block.f), { more: 1, grid: this.nonlocal?.grid ?? [] });
     }
 
     // ---------------------------------------------------------------- Hessian
@@ -122,14 +129,14 @@ export class DerivativeEngine extends ResponseEngine {
     // times the orbitals (SO and FO, n3 × n × no for each spin); derivatives d of
     // (P|μν) D_μν (n3 × naux); and dipoles of D·(μ|r|ν). products as from
     // exchangeDerivatives.
-    derivatives({ D, W, c, Os, Cs, exx }) {
+    derivatives({ D, W, c, Os, Cs }) {
         const { n } = this.basis;
         const naux = this.aux.n;
         const n3 = 3 * this.atoms.length;
         return scoped(() => {
             const [hess, dipoles, d] = [zeros64(n3 * n3), zeros64(3 * n3), zeros64(n3 * naux)];
             const matrices = Os.map(({ O, no }) => ({ no, o: put64(O), SO: zeros64(n3 * n * no), FO: zeros64(n3 * n * no) }));
-            const factors = this.densityFactors({ Os, Cs, c, exchange: (Os.length === 1 ? 2 : 1) * exx });
+            const factors = this.densityFactors({ Os, Cs, c });
             for (const [a, b] of this.pairs) {
                 scoped(() => {
                     const dBlock = this.pairBlock(D, a, b);
@@ -144,7 +151,7 @@ export class DerivativeEngine extends ResponseEngine {
                     this.densityDerivatives(a, b, three, dBlock, d);
                 });
             }
-            const products = this.exchangeDerivatives(exx, factors.spins.map(spin => ({ ...spin, C: put64(Cs[spin.s]), FO: matrices[spin.s].FO })));
+            const products = this.exchangeDerivatives(factors.spins.map(spin => ({ ...spin, C: put64(Cs[spin.s]), FO: matrices[spin.s].FO })));
             const collect = name => matrices.map(m => read(m[name], n3 * n * m.no));
             return { hess: read(hess, n3 * n3), dipoles: read(dipoles, 3 * n3), d: read(d, n3 * naux), products, SO: collect('SO'), FO: collect('FO') };
         });
@@ -223,7 +230,7 @@ export class DerivativeEngine extends ResponseEngine {
         });
     }
 
-    // The exchange part −x Σ_νP (μν|P)^(x) Y_νi^P of FO, and derivatives of (ij|P). With μ
+    // The exchange part −Σ_νP (μν|P)^(x) Y_νi^P of FO, and derivatives of (ij|P). With μ
     // moving alone in M_μν^P = (∂μ ν|P),
     //
     //   (μν|P)^(x) = M_μν^P [μ on x] + M_νμ^P [ν on x] − (M_μν^P + M_νμ^P) [P on x],
@@ -231,7 +238,7 @@ export class DerivativeEngine extends ResponseEngine {
     // so this part takes some of the functions μ, with all ν. Returns for each atom of
     // theirs { atom, pieces }: Σ_μν (O_μi O_νj + O_μj O_νi) M_μν^P with μ on that atom, as
     // 3 × pairs ij × naux for each part that looks after pairs and each spin.
-    exchangeDerivatives(exx, spins) {
+    exchangeDerivatives(spins) {
         const { groups, n } = this.basis;
         const { first } = this.aux;
         const naux = this.aux.n;
@@ -254,7 +261,7 @@ export class DerivativeEngine extends ResponseEngine {
                             for (let i = 0; i < size; i++) {
                                 const m = M + 8 * (k * size + i) * n * naux;
                                 kernels.gemm(no, n, naux, 1, o, 1, no, m, naux, 1, H + 8 * (k * count + mu - start + i) * no * naux, naux);
-                                eachAtom((p0, np, at) => kernels.gemm(n, np, no, exx, m + 8 * p0, naux, 1,
+                                eachAtom((p0, np, at) => kernels.gemm(n, np, no, 1, m + 8 * p0, naux, 1,
                                     Y + 8 * ((mu + i) * no * naux + p0), 1, naux, E + (at + 8 * k * n) * no, no));
                             }
                         }
@@ -267,7 +274,7 @@ export class DerivativeEngine extends ResponseEngine {
                 for (let k = 0; k < 3; k++) {
                     const h = H + 8 * k * count * no * naux;
                     for (let j = 0; j < no; j++) {
-                        eachAtom((p0, np, at) => kernels.gemm(count, np, no, exx, h + 8 * (j * naux + p0), no * naux, 1,
+                        eachAtom((p0, np, at) => kernels.gemm(count, np, no, 1, h + 8 * (j * naux + p0), no * naux, 1,
                             C + 8 * (j * no * naux + p0), 1, naux, E + (at + 8 * (k * n + start)) * no, no));
                     }
                     kernels.gemm(no, count, no * naux, 1, o + 8 * start * no, 1, no, h, no * naux, 1, T + 8 * k * no * no * naux, no * naux);
@@ -290,34 +297,45 @@ export class DerivativeEngine extends ResponseEngine {
         }));
     }
 
-    // s = L⁻¹ (v − (P|Q)' C) with v = (ij|P)' for this part's pairs ij, from the products
-    // of all engines for them, and with v = d in the first part; cut into a piece for each
-    // slice of Q
-    fitDerivatives({ L, c, Cs, d, products }) {
+    // Changes of the fitted integrals of this part's pairs ij when the atoms move: s, the
+    // rows of integrals (ij|P)' − J' C_ij turned into B, where J = (P|Q) and (ij|P)' comes from
+    // the products of all engines for these pairs. In the first part, also the same of the
+    // density, from d and c. If the repulsion K for exchange is another one, then also g, from
+    // K' C − J' C~. All are cut into a piece for each slice of Q. plain: C = J⁻¹ (P|ij) of
+    // each spin, and Cs: C~ = J⁻¹ K C.
+    fitDerivatives({ fit, c, plain, Cs, d, products }) {
         const { atoms } = this;
         const { first } = this.aux;
         const naux = this.aux.n;
         const n3 = 3 * atoms.length;
         return scoped(() => {
-            const M = alloc64(3 * naux * naux);
-            kernels.metricDerivative(M);
-            const l = put64(L);
-            const fit = (rows, C, v) => {
-                const coefs = put64(C);
+            const metrics = [0, ...(fit.V ? [fit.omega] : [])].map(omega => {
+                const M = alloc64(3 * naux * naux);
+                kernels.metricDerivative(omega, M);
+                return M;
+            });
+            // v += factor M' C, for rows of coefficients C
+            const add = (factor, M, rows, C, v) => {
                 for (let x = 0; x < n3; x++) {
                     const [A, k] = [Math.floor(x / 3), x % 3];
                     const p0 = first[A];
                     const np = first[A + 1] - p0;
                     const Mk = M + 8 * k * naux * naux;
                     const to = v + 8 * x * rows * naux;
-                    kernels.gemm(rows, naux, np, -1, coefs, naux, 1, Mk + 8 * p0 * naux, 1, naux, to + 8 * p0, naux);
-                    kernels.gemm(rows, np, naux, 1, coefs + 8 * p0, naux, 1, Mk + 8 * p0, 1, naux, to, naux);
+                    kernels.gemm(rows, naux, np, factor, C, naux, 1, Mk + 8 * p0 * naux, 1, naux, to + 8 * p0, naux);
+                    kernels.gemm(rows, np, naux, -factor, C + 8 * p0, naux, 1, Mk + 8 * p0, 1, naux, to, naux);
                 }
-                kernels.forward(n3 * rows, naux, l, v);
+            };
+            const pieces = (rows, v) => {
+                toFitted(fit, n3 * rows, v);
                 return cut(f64(v, n3 * rows * naux), naux, this.parts);
             };
-            const J = d ? scoped(() => fit(1, c, put64(d))) : null;
-            const Ks = Cs.map((C, s) => scoped(() => {
+            const J = d ? scoped(() => {
+                const v = put64(d);
+                add(-1, metrics[0], 1, put64(c), v);
+                return pieces(1, v);
+            }) : null;
+            const found = plain.map((C, s) => scoped(() => {
                 const no = Math.round(Math.sqrt(C.length / naux));
                 const list = occupiedPairs(no, this.part, this.parts);
                 if (!list.length) return null;
@@ -333,49 +351,76 @@ export class DerivativeEngine extends ResponseEngine {
                         axpy(-1, all.subarray(r * naux + first[A], r * naux + first[A + 1]), partOf(v, 3 * A + k, size).subarray(r * naux + first[A]));
                     }));
                 }
-                const rows = new Float64Array(size);
-                list.forEach(([i, j], r) => rows.set(partOf(C, i * no + j, naux), r * naux));
-                return fit(list.length, rows, at);
+                const rowsOfPairs = from => {
+                    const rows = new Float64Array(size);
+                    list.forEach(([i, j], r) => rows.set(partOf(from, i * no + j, naux), r * naux));
+                    return rows;
+                };
+                const own = put64(rowsOfPairs(C));
+                add(-1, metrics[0], list.length, own, at);
+                const S = pieces(list.length, at);
+                if (!fit.V) return { S, G: null };
+                const g = zeros64(n3 * size);
+                const change = rowsOfPairs(Cs[s]).map(x => -x);
+                axpy(fit.x, f64(own, size), change);
+                add(1, metrics[0], list.length, put64(change), g);
+                add(fit.y, metrics[1], list.length, own, g);
+                return { S, G: pieces(list.length, g) };
             }));
-            return Array.from({ length: this.parts }, (_, part) => ({ J: J?.[part] ?? null, Ks: Ks.map(K => K?.[part] ?? null) }));
+            return Array.from({ length: this.parts }, (_, part) => ({
+                J: J?.[part] ?? null, S: found.map(p => p?.S[part] ?? null), G: found.map(p => p?.G?.[part] ?? null),
+            }));
         });
     }
 
-    // Contributions of the fitting to the Hessian and to FO, for this slice of Q
-    fittedHessian({ Os, exx, parts }) {
+    // Contributions of the fitting to the Hessian and to FO, for this slice of Q. The second
+    // derivative of the exchange energy of a pair ij is s^x w s^y + s^x g^y + g^x s^y, with the
+    // weights w; and that of its potential for the orbitals has w s^x + g^x.
+    fittedHessian({ Os, parts }) {
         const { n } = this.basis;
         const { nq } = this;
         const n3 = 3 * this.atoms.length;
-        const spins = Os.length === 1 ? 2 : 1;
+        const both = Os.length === 1 ? 2 : 1;
         return scoped(() => {
             const hess = zeros64(n3 * n3);
             const sJ = put64(parts[0].J);
             kernels.gemm(n3, nq, n3, 1, sJ, nq, 1, sJ, 1, nq, hess, n3);
+            const w = read(this.weights, nq);
             const FO = Os.map(({ O, no }, s) => scoped(() => {
                 if (!no) return new Float64Array(0);
                 const size = no * no * nq;
                 const [out, Y] = [zeros64(n3 * n * no), alloc64(n * no * nq)];
                 kernels.halfTransform(n, no, nq, this.B, put64(O), Y);
                 kernels.gemm(n3, nq, n * no, 1, sJ, nq, 1, Y, 1, nq, out, n * no);
-                if (exx > 0) {
-                    // All s_ij^x for one x; and for all x those with i ≥ j, which count twice
-                    // unless i = j
+                if (parts.some(p => p.S[s])) {
+                    // All w s_ij^x + g_ij^x for one x; and for all x those with i ≥ j, which
+                    // count twice unless i = j
                     const half = no * (no + 1) / 2 * nq;
-                    const [S, H] = [alloc64(size), alloc64(n3 * half)];
+                    const long = parts.some(p => p.G[s]);
+                    const R = alloc64(size);
+                    const H = alloc64(n3 * half);
+                    const H2 = long ? alloc64(n3 * half) : H;
                     const lists = parts.map((_, part) => occupiedPairs(no, part, this.parts));
+                    const mixed = new Float64Array(nq);
                     for (let x = 0; x < n3; x++) {
-                        const [all, to] = [f64(S, size), f64(H + 8 * x * half, half)];
+                        const [all, to, to2] = [f64(R, size), f64(H + 8 * x * half, half), f64(H2 + 8 * x * half, half)];
                         let at = 0;
                         lists.forEach((list, part) => list.forEach(([i, j], r) => {
-                            const row = partOf(parts[part].Ks[s], x * list.length + r, nq);
-                            all.set(row, (i * no + j) * nq);
-                            all.set(row, (j * no + i) * nq);
-                            const weight = i === j ? 1 : Math.SQRT2;
-                            for (let q = 0; q < nq; q++) to[at++] = weight * row[q];
+                            const [row, g] = [parts[part].S[s], parts[part].G[s]].map(M => M && partOf(M, x * list.length + r, nq));
+                            const factor = i === j ? 1 : Math.SQRT2;
+                            for (let q = 0; q < nq; q++, at++) {
+                                mixed[q] = w[q] * row[q] + (long ? g[q] : 0);
+                                to[at] = factor * row[q];
+                                if (long) to2[at] = factor * (mixed[q] + g[q]);
+                            }
+                            all.set(mixed, (i * no + j) * nq);
+                            all.set(mixed, (j * no + i) * nq);
                         }));
-                        kernels.gemm(n, no * nq, no, -exx, Y, no * nq, 1, S, 1, no * nq, out + 8 * x * n * no, no);
+                        kernels.gemm(n, no * nq, no, -1, Y, no * nq, 1, R, 1, no * nq, out + 8 * x * n * no, no);
                     }
-                    kernels.gemm(n3, half, n3, -spins * exx, H, half, 1, H, 1, half, hess, n3);
+                    // Without another repulsion, all weights are the same. The caller adds the
+                    // other half of what is not symmetric here.
+                    kernels.gemm(n3, half, n3, long ? -both : -both * w[0], H, half, 1, H2, 1, half, hess, n3);
                 }
                 return read(out, n3 * n * no);
             }));
@@ -383,40 +428,77 @@ export class DerivativeEngine extends ResponseEngine {
         });
     }
 
+    // Add to hess and FO (for each spin) what a block of points gives for the potentials f of
+    // the spins, of nq quantities. The change of f is up to change({ coordinates, nx, drho, psi,
+    // h, F }): for the nx coordinates of the atoms with functions there, it gets the changes
+    // drho of the density (nx × spins × nq × points), with the orbitals psi, and can add to
+    // the parts h (nx × nx) and F[spin] (nx × functions × no), all in kernel memory.
+    blockHessian(block, phi, Os, nq, f, hess, FO, change) {
+        const { n, atomOf } = this.basis;
+        const n3 = 3 * this.atoms.length;
+        const { index, n: np } = block;
+        const nf = index.length;
+        // The functions of each atom are together
+        const atoms = [];
+        const from = [];
+        index.forEach((i, r) => {
+            if (atoms.at(-1) === atomOf[i]) return;
+            atoms.push(atomOf[i]);
+            from.push(r);
+        });
+        const coordinates = atoms.flatMap(A => [3 * A, 3 * A + 1, 3 * A + 2]);
+        const nx = coordinates.length;
+        const o = Os.map(orbitals => rowsOf(orbitals, index));
+        const [h, F] = [zeros64(nx * nx), Os.map(({ no }) => zeros64(nx * nf * no))];
+        const [drho, psi] = [alloc64(nx * Os.length * nq * np), Os.map(({ no }) => alloc64(4 * no * np))];
+        kernels.potentialHessian(atoms.length, put32([...from, nf]), nf, np, nq, Os.length, phi, put32(Os.map(({ no }) => no)), put32(o), f, h, put32(F), drho, put32(psi));
+        change({ coordinates, nx, drho, psi, h, F });
+        const values = f64(h, nx * nx);
+        coordinates.forEach((x, i) => coordinates.forEach((y, j) => { hess[x * n3 + y] += values[i * nx + j]; }));
+        Os.forEach(({ no }, s) => coordinates.forEach((x, i) => {
+            const [rows, target] = [f64(F[s] + 8 * i * nf * no, nf * no), partOf(FO[s], x, n * no)];
+            index.forEach((row, r) => axpy(1, partOf(rows, r, no), partOf(target, row, no)));
+        }));
+    }
+
     // Exchange–correlation contributions to the Hessian and to FO. Like the
     // gradient, without those from the motion of the grid.
     gridHessian({ Os }) {
-        const { n, atomOf } = this.basis;
         const n3 = 3 * this.atoms.length;
         const hess = new Float64Array(n3 * n3);
-        const FO = Os.map(({ no }) => new Float64Array(n3 * n * no));
+        const FO = Os.map(({ no }) => new Float64Array(n3 * this.basis.n * no));
+        const spins = Os.length;
         this.eachBlock((block, phi) => {
             const { index, n: np } = block;
             const nf = index.length;
-            // The functions of each atom are together
-            const atoms = [];
-            const from = [];
-            index.forEach((i, r) => {
-                if (atoms.at(-1) === atomOf[i]) return;
-                atoms.push(atomOf[i]);
-                from.push(r);
+            const { rho, f, size } = this.potentialOnBlock(block, phi, Os.map(orbitals => rowsOf(orbitals, index)), Os);
+            this.blockHessian(block, phi, Os, this.components, f, hess, FO, ({ nx, drho, psi, h, F }) => {
+                const [second, df] = [alloc64(SECOND * np), alloc64(nx * spins * size)];
+                this.secondDerivatives(block, spins, rho, second);
+                kernels.functionalResponse(nx, np, this.components, spins, 0, rho, second, drho, df);
+                kernels.gemm(nx, spins * size, nx, spins === 1 ? 2 : 1, drho, spins * size, 1, df, 1, spins * size, h, nx);
+                const [all, nos] = [put32(Array.from({ length: nf }, (_, i) => i)), put32(Os.map(({ no }) => no))];
+                kernels.changesOfPotential(nx, spins, nf, nf, all, np, this.components, phi, nos, put32(psi), df, put32(F));
             });
-            const coordinates = atoms.flatMap(A => [3 * A, 3 * A + 1, 3 * A + 2]);
-            const nx = coordinates.length;
-            const o = Os.map(orbitals => rowsOf(orbitals, index));
-            const { rho, f } = this.potentialOnBlock(block, phi, o, Os);
-            const second = alloc64(30 * np);
-            this.secondDerivatives(block, Os.length, rho, second);
-            const h = zeros64(nx * nx);
-            const F = Os.map(({ no }) => zeros64(nx * nf * no));
-            kernels.potentialHessian(atoms.length, put32([...from, nf]), nf, np, this.gga, Os.length, phi, put32(Os.map(({ no }) => no)), put32(o), rho, f, second, h, put32(F));
-            const values = f64(h, nx * nx);
-            coordinates.forEach((x, i) => coordinates.forEach((y, j) => { hess[x * n3 + y] += values[i * nx + j]; }));
-            Os.forEach(({ no }, s) => coordinates.forEach((x, i) => {
-                const [rows, target] = [f64(F[s] + 8 * i * nf * no, nf * no), partOf(FO[s], x, n * no)];
-                index.forEach((row, r) => axpy(1, partOf(rows, r, no), partOf(target, row, no)));
-            }));
         }, { more: 2 });
         return { hess, FO };
+    }
+
+    // The same for the nonlocal correlation, with changes of its points for nonlocalProducts
+    nonlocalMotion({ Os }) {
+        const n3 = 3 * this.atoms.length;
+        const hess = new Float64Array(n3 * n3);
+        const FO = Os.map(({ no }) => new Float64Array(n3 * this.basis.n * no));
+        const changes = this.collectChanges(n3, 2, (block, phi, d) => {
+            const size = 4 * block.n;
+            const f = alloc64(Os.length * size);
+            Os.forEach((_, s) => copy(f + 8 * s * size, block.f, size));
+            this.blockHessian(block, phi, Os, 4, f, hess, FO, ({ coordinates, nx, drho }) => {
+                const total = zeros64(nx * size);
+                addSpins(nx, Os.length, size, drho, total);
+                coordinates.forEach((x, i) => copy(d + 8 * x * size, total + 8 * i * size, size));
+            });
+        });
+        return { hess, FO, changes };
     }
 }

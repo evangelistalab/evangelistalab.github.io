@@ -43,6 +43,37 @@ static void crossHalf(const double *R, int n, double *v) {
     }
 }
 
+// (mu|d_l|nu) for the derivatives d_l by x, y and z, and (mu|r_k d_l + d_l r_k|nu) / 2 for each
+// k and l, in this order: twelve antisymmetric blocks
+API(void, momentum)(int ia, int ib, double *out) {
+    Pair q(ia, ib);
+    const double *B = xyz + 4 * q.B->atom;
+    memset(out, 0, sizeof(double) * 12 * q.size);
+    eachPrimitive(q, 0, 2, [&](int i, int j, const Product &t, const E1 *E) {
+        double prim[12][NAB];
+        memset(prim, 0, sizeof prim);
+        for (int ab = 0; ab < q.nab; ab++) eachTerm(q, ab, [&](double c, const unsigned char *u, const unsigned char *v) {
+            double s[3], r[3], d[3], rd[3];                             // along each axis: 1, r, d, (r d + d r) / 2
+            for (int k = 0; k < 3; k++) {
+                const auto &e = E[k][u[k]];
+                int n = v[k];
+                s[k] = e[n][0];
+                r[k] = e[n + 1][0] + B[k] * s[k];
+                d[k] = (n ? n * e[n - 1][0] : 0) - 2 * t.b * e[n + 1][0];
+                rd[k] = (n + 0.5) * s[k] - 2 * t.b * e[n + 2][0] + B[k] * d[k];
+            }
+            for (int k = 0; k < 3; k++) {
+                int l = (k + 1) % 3, m = (k + 2) % 3;
+                prim[k][ab] += t.s * c * d[k] * s[l] * s[m];
+                prim[3 + 4 * k][ab] += t.s * c * rd[k] * s[l] * s[m];
+                prim[3 + 3 * k + l][ab] += t.s * c * r[k] * d[l] * s[m];
+                prim[3 + 3 * k + m][ab] += t.s * c * r[k] * s[l] * d[m];
+            }
+        });
+        for (int k = 0; k < 12; k++) q.contract(i, j, prim[k], out + k * q.size, 1);
+    });
+}
+
 // Derivatives of the overlap and of the one-electron Hamiltonian, without the core
 // potentials that depend on the angular momentum, by B along x, y, z: six blocks
 API(void, magneticOneElectron)(int ia, int ib, double *out) {

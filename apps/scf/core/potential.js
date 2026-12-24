@@ -15,7 +15,7 @@ const distance = (a, points, k) => Math.hypot(points[3 * k] - a.x, points[3 * k 
 // Potential in Eh/e at some points x, y, z, ... in bohr. The first call for a calculation
 // fits its density.
 export async function potentialAt(calc, points) {
-    calc.fitted ??= (await fittedDensities({ ...calc, exx: 0 }, calc.Os, calc.D)).c;
+    calc.fitted ??= (await fittedDensities({ ...calc, exact: false }, calc.Os, calc.D)).c;
     const count = points.length / 3;
     const electrons = scoped(() => {
         const V = zeros64(count);

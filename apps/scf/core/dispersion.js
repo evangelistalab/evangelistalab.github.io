@@ -12,10 +12,16 @@
 //   N_i = Σ_j f(r),   f = 1/(1 + exp(−16 (4/3 (ρ_i + ρ_j)/r − 1))),
 //
 // for the covalent radii ρ.
+//
+// ωB97X-D has a simpler one (Chai and Head-Gordon, Phys. Chem. Chem. Phys. 10, 6615), with
+// constants for each element from D2 (Grimme, J. Comput. Chem. 27, 1787):
+//
+//   E = −Σ_{i<j} (C_i C_j)^½ r⁻⁶ / (1 + 6 (r/R)⁻¹²),   R = R_i + R_j.
 
+import { ELEMENTS } from './elements.js';
 import { openFile, remember } from './files.js';
 import { matmul } from './linalg.js';
-import { BOHR } from './units.js';
+import { BOHR, KJ } from './units.js';
 import { between, norm, times } from './vectors.js';
 
 // elements: symbol → [ρ in Å, ⟨r⁴⟩/⟨r²⟩ in bohr², coordination numbers of the references];
@@ -29,6 +35,17 @@ const loadTable = remember(async name => {
     }
     return { elements, c6 };
 });
+
+// From H to Xe, C in J nm⁶/mol and R in Å
+const D2 = {
+    H: [0.14, 1.001], He: [0.08, 1.012],
+    Li: [1.61, 0.825], Be: [1.61, 1.408], B: [3.13, 1.485], C: [1.75, 1.452], N: [1.23, 1.397], O: [0.70, 1.342], F: [0.75, 1.287], Ne: [0.63, 1.243],
+    Na: [5.71, 1.144], Mg: [5.71, 1.364], Al: [10.79, 1.639], Si: [9.23, 1.716], P: [7.84, 1.705], S: [5.57, 1.683], Cl: [5.07, 1.639], Ar: [4.61, 1.595],
+    K: [10.80, 1.485], Ca: [10.80, 1.474], Ga: [16.99, 1.650], Ge: [17.10, 1.727], As: [16.37, 1.760], Se: [12.64, 1.771], Br: [12.47, 1.749], Kr: [12.01, 1.727],
+    Rb: [24.67, 1.628], Sr: [24.67, 1.606], In: [37.32, 1.672], Sn: [38.71, 1.804], Sb: [38.44, 1.881], Te: [31.74, 1.892], I: [31.50, 1.892], Xe: [29.99, 1.881],
+};
+for (const symbol of ELEMENTS.slice(20, 30)) D2[symbol] = [10.80, 1.562];
+for (const symbol of ELEMENTS.slice(38, 48)) D2[symbol] = [24.67, 1.639];
 
 // Weights of the references with coordination numbers Ns for an atom with N, and their
 // first and second derivatives by N
@@ -61,9 +78,52 @@ function damped(n, r, R) {
     return [h, -n * r ** (n - 1) * h ** 2, -n * (n - 1) * r ** (n - 2) * h ** 2 + 2 * n ** 2 * r ** (2 * n - 2) * h ** 3];
 }
 
-// atoms: { symbol, x, y, z } in bohr; parameters: { s8, a1, a2 }. Returns { energy, gradient,
+// Add to a gradient and a Hessian the derivatives, slope and curvature, of a function
+// of the distance r between atoms i and j along the unit vector axis
+function addPair({ i, j, r, axis }, slope, curvature, gradient, hessian) {
+    const n3 = gradient.length;
+    axis.forEach((u, p) => {
+        gradient[3 * i + p] += slope * u;
+        gradient[3 * j + p] -= slope * u;
+        axis.forEach((v, q) => {
+            const x = curvature * u * v + slope / r * ((p === q ? 1 : 0) - u * v);
+            for (const [k, l, sign] of [[i, i, 1], [j, j, 1], [i, j, -1], [j, i, -1]]) hessian[(3 * k + p) * n3 + 3 * l + q] += sign * x;
+        });
+    });
+}
+
+// The dispersion correction of a method, or null if there is none. atoms: { symbol, x, y, z }
+// in bohr; optional: add one that is not part of the method. Returns { energy, gradient,
 // hessian }, in Eh and bohr: a number, 3 atoms, and 3 atoms × 3 atoms numbers.
-export async function dispersion(atoms, { s8, a1, a2 }) {
+export async function dispersion(atoms, { d2, d3 }, optional) {
+    if (d2) return dispersionD2(atoms);
+    return optional && d3 ? dispersionD3(atoms, d3) : null;
+}
+
+function dispersionD2(atoms) {
+    const n3 = 3 * atoms.length;
+    const [gradient, hessian] = [new Float64Array(n3), new Float64Array(n3 * n3)];
+    let energy = 0;
+    const constants = atoms.map(({ symbol }) => {
+        if (!D2[symbol]) throw new Error(`The dispersion energy of this method has no constants for ${symbol}, only for elements up to Xe.`);
+        return D2[symbol];
+    });
+    for (let i = 0; i < atoms.length; i++) for (let j = 0; j < i; j++) {
+        const d = between(atoms[i], atoms[j]);
+        const r = norm(d);
+        const C = Math.sqrt(constants[i][0] * constants[j][0]) / (KJ * 1000) * (10 / BOHR) ** 6;
+        const R = (constants[i][1] + constants[j][1]) / BOHR;
+        // r⁻⁶/(1 + 6 R¹²/r¹²) = r⁶/(r¹² + 6 R¹²)
+        const h = 1 / (r ** 12 + 6 * R ** 12);
+        const slope = 6 * r ** 5 * h - 12 * r ** 17 * h ** 2;
+        const curvature = 30 * r ** 4 * h - 276 * r ** 16 * h ** 2 + 288 * r ** 28 * h ** 3;
+        energy -= C * r ** 6 * h;
+        addPair({ i, j, r, axis: times(d, 1 / r) }, -C * slope, -C * curvature, gradient, hessian);
+    }
+    return { energy, gradient, hessian };
+}
+
+async function dispersionD3(atoms, { s8, a1, a2 }) {
     const { elements, c6 } = await loadTable('d3');
     const n = atoms.length;
     const n3 = 3 * n;
@@ -126,18 +186,9 @@ export async function dispersion(atoms, { s8, a1, a2 }) {
     const half = matmul(mixed, numberSlopes, n3, n, n3, { ta: true });
     for (let x = 0; x < n3; x++) for (let y = 0; y < n3; y++) hessian[x * n3 + y] += half[x * n3 + y] + half[y * n3 + x];
     for (const pair of pairs) {
-        const { i, j, r, axis, f } = pair;
+        const { i, j, f } = pair;
         const both = byNumber[i] + byNumber[j];
-        const slope = pair.slope + both * f[1];
-        const curvature = pair.curvature + both * f[2];
-        spread(gradient, 0, pair, slope);
-        for (let p = 0; p < 3; p++) {
-            for (let q = 0; q < 3; q++) {
-                const along = axis[p] * axis[q];
-                const x = curvature * along + slope / r * ((p === q ? 1 : 0) - along);
-                for (const [k, l, sign] of [[i, i, 1], [j, j, 1], [i, j, -1], [j, i, -1]]) hessian[(3 * k + p) * n3 + 3 * l + q] += sign * x;
-            }
-        }
+        addPair(pair, pair.slope + both * f[1], pair.curvature + both * f[2], gradient, hessian);
     }
     return { energy, gradient, hessian };
 }

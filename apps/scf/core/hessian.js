@@ -7,9 +7,11 @@
 // E^(xy) has the second derivatives of all integrals contracted with the densities
 // of the gradient, and, because the fit follows the nuclei,
 //
-//   Σ_Q s_Q^x s_Q^y − x Σ_σ Σ_ijQ s_ijQ^x s_ijQ^y,   s^x = L⁻¹ [(P|ρ)^(x) − (P|Q)^(x) C],
+//   Σ_Q s_Q^x s_Q^y − Σ_σ Σ_ijQ (s_ijQ^x w_Q s_ijQ^y + s_ijQ^x g_ijQ^y + g_ijQ^x s_ijQ^y)
 //
-// for the density and the products of occupied orbitals. The orbitals change by
+// for the density and the products of occupied orbitals, where s^x are the integrals
+// (P|ρ)^(x) − (P|Q)^(x) C turned into B, and w the weights and g^x another term if the
+// repulsion for exchange is not 1/r (see fit.js and fitDerivatives). The orbitals change by
 //
 //   C^y = C_vir U^y − ½ O S_oo^(y),
 //   (ε_a − ε_i) U_ai + G[D^y]_ai = −F_ai^(y) + ε_i S_ai^(y),
@@ -26,21 +28,22 @@ import { addProjectorHessian } from './ecp.js';
 import { energyWeighted, fittedDensities } from './gradient.js';
 import { axpy, density, matmul, part, stack, total } from './linalg.js';
 import { kernels, put64, read, scoped, zeros64 } from './native.js';
+import { nonlocalHessian } from './nonlocal.js';
 import { addRepulsionHessian } from './nuclei.js';
 import { OrbitalSpace } from './orbital-space.js';
 
 const MAX_MEMORY = 1e9;                 // bytes for derivatives of the fitted integrals, of which there are up to three copies
 
 // calc: from a well converged result of runSCF. Returns hess, 3 atoms × 3 atoms, in
-// Eh/bohr²; dipoles, derivatives of the dipole moment, 3 × 3 atoms, in e; and the
-// polarizability, 3 × 3, in bohr³. report as in runSCF.
+// Eh/bohr²; dipoles, derivatives of the dipole moment, 3 × 3 atoms, in e; the
+// polarizability, 3 × 3, in bohr³; and vectors, the U for each coordinate. report as in runSCF.
 export async function nuclearHessian(calc, report = () => {}) {
-    const { atoms, basis: { n }, naux, pool, exx } = calc;
+    const { atoms, basis: { n }, naux, exact } = calc;
     const n3 = 3 * atoms.length;
     const space = new OrbitalSpace(calc);
     const both = space.states.length === 1 ? 2 : 1;
-    if (exx > 0 && 8 * n3 * naux * space.Os.reduce((sum, { no }) => sum + no * (no + 1) / 2, 0) > MAX_MEMORY) {
-        throw new Error('This molecule is too large for frequencies with exact exchange in the browser. PBE, BLYP and LDA need much less memory.');
+    if (exact && 8 * n3 * naux * (calc.fit.y ? 2 : 1) * space.Os.reduce((sum, { no }) => sum + no * (no + 1) / 2, 0) > MAX_MEMORY) {
+        throw new Error('This molecule is too large for frequencies with exact exchange in the browser. PBE, BLYP and r²SCAN need much less memory.');
     }
     report('stage', 'Second derivatives');
     const { hess, dipoles, SO, FO } = await fixedOrbitals(calc, space.Os);
@@ -84,27 +87,40 @@ export async function nuclearHessian(calc, report = () => {}) {
     for (let x = 0; x < n3; x++) {
         for (let y = 0; y < x; y++) hess[x * n3 + y] = hess[y * n3 + x] = (hess[x * n3 + y] + hess[y * n3 + x]) / 2;
     }
-    return { hess, dipoles, polarizability };
+    if (calc.dft) balance(hess, n3);
+    return { hess, dipoles, polarizability, vectors: U.subarray(0, n3 * space.size) };
+}
+
+// Near a nucleus, the density changes too much for the grid when this nucleus moves alone,
+// which gives errors only between its own coordinates. But moving all atoms together changes
+// nothing, so take these elements from those with the other atoms.
+function balance(hess, n3) {
+    const net = new Float64Array(3 * n3);           // 3 × n3
+    for (let k = 0; k < hess.length; k++) net[Math.floor(k / n3) % 3 * n3 + k % n3] += hess[k];
+    for (let x = 0; x < n3; x++) {
+        const A = 3 * Math.floor(x / 3);
+        for (let q = 0; q < 3; q++) hess[x * n3 + A + q] -= (net[x % 3 * n3 + A + q] + net[q * n3 + x]) / 2;
+    }
 }
 
 // E^(xy) and the same derivatives of the dipole moment; and SO and FO, the derivatives
 // of S and F at fixed orbitals times the orbitals, 3 atoms × n × no for each spin
 async function fixedOrbitals(calc, Os) {
-    const { atoms, basis, set, pool, L, exx, dft, dispersion } = calc;
+    const { atoms, basis, set, pool, fit, dft, nonlocal, dispersion } = calc;
     const { n } = basis;
     const n3 = 3 * atoms.length;
     const D = total(Os.map(({ O, no }) => density(O, n, no)));
     if (Os.length === 1) for (let i = 0; i < D.length; i++) D[i] *= 2;
     const W = energyWeighted(calc, Os);
-    const { c, Cs, gamma } = await fittedDensities(calc, Os, D);
-    const parts = await pool.run('derivatives', () => ({ D, W, c, Os, Cs, exx }));
+    const { c, plain, Cs, metrics } = await fittedDensities(calc, Os, D);
+    const parts = await pool.run('derivatives', () => ({ D, W, c, Os, Cs }));
     const d = total(parts.map(p => p.d));
     const fits = await pool.run('fitDerivatives', k => ({
-        L, c, Cs, d: k === 0 ? d : null, products: parts.flatMap(p => p.products.map(({ atom, pieces }) => ({ atom, values: pieces[k] }))),
+        fit, c, plain, Cs, d: k === 0 ? d : null, products: parts.flatMap(p => p.products.map(({ atom, pieces }) => ({ atom, values: pieces[k] }))),
     }), { transfer: a => a.products.flatMap(p => p.values.flatMap(v => v.buffer)) });
-    const fitted = pool.run('fittedHessian', k => ({ Os, exx, parts: fits.map(f => f[k]) }));
+    const fitted = pool.run('fittedHessian', k => ({ Os, parts: fits.map(f => f[k]) }));
     const xc = dft ? pool.run('gridHessian', () => ({ Os })) : [];
-    const pieces = [parts, await fitted, await xc].flat();
+    const pieces = [parts, await fitted, await xc, nonlocal ? await nonlocalHessian(pool, Os, n3) : []].flat();
     const hess = total(pieces.map(p => p.hess));
     const [SO, FO] = [Os.map((_, s) => total(parts.map(p => p.SO[s]))), Os.map((_, s) => total(pieces.map(p => p.FO[s])))];
     addProjectorHessian(atoms, basis, set, D, Os, hess, FO);
@@ -112,7 +128,7 @@ async function fixedOrbitals(calc, Os) {
     if (dispersion) axpy(1, dispersion.hessian, hess);
     axpy(1, scoped(() => {
         const h = zeros64(n3 * n3);
-        kernels.metricHessian(put64(gamma), h);
+        for (const { omega, G } of metrics) kernels.metricHessian(omega, put64(G), h);
         return read(h, n3 * n3);
     }), hess);
     // Electrons have charge −1, and the nuclei move along

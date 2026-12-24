@@ -2,11 +2,11 @@
 
 import numpy as np
 
-from common import BOHR, DEBYE, EV, FITTING, MOLECULES, NUCLEI, basis_set, principal, quadrupole_coupling, traceless, write
+from common import BOHR, DEBYE, EV, FITTING, MOLECULES, NUCLEI, ROTATORY, basis_set, principal, quadrupole_coupling, traceless, write
 
 FUNCTIONALS = {
-    'lda': 'slater,vwn5', 'pbe': 'pbe,pbe', 'blyp': 'b88,lyp', 'pbe0': '.25*HF+.75*pbe,pbe',
-    'b3lyp': '.2*HF+.08*slater+.72*b88,.19*vwn_rpa+.81*lyp',
+    'pbe': 'pbe,pbe', 'blyp': 'b88,lyp', 'r2scan': 'r2scan', 'pbe0': '.25*HF+.75*pbe,pbe',
+    'b3lyp': '.2*HF+.08*slater+.72*b88,.19*vwn_rpa+.81*lyp', 'cam-b3lyp': 'camb3lyp', 'wb97x-d': 'hyb_gga_xc_wb97x_d', 'wb97x-v': 'wb97x_v',
 }
 ALPHA = 7.2973525643e-3
 MHZ = 6.579683920502e9
@@ -21,9 +21,37 @@ def in_format(entries):
     return basis, ecp
 
 
+# PySCF fits the repulsion at long range on its own, with the metric (P|erf(ωr)/r|Q). The app
+# keeps the fit for 1/r, and has J⁻¹ (P|erf(ωr)/r|Q) J⁻¹ between the integrals (P|μν).
+def use_same_fit(mf):
+    from contextlib import contextmanager
+    import scipy.linalg
+    from pyscf import df
+    fit = mf.with_df
+    found = {}
+
+    @contextmanager
+    def range_coulomb(omega):
+        assert omega > 0
+        if omega not in found:
+            if fit._cderi is None:
+                fit.build()
+            root = np.linalg.cholesky(fit.auxmol.intor('int2c2e'))
+            with fit.auxmol.with_range_coulomb(omega):
+                far = fit.auxmol.intor('int2c2e')
+            for _ in range(2):
+                far = scipy.linalg.solve_triangular(root, far, lower=True).T
+            values, vectors = np.linalg.eigh(far)
+            found[omega] = df.DF(mf.mol, fit.auxbasis)
+            found[omega]._cderi = np.sqrt(np.maximum(values, 0))[:, None] * (vectors.T @ fit._cderi)
+        yield found[omega]
+
+    fit.range_coulomb = range_coulomb
+
+
 # A converged calculation. key: 'molecule basis method'; field: electric field; start: a
 # density to begin with
-def converged(key, grid=5, geometry=None, field=None, start=None):
+def converged(key, grid=5, geometry=None, field=None, start=None, gradient=1e-8):
     from pyscf import dft, gto, scf
     name, basis, method = key.split()[:3]
     molecule = MOLECULES[name]
@@ -38,9 +66,12 @@ def converged(key, grid=5, geometry=None, field=None, start=None):
         mf = (dft.UKS if mol.spin else dft.RKS)(mol)
         mf.xc = FUNCTIONALS[method]
         mf.grids.level = grid
+        mf.nlcgrids.level = 1         # enough for 2e-7 Eh
     mf = mf.density_fit(auxbasis=in_format(basis_set(FITTING, name))[0])
+    if method != 'hf' and mf._numint.rsh_coeff(mf.xc)[0]:
+        use_same_fit(mf)
     mf.conv_tol = 1e-12
-    mf.conv_tol_grad = 1e-8
+    mf.conv_tol_grad = gradient
     mf.max_cycle = 200
     if field is not None:
         core = mf.get_hcore() + np.einsum('x,xij->ij', field, mol.intor('int1e_r'))
@@ -69,16 +100,23 @@ def by_atom(mol):
 def energy(key):
     mf = converged(key)
     return {
-        'energy': mf.e_tot, 'dipole': mf.dip_moment(verbose=0), 'mulliken': mf.mulliken_pop(verbose=0)[1],
+        # PySCF does not have the dispersion energy of ωB97X-D
+        'electronic' if 'wb97x-d' in key else 'energy': mf.e_tot, 'dipole': mf.dip_moment(verbose=0), 'mulliken': mf.mulliken_pop(verbose=0)[1],
         's2': mf.spin_square()[0] if mf.mol.spin else None,
         'orbitals': (mf.mo_energy[0] if mf.mol.spin else mf.mo_energy)[:mf.mol.nelec[0] + 1],
     }
 
 
-# Gradient and Hessian of a diatomic molecule from the energy at five distances, for basis
-# functions with l = 6, whose derivatives PySCF does not have
+# PySCF does not have the derivatives of basis functions with l = 6, nor those with the fit of
+# the app for the repulsion at long range
+def by_energies(key):
+    return 'high-l' in key or key.split()[2] in ('cam-b3lyp', 'wb97x-v')
+
+
+# Gradient and Hessian of a diatomic molecule from the energy at five distances
 def diatomic(key):
     X = converged(key).mol.atom_coords()
+    assert len(X) == 2
     r = np.linalg.norm(X[1] - X[0])
     axis = (X[1] - X[0]) / r
     h = 0.02
@@ -91,7 +129,7 @@ def diatomic(key):
 
 
 def gradient(key):
-    if 'high-l' in key:
+    if by_energies(key):
         return {'gradient': diatomic(key)['gradient']}
     return {'gradient': forces(converged(key))}
 
@@ -103,28 +141,33 @@ def forces(mf):
     return method.kernel()
 
 
+def polarizability(key, step=1e-3):
+    start = converged(key).make_rdm1()
+    values = [[converged(key, start=start, field=h * axis).dip_moment(unit='AU', verbose=0) for h in (step, -step)] for axis in np.eye(3)]
+    return np.array([(plus - minus) / (2 * step) for plus, minus in values])
+
+
 def vibrations(key):
     from pyscf.data import elements
     from pyscf.hessian import thermo
-    if 'high-l' in key:
-        return {'hessian': diatomic(key)['hessian']}
+    if by_energies(key):
+        return {'hessian': diatomic(key)['hessian']} | ({} if 'high-l' in key else {'polarizability': polarizability(key)})
     mf = converged(key)
     mol = mf.mol
     size = 3 * mol.natm
     X = mol.atom_coords()
 
-    # Dipole moment, and gradient if needed, from the state closest to this one
-    def values(gradient, **change):
-        near = converged(key, start=mf.make_rdm1(), **change)
-        return near.dip_moment(unit='AU', verbose=0), forces(near) if gradient else 0
-
-    def slopes(step, change, gradient=False):
-        plus, minus = [values(gradient, **change(h)) for h in (step, -step)]
-        return [(p - m) / (2 * step) for p, m in zip(plus, minus)]
+    # Slopes of the dipole moment, and of the gradient if needed
+    def slopes(q, gradient, step=2e-3):
+        values = []
+        for h in (step, -step):
+            near = converged(key, start=mf.make_rdm1(), geometry=X + h * np.eye(size)[q].reshape(-1, 3))
+            values.append((near.dip_moment(unit='AU', verbose=0), forces(near) if gradient else 0))
+        return [(p - m) / (2 * step) for p, m in zip(*values)]
 
     # PySCF's Hessians leave out how the grid of a functional moves with the atoms
     pure = hasattr(mf, 'xc')
-    moved = [slopes(2e-3, lambda h: {'geometry': X + h * np.eye(size)[q].reshape(-1, 3)}, pure) for q in range(size)]
+    moved = [slopes(q, pure) for q in range(size)]
     dipoles = np.array([dipole for dipole, _ in moved]).T
     if pure:
         hess = np.array([change for _, change in moved]).reshape(mol.natm, 3, mol.natm, 3).transpose(0, 2, 1, 3)
@@ -132,8 +175,7 @@ def vibrations(key):
         hessian = mf.Hessian()
         hessian.auxbasis_response = 2
         hess = hessian.kernel()
-    polarizability = np.array([slopes(1e-3, lambda h: {'field': h * np.eye(3)[q]})[0] for q in range(3)])
-    out = {'hessian': hess.transpose(0, 2, 1, 3).reshape(size, size), 'dipoles': dipoles, 'polarizability': polarizability}
+    out = {'hessian': hess.transpose(0, 2, 1, 3).reshape(size, size), 'dipoles': dipoles, 'polarizability': polarizability(key)}
 
     masses = np.array([elements.COMMON_ISOTOPE_MASSES[elements.charge(mol.atom_pure_symbol(i))] for i in range(mol.natm)])
     mol.atom_mass_list = lambda isotope_avg=False: masses
@@ -160,20 +202,34 @@ def vibrations(key):
 
 # Lowest 8 states of each spin, [energy in eV, oscillator strength], without those that only
 # move the unpaired electron of OH to the other π orbital
+def excitations(mf, key, spin):
+    states = mf.TDA() if key.endswith(' tda') else mf.TDHF() if ' hf' in key else mf.TDDFT()
+    if spin != 'both':
+        states.singlet = spin == 'singlet'
+    states.exclude_nlc = False
+    states.nstates = 14
+    states.conv_tol = 1e-9
+    states.max_cycle = 300
+    states.kernel()
+    return states
+
+
 def excited(key):
     mf = converged(key)
     out = {}
     for spin in ['both'] if mf.mol.spin else ['singlet', 'triplet']:
-        states = mf.TDA() if key.endswith(' tda') else mf.TDHF() if ' hf' in key else mf.TDDFT()
-        if spin != 'both':
-            states.singlet = spin == 'singlet'
-        states.nstates = 14
-        states.conv_tol = 1e-9
-        states.max_cycle = 300
-        states.kernel()
+        states = excitations(mf, key, spin)
         strengths = states.oscillator_strength() if spin != 'triplet' else np.zeros(len(states.e))
         out[spin] = [[e * EV, f] for e, f in zip(states.e, strengths) if e * EV > 0.05][:7]
     return out
+
+
+# Energies and rotatory strengths, from ⟨0|∇|n⟩ and −⟨0|r × ∇|n⟩
+def dichroism(key):
+    mf = converged(key)
+    states = excitations(mf, key, 'both' if mf.mol.spin else 'singlet')
+    products = np.einsum('ni,ni->n', states.transition_velocity_dipole(), -states.transition_magnetic_dipole())
+    return [[e * EV, ROTATORY * ALPHA / (2 * e) * p] for e, p in zip(states.e, products) if e * EV > 0.05][:8]
 
 
 def properties(key):
@@ -297,14 +353,58 @@ def core_potential_phase(mol):
     return half - half.transpose(0, 2, 1)
 
 
+# The potential of a functional on its grids: points, basis functions with their gradients
+# there, and for each spin the weighted derivatives of the energy by the density, its
+# gradient and that of the kinetic energy, 5 × points
+def potentials(mf):
+    from pyscf import dft
+    if not isinstance(mf, dft.rks.KohnShamDFT):
+        return []
+    mol, ni = mf.mol, mf._numint
+    Ds, D = densities(mf)
+
+    def on_grid(grid, P):
+        values = ni.eval_ao(mol, grid.coords, deriv=1)
+        return values, [ni.eval_rho(mol, values, M, xctype='MGGA', with_lapl=False) for M in P]
+
+    grid = mf.grids
+    values, rho = on_grid(grid, Ds)
+    count = {'GGA': 4, 'MGGA': 5}[ni._xc_type(mf.xc)]
+    by_density, by_square, *more = ni.eval_xc(mf.xc, [r[:count] for r in rho], spin=1, deriv=1)[1]
+    f = []
+    for s in (0, 1):
+        slopes = 2 * by_square[:, 2 * s] * rho[s][1:4] + by_square[:, 1] * rho[1 - s][1:4]
+        f.append(np.array([by_density[:, s], *slopes, more[1][:, s] if count == 5 else 0 * by_density[:, s]]) * grid.weights)
+    out = [(grid.coords, values, f)]
+    for parameters, factor in ni.nlc_coeff(mf.xc):
+        grid = mf.nlcgrids
+        values, (rho,) = on_grid(grid, [D])
+        slopes = dft.numint._vv10nlc(rho, grid.coords, rho, grid.weights, grid.coords, parameters)[1]
+        f = factor * np.array([slopes[0], *(2 * slopes[1] * rho[1:4]), 0 * slopes[0]]) * grid.weights
+        out.append((grid.coords, values, [f, f]))
+    return out
+
+
+# For a field along b, a London orbital φ exp(−i g/2) with g = (b × R)·r is φ − i/2 g φ, and
+# (p + A) times it −i ∇φ + Π with Π = ½ b × (r − R) φ − ½ g ∇φ. Returns g φ and Π.
+def london(mol, points, values, b):
+    centers = np.concatenate([np.tile(mol.atom_coord(i), (p.stop - p.start, 1)) for i, p in enumerate(by_atom(mol))])
+    axis = np.eye(3)[b]
+    g = points @ np.cross(axis, centers).T
+    around = np.cross(axis, points[:, None] - centers[None])
+    return g * values[0], 0.5 * around.transpose(2, 0, 1) * values[0] - 0.5 * g * values[1:]
+
+
 # First-order change of the density of each spin with a magnetic field, for London orbitals
 # and without the factor i, from the full matrix of the coupled equations
 def magnetic_response(mf):
     import scipy.linalg
     from pyscf import df, dft
     mol, n = mf.mol, mf.mol.nao
-    pure = isinstance(mf, dft.rks.KohnShamDFT)
-    x = mf._numint.hybrid_coeff(mf.xc) if pure else 1
+    x, far, omega = 1, 0, 0                     # of the exchange, x/r + far erf(ωr)/r
+    if isinstance(mf, dft.rks.KohnShamDFT):
+        omega, total, short = mf._numint.rsh_coeff(mf.xc)
+        x, far = (total + short, -short) if omega else (mf._numint.hybrid_coeff(mf.xc), 0)
     Ds, D = densities(mf)
     atom = np.concatenate([np.full(p.stop - p.start, i) for i, p in enumerate(by_atom(mol))])
     between = mol.atom_coords()[atom][:, None] - mol.atom_coords()[atom][None]
@@ -317,16 +417,16 @@ def magnetic_response(mf):
     three = df.incore.aux_e2(mol, aux, 'int3c2e').reshape(n, n, -1)
     three1 = -df.incore.aux_e2(mol, aux, 'int3c2e_ig1', comp=3).reshape(3, n, n, -1)
     metric = scipy.linalg.cho_factor(aux.intor('int2c2e'))
+    exchange = x * aux.intor('int2c2e')
+    if omega:
+        with aux.with_range_coulomb(omega):
+            exchange += far * aux.intor('int2c2e')
+    between_fits = scipy.linalg.cho_solve(metric, scipy.linalg.cho_solve(metric, exchange).T)
     H1 = -mol.intor('int1e_igkin') - mol.intor('int1e_ignuc') - 0.5 * mol.intor('int1e_giao_irjxp')
     if mol.has_ecp():
         H1 += core_potential_phase(mol)
     H1 = H1 + three1 @ scipy.linalg.cho_solve(metric, np.einsum('mnP,mn->P', three, D))
-    if pure:
-        grid = mf.grids
-        gga = mf._numint._xc_type(mf.xc) == 'GGA'
-        values = dft.numint.eval_ao(mol, grid.coords, deriv=1)
-        rho = [mf._numint.eval_rho(mol, values, P, xctype='GGA') for P in Ds]
-        slopes = mf._numint.eval_xc(mf.xc, rho if gga else [r[0] for r in rho], spin=1, deriv=1)[1]
+    grids = potentials(mf)
 
     changes = []
     for s in (0, 1):
@@ -337,34 +437,33 @@ def magnetic_response(mf):
             continue
         O, V = C[:, :no], C[:, no:]
         F1 = H1.copy()
-        if pure:
-            f0 = slopes[0][:, s] * grid.weights
-            f = np.zeros((3, len(f0)))
-            if gga:
-                f = (2 * slopes[1][:, 2 * s] * rho[s][1:] + slopes[1][:, 1] * rho[1 - s][1:]) * grid.weights
+        for points, values, f in grids:
+            f = f[s]
             moments = []
             for k in range(3):
-                r = grid.coords[:, k]
-                half = values[0].T @ (0.5 * (r * f0 + f[k])[:, None] * values[0] + np.einsum('dg,dgm,g->gm', f, values[1:], r))
+                r = points[:, k]
+                half = values[0].T @ (0.5 * (r * f[0] + f[k + 1])[:, None] * values[0] + np.einsum('dg,dgm,g->gm', f[1:4], values[1:], r))
                 moments.append(half + half.T)
             F1 += phases(np.array(moments))
-        if x:
+            for b in range(3):                  # the density of the kinetic energy is ½ |(p + A) ψ|²
+                half = np.einsum('dgm,g,dgn->mn', london(mol, points, values, b)[1], f[4], values[1:], optimize=True)
+                F1[b] -= 0.5 * (half - half.T)
+        if x or far:
             half = np.einsum('mnP,ni->miP', three, O)
-            fitted = scipy.linalg.cho_solve(metric, half.reshape(-1, half.shape[-1]).T).T.reshape(half.shape)
-            K = np.einsum('kmiP,niP->kmn', np.einsum('kmnP,ni->kmiP', three1, O), fitted, optimize=True)
-            F1 -= x * (K - K.transpose(0, 2, 1))
+            K = np.einsum('kmiP,niP->kmn', np.einsum('kmnP,ni->kmiP', three1, O), half @ between_fits, optimize=True)
+            F1 -= K - K.transpose(0, 2, 1)
         F1, overlap = [np.einsum('mp,kmn,nq->kpq', C, M, C, optimize=True) for M in (F1, S1)]
         gaps = e[no:, None] - e[None, :no]
         among = -0.5 * overlap[:, :no, :no]
         right = F1[:, no:, :no] - overlap[:, no:, :no] * e[:no]
-        if x:
-            B = scipy.linalg.solve_triangular(np.linalg.cholesky(aux.intor('int2c2e')), three.reshape(n * n, -1).T, lower=True)
-            B = np.einsum('mp,mnP,nq->pqP', C, B.T.reshape(n, n, -1), C, optimize=True)
+        if x or far:
+            B = np.einsum('mp,mnP,nq->pqP', C, three, C, optimize=True)
             vo, oo, vv = B[no:, :no], B[:no, :no], B[no:, no:]
-            right = right - x * (np.einsum('akP,xkj,jiP->xai', vo, among, oo, optimize=True)
-                                 - np.einsum('ajP,xkj,kiP->xai', vo, among, oo, optimize=True))
-            left = np.diag(gaps.ravel()) - x * (np.einsum('abP,ijP->aibj', vv, oo, optimize=True)
-                                                - np.einsum('ajP,biP->aibj', vo, vo, optimize=True)).reshape(gaps.size, -1)
+            K_vo, K_oo = vo @ between_fits, oo @ between_fits
+            right = right - (np.einsum('akP,xkj,jiP->xai', vo, among, K_oo, optimize=True)
+                             - np.einsum('ajP,xkj,kiP->xai', vo, among, K_oo, optimize=True))
+            left = np.diag(gaps.ravel()) - (np.einsum('abP,ijP->aibj', vv, K_oo, optimize=True)
+                                            - np.einsum('ajP,biP->aibj', vo, K_vo, optimize=True)).reshape(gaps.size, -1)
             u = -np.linalg.solve(left, right.reshape(3, -1).T).T.reshape(3, *gaps.shape)
         else:
             u = -right / gaps
@@ -383,12 +482,31 @@ def moment_tensor(mol, point, D, D1):
     return ALPHA**2 * (direct - np.eye(3) * np.trace(direct) + phase - np.einsum('kmn,lmn->kl', D1, orbital))
 
 
+# The part of it from a functional of the density of the kinetic energy: the moment adds
+# α² m × r / r³ to A, and so the energy ∫ vτ α² (r × j) · m / r³, where j is the current of
+# the electrons of one spin with the field
+def current_tensors(mf, points, D1s):
+    out = np.zeros((len(points), 3, 3))
+    for grid, values, f in potentials(mf):
+        for b in range(3):
+            phase, turned = london(mf.mol, grid, values, b)
+            for s, D in enumerate(densities(mf)[0]):
+                j = (np.einsum('mn,gn,dgm->dg', D, values[0], turned, optimize=True)
+                     + 0.5 * np.einsum('mn,gn,dgm->dg', D, phase, values[1:], optimize=True)
+                     + np.einsum('mn,gn,dgm->dg', D1s[s][b], values[0], values[1:], optimize=True))
+                for k, point in enumerate(points):
+                    r = grid - point
+                    out[k, b] += ALPHA**2 * np.cross(r, j.T).T @ (f[s][4] / np.linalg.norm(r, axis=1)**3)
+    return out
+
+
 # Shielding tensors at the nuclei and one more point, in ppm
 def shieldings(key):
     mf = converged(key)
-    D1 = sum(magnetic_response(mf))
-    points = [*mf.mol.atom_coords(), np.array([1.0, 2.0, 3.0])]
-    return {'points': points, 'tensors': [1e6 * moment_tensor(mf.mol, p, densities(mf)[1], D1) for p in points]}
+    D1s = magnetic_response(mf)
+    points = np.array([*mf.mol.atom_coords(), [1.0, 2.0, 3.0]])
+    currents = current_tensors(mf, points, D1s)
+    return {'points': points, 'tensors': [1e6 * (moment_tensor(mf.mol, p, densities(mf)[1], sum(D1s)) + more) for p, more in zip(points, currents)]}
 
 
 # Principal values of the shift of the g-tensor
@@ -404,19 +522,55 @@ def gshift(key):
     return {'shift': np.linalg.eigvalsh((shift + shift.T) / 2)}
 
 
+# Atomic axial tensors in atomic units, by the field and the coordinate: Im ⟨∂Ψ/∂X|∂Ψ/∂B⟩ of the
+# electrons, and that of the nuclei. For a determinant, the first is Σ_i ⟨φ_i|∂P/∂X (1 − P)|∂φ_i/∂B⟩
+# with the projector P on the occupied orbitals, which is easy to get at nearby geometries.
+def axial(key, step=1e-3):
+    from pyscf import gto
+    tight = 1e-10                       # the differences are of densities, and those of H2O+ are soft
+    mf = converged(key, gradient=tight)
+    mol = mf.mol
+    X = mol.atom_coords()
+    centers = np.concatenate([np.tile(X[i], (p.stop - p.start, 1)) for i, p in enumerate(by_atom(mol))])
+    S = mol.intor('int1e_ovlp')
+
+    def turned(r):                      # of London orbitals on the right, −½ (A × r)
+        return -0.5 * np.einsum('bkl,nk,lmn->bmn', LEVI_CIVITA, centers, r)
+
+    Ds = densities(mf)[0]
+    still = turned(mol.intor('int1e_r'))
+    outside = [(np.linalg.inv(S) - D) @ S @ D1 @ S @ D for D, D1 in zip(Ds, magnetic_response(mf))]
+    out = np.zeros((3, X.size))
+    for q in range(X.size):
+        for h in (step, -step):
+            near = converged(key, start=mf.make_rdm1(), geometry=X + h * np.eye(X.size)[q].reshape(-1, 3), gradient=tight)
+            overlap = gto.intor_cross('int1e_ovlp', near.mol, mol)
+            turning = turned(gto.intor_cross('int1e_r', near.mol, mol))
+            for D, W, moved in zip(Ds, outside, densities(near)[0]):
+                changes = overlap @ W + (turning - overlap @ D @ still) @ D
+                out[:, q] += np.einsum('mn,bnk,mk->b', moved, changes, overlap) / (2 * h)
+    nuclei = 0.25 * np.einsum('abc,i,ic->bia', LEVI_CIVITA, mol.atom_charges(), X)
+    return {'tensors': out + nuclei.reshape(3, -1)}
+
+
 CASES = {
     energy: [f'{m} {b} {f}' for m in ['h', 'h2o', 'oh', 'o2', 'nh4+', 'ch2o', 'ch3cl'] for b in ['sto-3g', 'def2-svp'] for f in ['hf', *FUNCTIONALS]]
-    + ['hi def2-tzvp pbe', 'n2 cc-pvtz b3lyp', 'h2o pcseg-2 pbe0', 'ch2o def2-tzvpp hf', 'ch2o def2-svpd blyp'],
-    gradient: [f'{m} def2-svp {f}' for m in ['h2o', 'ch2o', 'oh', 'hi'] for f in ['hf', 'b3lyp']] + ['o2 cc-pvtz pbe', 'hi high-l hf'],
+    + ['hi def2-tzvp pbe', 'n2 cc-pvtz b3lyp', 'h2o pcseg-2 pbe0', 'ch2o def2-tzvpp hf', 'ch2o def2-svpd blyp', 'hi def2-tzvp wb97x-v'],
+    gradient: [f'{m} def2-svp {f}' for m in ['h2o', 'ch2o', 'oh', 'hi'] for f in ['hf', 'b3lyp']] + ['o2 cc-pvtz pbe', 'hi high-l hf']
+    + ['h2o def2-svp r2scan', 'o2 def2-svp r2scan', 'hi def2-svp cam-b3lyp', 'o2 def2-svp cam-b3lyp', 'hi def2-svp wb97x-v', 'o2 def2-svp wb97x-v'],
     vibrations: ['h2o def2-svp hf', 'h2o def2-svp b3lyp', 'h2o+ def2-svp hf', 'o2 def2-svp hf', 'o2 def2-svp b3lyp', 'ch2o def2-svp hf',
-                 'hi def2-svp hf', 'ch3cl def2-svp hf', 'hi high-l hf'],
-    excited: [f'h2o def2-svp {f} {t}' for f in ['hf', 'lda', 'pbe', 'b3lyp'] for t in ['tda', 'full']]
+                 'hi def2-svp hf', 'ch3cl def2-svp hf', 'hi high-l hf', 'h2o def2-svp r2scan', 'hi def2-svp cam-b3lyp', 'o2 def2-svp wb97x-v'],
+    excited: [f'h2o def2-svp {f} {t}' for f in ['hf', 'pbe', 'b3lyp', 'r2scan', 'cam-b3lyp'] for t in ['tda', 'full']]
     + [f'ch2o def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']]
-    + [f'o2 def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']] + ['oh def2-svp b3lyp full', 'hi def2-svp hf full'],
+    + [f'o2 def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']] + ['oh def2-svp b3lyp full', 'hi def2-svp hf full']
+    + ['ch2o def2-svp cam-b3lyp full', 'o2 def2-svp cam-b3lyp full', 'h2o def2-svp wb97x-v full', 'o2 def2-svp wb97x-v full'],
+    dichroism: [f'h2o2 def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']] + ['h2o2 def2-svp cam-b3lyp full', 'h2o2+ def2-svp b3lyp full'],
     properties: ['h2o def2-svp hf', 'hi def2-svp b3lyp', 'oh def2-svp pbe0', 'ch2o def2-tzvp pbe', 'o2 def2-tzvp hf', 'ch3cl def2-svp blyp'],
     shieldings: ['h2o sto-3g hf', 'h2o def2-svp hf', 'h2o def2-svp pbe', 'h2o def2-svp b3lyp', 'ch2o def2-svp hf', 'ch2o def2-svp blyp',
-                 'ch3cl def2-svp pbe0', 'n2 cc-pvtz hf', 'hi def2-svp hf', 'h2o high-l hf'],
-    gshift: ['no2 def2-svp hf', 'no2 def2-svp pbe0', 'h2o+ def2-svp b3lyp', 'cn def2-svp pbe', 'o2 def2-svp hf'],
+                 'ch3cl def2-svp pbe0', 'n2 cc-pvtz hf', 'hi def2-svp hf', 'h2o high-l hf',
+                 'h2o def2-svp r2scan', 'h2o def2-svp cam-b3lyp', 'ch2o def2-svp cam-b3lyp', 'h2o def2-svp wb97x-v'],
+    axial: ['h2o def2-svp hf', 'h2o def2-svp b3lyp', 'h2o def2-svp r2scan', 'h2o+ def2-svp hf', 'hi def2-svp hf', 'h2o2 def2-svp cam-b3lyp'],
+    gshift: ['no2 def2-svp hf', 'no2 def2-svp pbe0', 'h2o+ def2-svp b3lyp', 'cn def2-svp pbe', 'o2 def2-svp hf', 'h2o+ def2-svp cam-b3lyp'],
 }
 
 if __name__ == '__main__':

@@ -136,15 +136,23 @@ export const rotorMoments = atoms => momentsOfInertia(atoms).filter(I => I > 0);
 // Rotational constants in GHz: h / (8π² I)
 export const rotationalConstants = atoms => rotorMoments(atoms).map(I => 505.379009 / I);
 
-// Number of rotations that leave a molecule unchanged, within a tolerance
-export function symmetryNumber(atoms, tolerance = 0.03) {
+// Number of rotations that leave a molecule unchanged, within a tolerance (Å)
+export const symmetryNumber = (atoms, tolerance) => Math.max(countSymmetries(atoms, 1, tolerance), 1);
+
+// Does a molecule differ from its mirror image?
+export const isChiral = (atoms, tolerance) => countSymmetries(atoms, -1, tolerance) === 0;
+
+// How many rotations leave a molecule unchanged; or with sign −1, how many rotations
+// followed by an inversion, which are all the ways to turn its mirror image into it. For a
+// linear molecule, only those that matter for these questions.
+function countSymmetries(atoms, sign, tolerance = 0.03) {
     if (atoms.length < 2) return 1;
     const at = centered(atoms.map(position), massesOf(atoms));
     const unchanged = move => atoms.every((a, i) => {
         const p = move(at[i]);
         return atoms.some((b, j) => b.symbol === a.symbol && norm(minus(p, at[j])) < tolerance);
     });
-    if (rotorMoments(atoms).length < 3) return unchanged(r => times(r, -1)) ? 2 : 1;
+    if (rotorMoments(atoms).length < 3) return sign > 0 && unchanged(r => times(r, -1)) ? 2 : 1;
     // A rotation is known from where it takes two atoms not in line with the center
     const best = value => at.reduce((m, r, i) => (value(r) > value(at[m]) + 1e-9 ? i : m), 0);
     const first = best(norm);
@@ -160,8 +168,8 @@ export function symmetryNumber(atoms, tolerance = 0.03) {
     at.forEach((u, i) => at.forEach((v, j) => {
         if (i === j || !like(i, first) || !like(j, second) || Math.abs(inner(u, v) - inner(at[first], at[second])) > 0.1) return;
         if (norm(cross(u, v)) < 1e-2) return;
-        const to = frame(u, v);
-        if (unchanged(r => plus(...to.map((e, k) => times(e, inner(from[k], r)))))) count++;
+        const to = frame(times(u, sign), times(v, sign));
+        if (unchanged(r => times(plus(...to.map((e, k) => times(e, inner(from[k], r)))), sign))) count++;
     }));
-    return Math.max(count, 1);
+    return count;
 }

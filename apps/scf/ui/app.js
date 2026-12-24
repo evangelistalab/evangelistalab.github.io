@@ -3,6 +3,7 @@
 import { $, all, el, fixed, plural, seconds } from './dom.js';
 import { EXAMPLES } from './examples.js';
 import { formatGeometry, parseGeometry, sameGeometry } from './geometry.js';
+import { createLadder } from './ladder.js';
 import { levelOf } from './names.js';
 import { describePoint, largestForce, showPoint } from './point.js';
 import { createResults } from './results.js';
@@ -36,6 +37,9 @@ let steps = [];                 // steps of the latest geometry optimization
 let optimizing = false;         // is it taking steps?
 let original = null;            // geometry text before the last optimization, to undo it
 
+let correction = 'none';        // the dispersion correction, for methods without their own
+
+const showMethod = createLadder($('method'), $('method-button'), $('methods'), METHODS);
 const view = createView(message => worker.postMessage({ type: 'field', ...message }));
 const results = createResults({ show: what => view.show(what), highlight: atoms => view.highlight(atoms) });
 
@@ -68,7 +72,7 @@ function readInput(options = {}) {
     return {
         // The box has rounded numbers: go on with those of the calculation
         atoms: sameGeometry(atoms, molecule) ? molecule : atoms, charge, multiplicity,
-        method, basis: $('basis').value, dispersion: $('dispersion').value === 'd3' && Boolean(METHODS[method].d3), grid: $('grid').value, guess: $('guess').value,
+        method, basis: $('basis').value, dispersion: $('dispersion').value === 'd3', grid: $('grid').value, guess: $('guess').value,
         optimize: Boolean(options.optimize), vibrations: Boolean(options.vibrations), magnetic: Boolean(options.magnetic),
         excited: options.excited ? { count, spins: $('spins').value, tamm: $('theory').value === 'tamm' } : null,
     };
@@ -306,7 +310,11 @@ function updateControls() {
     const { terms, d3 } = METHODS[$('method').value];
     const dft = Boolean(terms);
     $('grid').disabled = !dft;
+    // Some methods have their own: then the menu says so, and later goes back to the last choice
+    if (!$('dispersion').disabled) correction = $('dispersion').value === 'd3' ? 'd3' : 'none';
     $('dispersion').disabled = !d3;
+    $('dispersion').value = d3 ? correction : 'own';
+    showMethod();
     const closed = Number($('multiplicity').value) === 1;
     $('spins').disabled = !closed;
     const [button] = all('.qc-task[data-task="magnetic"]');
@@ -321,7 +329,6 @@ $('examples').append(...EXAMPLES.map(example => {
     button.addEventListener('click', () => load(example));
     return button;
 }));
-for (const [key, method] of Object.entries(METHODS)) $('method').add(new Option(method.name, key));
 for (const [key, name] of Object.entries(BASES)) $('basis').add(new Option(name, key));
 for (const id of ['method', 'dispersion', 'basis', 'guess', 'grid']) $(id).addEventListener('change', restart);
 for (const id of ['spins', 'theory', 'count']) {

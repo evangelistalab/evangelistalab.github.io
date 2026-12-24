@@ -14,7 +14,7 @@ const GRIDS = {
     medium: [50, 50, 110, 194],
     fine: [75, 50, 194, 302],
 };
-const LARGER = { 50: 50, 110: 194, 194: 302, 302: 434 };
+const LARGER = { 50: 50, 110: 194, 194: 302, 302: 434, 434: 434 };
 
 // Points on a sphere of radius 1, as x, y, z, weight, ...
 const spheres = new Map();
@@ -38,11 +38,12 @@ const BOX = 2.5;            // block size (bohr)
 const BLOCK = 256;          // most points in a block
 
 // The points around an atom, as [x, y, z, weight]
-function atomicPoints(atom, level) {
+function atomicPoints(atom, level, { shells = 1, larger = false } = {}) {
     const heavy = atom.Z > 18;
     let [nr, ...sizes] = GRIDS[level];
-    nr += atom.Z > 54 ? 20 : atom.Z > 36 ? 15 : heavy ? 10 : 0;
+    nr = Math.round(shells * (nr + (atom.Z > 54 ? 20 : atom.Z > 36 ? 15 : heavy ? 10 : 0)));
     if (heavy) sizes = sizes.map(n => LARGER[n]);
+    if (larger) sizes = sizes.map(n => LARGER[n]);
     const scale0 = GRID_SCALE[atom.Z - 1] / Math.LN2;
     const points = [];
     for (let i = 1; i <= nr; i++) {
@@ -80,12 +81,13 @@ function partition(atoms) {
 
 // Grid points gathered into compact blocks in the memory of the kernels:
 // [{ n, range, x, y, z, w }], with the range of each coordinate, and x, y, z, w
-// addresses. With several parts, only the share of one of them. The molecule must
-// be loaded.
-export function makeGrid(atoms, level, part = 0, parts = 1) {
+// addresses. accuracy: { shells, larger }, how many times as many radial points as usual, and
+// true for more angular ones. With several parts, only the share of one of them. The molecule
+// must be loaded.
+export function makeGrid(atoms, level, { accuracy, part = 0, parts = 1 } = {}) {
     const boxes = new Map();
     atoms.forEach((atom, A) => {
-        for (const point of atomicPoints(atom, level)) {
+        for (const point of atomicPoints(atom, level, accuracy)) {
             const key = point.slice(0, 3).reduce((s, x) => 1000 * s + Math.floor(x / BOX) + 500, 0);
             let box = boxes.get(key);
             if (!box) boxes.set(key, box = []);
