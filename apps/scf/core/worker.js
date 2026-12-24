@@ -1,0 +1,122 @@
+// Web worker of the SCF app: runs calculations off the main thread, and evaluates
+// orbitals and densities of the last one for the 3D view. The page stops a
+// calculation by terminating the worker, which also ends its helpers.
+
+import { Clock, addTimes } from './clock.js';
+import { excitedStates } from './excited.js';
+import { evaluateField, fieldsOf } from './fields.js';
+import { nuclearGradient } from './gradient.js';
+import { nuclearHessian } from './hessian.js';
+import { largest } from './linalg.js';
+import { magneticProperties } from './magnetic.js';
+import { describe } from './native.js';
+import { optimizeGeometry } from './optimize.js';
+import { potentialGrid } from './potential.js';
+import { principal, properties } from './properties.js';
+import { runSCF } from './scf.js';
+import { kindOfPoint, normalModes } from './vibrations.js';
+
+const TIGHT = { tolerance: 1e-6 };      // for what depends on the response of the orbitals
+
+// The last result, for plots and for calculations that go on from it: { key, tight,
+// result, natural }, with the input it belongs to, whether the orbitals are converged
+// for the response, and the natural transition orbitals
+let last = null;
+
+const keyOf = ({ charge, multiplicity, method, basis, grid, guess }, atoms) => JSON.stringify([atoms, charge, multiplicity, method, basis, grid, guess]);
+
+// input: as in runSCF, with optimize, to move the atoms unless the forces vanish
+// already; vibrations and magnetic, true or false; and excited, null or the options of
+// excitedStates. Goes on from the last result if it is for the same molecule and
+// method. Returns the result of runSCF with its atoms, properties and largest force,
+// and, now or from before, optimization, vibrations, excited and magnetic; the last three
+// are { error } if they failed.
+async function calculate(input, report) {
+    const response = Boolean(input.vibrations || input.excited || input.magnetic);
+    const more = input.optimize || response;
+    const before = more && last?.result.converged && last.key === keyOf(input, input.atoms) ? last : null;
+    let { result, natural, tight } = before ?? { result: null, natural: null, tight: false };
+    last = null;
+    if (input.optimize && (!result || kindOfPoint(result.force) !== 'stationary')) {
+        result = await optimizeGeometry(input, report, { start: result?.calc.orbitals });
+        result.force = result.optimization.steps.at(-1).force;
+        tight = false;
+    }
+    if (!result) {
+        result = { ...await runSCF(input, report, { ...(response ? TIGHT : {}), check: true }), atoms: input.atoms };
+        tight = response;
+    } else if (!tight && result.converged && response) {
+        // Converge the orbitals further
+        const { atoms, history, time, calc, stability, lowered } = result;
+        report('step', null);
+        const next = await runSCF({ ...input, atoms }, report, { ...TIGHT, start: calc.orbitals });
+        Object.assign(result, next, { history: joined(history, next.history), time: addTimes(time, next.time), stability, lowered, properties: null });
+        tight = true;
+    }
+
+    // Do a job, timed, and say in words if it fails
+    const attempt = async (name, job) => {
+        const clock = new Clock();
+        try {
+            return await job(result.calc);
+        } catch (err) {
+            return { error: describe(err) };
+        } finally {
+            clock.lap(name);
+            addTimes(result.time, clock.time);
+        }
+    };
+    if (!result.properties) {
+        report('stage', 'Properties');
+        const clock = new Clock();
+        result.properties = await properties(result.calc);
+        clock.lap('properties');
+        addTimes(result.time, clock.time);
+    }
+    if (result.force === undefined && result.converged) {
+        report('stage', 'Forces');
+        result.force = await attempt('gradient', async calc => (result.atoms.length === 1 ? 0 : largest(await nuclearGradient(calc))));
+    }
+    if (typeof result.force !== 'number') result.force = null;
+
+    const ready = result.converged && !(input.optimize && result.optimization?.converged === false);
+    const unready = { error: 'This needs a converged calculation.' };
+    if (input.vibrations) {
+        result.vibrations = !ready ? unready : await attempt('hessian', async calc => {
+            const { hess, dipoles, polarizability } = await nuclearHessian(calc, report);
+            return { modes: normalModes(result.atoms, hess, dipoles), polarizability: { tensor: polarizability, principal: principal(polarizability) } };
+        });
+    }
+    if (input.excited) {
+        // The natural orbitals stay here, and the page only gets their weights
+        const found = !ready ? unready : await attempt('excited', calc => excitedStates(calc, input.excited, report));
+        const { natural: pairs, ...excited } = found;
+        natural = pairs;
+        result.excited = { ...excited, tamm: input.excited.tamm, pairs: pairs?.map(some => some.map(({ spin, weight }) => ({ spin, weight }))) };
+    }
+    if (input.magnetic) result.magnetic = !ready ? unready : await attempt('magnetic', calc => magneticProperties(calc, report));
+    return { key: keyOf(input, result.atoms), tight, result, natural };
+}
+
+// The iterations of two calculations as one
+function joined(first, second) {
+    const { iteration, energy } = first.at(-1);
+    return [...first, ...second.map(h => ({ ...h, iteration: iteration + h.iteration, change: h.change ?? h.energy - energy }))];
+}
+
+self.onmessage = async ({ data: { type, id, input, what, box } }) => {
+    try {
+        if (type === 'run') {
+            last = await calculate(input, (kind, value) => self.postMessage({ type: kind, id, value }));
+            const { calc, ...result } = last.result;
+            self.postMessage({ type: 'result', id, result });
+        } else if (type === 'field' && last) {
+            const { result: { calc }, natural } = last;
+            const fields = fieldsOf(what, { calc, natural }).map(field => evaluateField(calc, field, box));
+            const potential = what.density === 'potential' ? await potentialGrid(calc, box) : null;
+            self.postMessage({ type: 'field', id, fields, potential }, fields.map(f => f.buffer));
+        }
+    } catch (err) {
+        self.postMessage({ type: 'error', during: type, id, message: describe(err) });
+    }
+};

@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>Hartree–Fock and DFT in Your Browser · Evangelista Lab</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Titillium+Web:ital,wght@0,200;0,300;0,400;0,600;0,700;0,900;1,200;1,300;1,400;1,600;1,700&display=swap">
+    <link rel="stylesheet" href="/css/styles.css">
+    <link rel="stylesheet" href="scf.css">
+    <link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+
+<body>
+    <header id="main-header">
+        <nav id="main-nav">
+            <a href="/index.html" class="brand">The <strong>Evangelista</strong> Lab</a>
+            <div class="nav-links">
+                <a href="/index.html">Home</a>
+                <a href="/people.html">People</a>
+                <a href="/alumni.html">Alumni</a>
+                <a href="/research.html">Research</a>
+                <a href="/talks.html">Talks</a>
+                <a href="/teaching.html">Teaching</a>
+                <a href="/publications.html">Publications</a>
+                <a href="/software.html">Software</a>
+                <a href="/contact.html">Contact</a>
+            </div>
+            <a href="https://github.com/evangelistalab/" class="nav-github" title="GitHub"
+                aria-label="Evangelista Lab on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a>
+        </nav>
+    </header>
+    <main class="qc">
+        <div class="qc-intro">
+            <h1>Hartree–Fock and DFT in Your Browser <span class="qc-tag">Experimental</span></h1>
+            <p>A small quantum chemistry program that runs entirely on this page: nothing is installed and nothing is
+                sent to a server. Pick a molecule or type your own geometry, choose a method, and calculate its
+                energy, structure, spectra and other properties.</p>
+        </div>
+
+        <div class="qc-app">
+            <section class="qc-panel qc-input" aria-labelledby="qc-input-heading">
+                <h2 id="qc-input-heading">Molecule</h2>
+                <div id="qc-examples" class="qc-chips" role="group" aria-label="Example molecules"></div>
+                <div class="qc-panel-head">
+                    <label for="qc-geometry">Geometry (symbol x y z, in Å)</label>
+                    <button type="button" id="qc-copy" class="qc-icon" title="Copy as an xyz file" aria-label="Copy as an xyz file"><svg
+                            viewBox="0 0 24 24" aria-hidden="true">
+                            <g class="qc-copy-sheets"><rect x="9" y="9" width="13" height="13" rx="2" /><path
+                                    d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></g>
+                            <path class="qc-copy-done" d="M20 6 9 17l-5-5" />
+                        </svg></button>
+                </div>
+                <textarea id="qc-geometry" rows="7" wrap="off" spellcheck="false" autocomplete="off"></textarea>
+                <p class="qc-point-status"><svg viewBox="0 0 30 24" aria-hidden="true"></svg><strong></strong><span></span></p>
+                <button type="button" id="qc-restore" class="qc-chip" hidden>Undo optimization</button>
+                <div class="qc-fields">
+                    <label>Charge <input type="number" id="qc-charge" value="0" step="1"></label>
+                    <label>Multiplicity <input type="number" id="qc-multiplicity" value="1" min="1" step="1"></label>
+                    <label class="qc-wide">Method <select id="qc-method"></select></label>
+                    <label class="qc-wide">Dispersion correction <select id="qc-dispersion">
+                            <option value="none">None</option>
+                            <option value="d3">D3(BJ)</option>
+                        </select></label>
+                    <label class="qc-wide">Basis set <select id="qc-basis"></select></label>
+                    <label class="qc-wide">Starting guess <select id="qc-guess">
+                            <option value="sap">Atomic potentials (SAP)</option>
+                            <option value="sad">Atomic densities (SAD)</option>
+                        </select></label>
+                    <label class="qc-wide">DFT grid <select id="qc-grid">
+                            <option value="coarse">Coarse</option>
+                            <option value="medium" selected>Medium</option>
+                            <option value="fine">Fine</option>
+                        </select></label>
+                </div>
+            </section>
+
+            <section id="qc-tasks" class="qc-panel qc-tasks" aria-label="Calculate">
+                <button type="button" class="qc-task" data-task="energy" title="Energy, orbitals and forces at this geometry">Energy</button>
+                <button type="button" class="qc-task" data-task="optimize" title="Follow the forces to where they vanish">Optimize geometry</button>
+                <button type="button" class="qc-task" data-task="excited" data-open="excited" title="Absorption of light at this geometry">Excited states</button>
+                <button type="button" class="qc-task" data-task="magnetic" data-open="magnetic"></button>
+                <button type="button" class="qc-task" data-task="vibrations" data-open="vibrations" title="Normal modes, infrared spectrum and thermochemistry at this geometry">Vibrations</button>
+                <p id="qc-status" class="qc-small" role="status"></p>
+                <button type="button" id="qc-stop" class="qc-chip">Stop</button>
+                <progress id="qc-progress" class="qc-progress" max="1" aria-label="Calculation progress"></progress>
+            </section>
+
+            <section class="qc-panel qc-view" aria-labelledby="qc-view-heading">
+                <div class="qc-panel-head">
+                    <h2 id="qc-view-heading">3D view</h2>
+                    <div class="qc-chips">
+                        <button type="button" id="qc-labels" class="qc-chip" aria-pressed="false">Labels</button>
+                        <button type="button" id="qc-density" class="qc-chip" aria-pressed="false">Density</button>
+                        <button type="button" id="qc-potential" class="qc-chip" aria-pressed="false" title="Electrostatic potential on the surface of the molecule">Potential</button>
+                        <button type="button" id="qc-spin-density" class="qc-chip" aria-pressed="false" hidden>Spin density</button>
+                    </div>
+                </div>
+                <div id="qc-viewer" class="qc-viewer">
+                    <canvas aria-label="3D view of the molecule and of what is selected"></canvas>
+                    <div id="qc-halves" class="qc-halves" hidden><span>Hole</span><span>Electron</span></div>
+                </div>
+                <p id="qc-shown" class="qc-shown" aria-live="polite"></p>
+                <div id="qc-pairs" class="qc-chips qc-middle" role="group" aria-label="Views of the excited state" hidden></div>
+                <div id="qc-scale" class="qc-scale" hidden><span></span><i></i><span></span></div>
+                <div id="qc-iso" class="qc-slider">
+                    <label for="qc-isovalue">Isovalue</label>
+                    <input type="range" id="qc-isovalue" min="-3" max="-0.7" step="0.05">
+                    <span id="qc-isovalue-value"></span>
+                </div>
+                <div id="qc-motion" class="qc-slider" hidden>
+                    <button type="button" id="qc-play" class="qc-chip">Stop</button>
+                    <label for="qc-amplitude">Amplitude</label>
+                    <input type="range" id="qc-amplitude" min="0.1" max="1.5" step="0.05">
+                    <button type="button" id="qc-arrows" class="qc-chip" aria-pressed="false">Arrows</button>
+                </div>
+            </section>
+
+            <section id="qc-results" class="qc-panel qc-results" aria-label="Results">
+                <div class="qc-tabs" role="tablist" aria-label="Kinds of results">
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-summary" data-tab="summary" aria-controls="qc-pane-summary">Summary</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-energy" data-tab="energy" aria-controls="qc-pane-energy">Energy</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-structure" data-tab="structure" aria-controls="qc-pane-structure">Structure</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-atoms" data-tab="atoms" aria-controls="qc-pane-atoms">Atoms &amp; bonds</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-electronic" data-tab="electronic" aria-controls="qc-pane-electronic">Electronic</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-nuclei" data-tab="nuclei" aria-controls="qc-pane-nuclei">Nuclei</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-magnetic" data-tab="magnetic" aria-controls="qc-pane-magnetic">NMR</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-excited" data-tab="excited" aria-controls="qc-pane-excited">Excited states</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-vibrations" data-tab="vibrations" aria-controls="qc-pane-vibrations">Vibrations</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-thermo" data-tab="thermo" aria-controls="qc-pane-thermo">Thermochemistry</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-convergence" data-tab="convergence" aria-controls="qc-pane-convergence">Convergence</button>
+                </div>
+                <div role="tabpanel" id="qc-pane-summary" aria-labelledby="qc-tab-summary" class="qc-pane" hidden>
+                    <div id="qc-tiles" class="qc-tiles"></div>
+                    <p id="qc-solution-warning" class="qc-small"></p>
+                    <p id="qc-sizes" class="qc-small"></p>
+                </div>
+                <div role="tabpanel" id="qc-pane-energy" aria-labelledby="qc-tab-energy" class="qc-pane" hidden>
+                    <table class="qc-table qc-narrow"><tbody id="qc-energies"></tbody></table>
+                </div>
+                <div role="tabpanel" id="qc-pane-structure" aria-labelledby="qc-tab-structure" class="qc-pane" hidden>
+                    <p class="qc-point-status"><svg viewBox="0 0 30 24" aria-hidden="true"></svg><strong></strong><span></span></p>
+                    <div class="qc-columns">
+                        <div><h3>Bonds (Å)</h3><table class="qc-table"><tbody id="qc-bonds"></tbody></table></div>
+                        <div><h3>Angles</h3><table class="qc-table"><tbody id="qc-angles"></tbody></table></div>
+                        <div><h3>Dihedral angles</h3><table class="qc-table"><tbody id="qc-dihedrals"></tbody></table></div>
+                        <div><h3>Mass and rotation</h3><table class="qc-table"><tbody id="qc-rotation"></tbody></table></div>
+                    </div>
+                    <p class="qc-small">Point at a row to see its atoms in the 3D view.</p>
+                </div>
+                <div role="tabpanel" id="qc-pane-atoms" aria-labelledby="qc-tab-atoms" class="qc-pane" hidden>
+                    <div class="qc-columns">
+                        <div class="qc-broad"><h3>Charges</h3><table class="qc-table">
+                                <thead><tr><th scope="col">Atom</th><th scope="col">Mulliken</th><th scope="col">Löwdin</th><th scope="col">Hirshfeld</th><th scope="col">ESP</th></tr></thead>
+                                <tbody id="qc-charges"></tbody></table></div>
+                        <div id="qc-spins-panel" hidden><h3>Unpaired electrons</h3><table class="qc-table">
+                                <thead><tr><th scope="col">Atom</th><th scope="col">Mulliken</th><th scope="col">Hirshfeld</th></tr></thead>
+                                <tbody id="qc-spin-populations"></tbody></table></div>
+                        <div><h3>Bond orders</h3><table class="qc-table">
+                                <thead><tr><th scope="col">Bond</th><th scope="col">Mayer</th><th scope="col">Wiberg</th></tr></thead>
+                                <tbody id="qc-orders"></tbody></table></div>
+                    </div>
+                    <p class="qc-small">Charges depend on how the density is divided among atoms: compare them between
+                        molecules, not between schemes. Mulliken and Löwdin divide the basis functions, Hirshfeld the
+                        density at each point, and the ESP ones are those that give the electrostatic potential around
+                        the molecule. Point at a row to see its atoms in the 3D view.</p>
+                </div>
+                <div role="tabpanel" id="qc-pane-electronic" aria-labelledby="qc-tab-electronic" class="qc-pane" hidden>
+                    <div class="qc-columns">
+                        <div><h3>Frontier orbitals</h3><table class="qc-table"><tbody id="qc-frontier"></tbody></table></div>
+                        <div><h3>Charge distribution</h3><table class="qc-table"><tbody id="qc-moments"></tbody></table></div>
+                        <div><h3>Polarizability (bohr³)</h3><table class="qc-table" data-with="vibrations"><tbody id="qc-polarizability"></tbody></table>
+                            <p class="qc-small" data-without="vibrations">Computed with the vibrations.</p></div>
+                        <div id="qc-spin-panel" hidden><h3>Spin</h3><table class="qc-table"><tbody id="qc-spin-state"></tbody></table></div>
+                    </div>
+                    <p class="qc-small">Electronegativity and electrophilicity are estimates from the energies of the HOMO and
+                        LUMO. The quadrupole moment is traceless and relative to the center of mass.</p>
+                </div>
+                <div role="tabpanel" id="qc-pane-nuclei" aria-labelledby="qc-tab-nuclei" class="qc-pane" hidden>
+                    <table class="qc-table">
+                        <thead><tr><th scope="col">Atom</th><th scope="col">Density (bohr⁻³)</th><th scope="col">Potential (E<sub>h</sub>/e)</th><th scope="col" title="Nuclear quadrupole coupling constant">e²qQ/h (MHz)</th><th scope="col" title="Asymmetry of the electric field gradient">η</th></tr></thead>
+                        <tbody id="qc-nuclei"></tbody>
+                    </table>
+                    <p class="qc-small">What the electrons do at each nucleus. The electric field changes from one side of a
+                        nucleus to the other, which splits the levels of those that are not round: e²qQ/h is their
+                        quadrupole coupling, as seen in microwave, NQR and solid-state NMR spectra, and η tells how far the
+                        field is from axial symmetry. Basis sets made for bonds describe the density close to a
+                        nucleus only roughly. There are no values for atoms with a core potential.</p>
+                </div>
+                <div role="tabpanel" id="qc-pane-magnetic" aria-labelledby="qc-tab-magnetic" class="qc-pane" hidden>
+                    <div id="qc-nmr">
+                        <div data-without="magnetic">
+                            <p>Electrons shield each nucleus from a magnetic field. How much sets its place in an NMR spectrum.</p>
+                            <p class="qc-small qc-error" data-error="magnetic"></p>
+                            <button type="button" class="qc-chip" data-task="magnetic">Compute NMR shifts</button>
+                        </div>
+                        <div data-with="magnetic">
+                            <div class="qc-split">
+                                <div class="qc-list"><table class="qc-table">
+                                        <thead><tr><th scope="col">Atom</th><th scope="col" title="Chemical shift in ppm">δ</th><th scope="col" title="Isotropic shielding in ppm">σ</th><th scope="col" title="Anisotropy of the shielding in ppm">Δσ</th></tr></thead>
+                                        <tbody id="qc-shifts"></tbody></table></div>
+                                <div id="qc-nmr-panel">
+                                    <div id="qc-elements" class="qc-chips" role="group" aria-label="Nuclei in the spectrum"></div>
+                                    <svg id="qc-resonances" class="qc-plot" role="img" aria-label="Calculated NMR spectrum"></svg>
+                                    <p id="qc-nmr-note" class="qc-small"></p>
+                                </div>
+                            </div>
+                            <div id="qc-rings-panel" hidden>
+                                <h3>Aromaticity: shielding inside rings (ppm)</h3>
+                                <table class="qc-table qc-narrow">
+                                    <thead><tr><th scope="col">Ring</th><th scope="col">NICS(0)</th><th scope="col">NICS(1)</th><th scope="col">NICS(1)<sub>zz</sub></th></tr></thead>
+                                    <tbody id="qc-rings"></tbody></table>
+                                <p class="qc-small">Minus the shielding at the center of a ring (0), 1 Å above it (1), and there for a field
+                                    along its axis (zz). In an aromatic ring, the field makes a current that shields
+                                    the inside, so these are negative; in an antiaromatic ring they are positive.</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="qc-epr" hidden>
+                        <div class="qc-split">
+                            <div class="qc-list"><table class="qc-table">
+                                    <thead><tr><th scope="col">Atom</th><th scope="col" title="Isotropic hyperfine coupling in MHz">A (MHz)</th><th scope="col" title="Principal values of the dipolar part in MHz">Dipolar</th></tr></thead>
+                                    <tbody id="qc-hyperfine"></tbody></table></div>
+                            <div>
+                                <div class="qc-slider">
+                                    <label for="qc-epr-width">Line width</label>
+                                    <input type="range" id="qc-epr-width" min="-2" max="0" step="0.05" value="-1">
+                                    <span id="qc-epr-width-value"></span>
+                                </div>
+                                <svg id="qc-epr-spectrum" class="qc-plot" role="img" aria-label="Calculated EPR spectrum"></svg>
+                                <p class="qc-small">Hyperfine couplings of the unpaired electrons to magnetic nuclei, and the
+                                    EPR spectrum they give in solution, as usual its derivative. The spectrum has only
+                                    isotopes that most molecules contain, so no <sup>13</sup>C. Couplings of heavier atoms than
+                                    H need basis sets with more freedom in the core than the ones here.</p>
+                            </div>
+                        </div>
+                        <h3>g-tensor</h3>
+                        <div data-without="magnetic">
+                            <p class="qc-small qc-error" data-error="magnetic"></p>
+                            <button type="button" class="qc-chip" data-task="magnetic">Compute g-tensor</button>
+                        </div>
+                        <div data-with="magnetic"><table class="qc-table qc-narrow"><tbody id="qc-g"></tbody></table>
+                            <p class="qc-small">The change from the free electron comes mostly from spin–orbit coupling, here with
+                                effective nuclear charges.</p></div>
+                    </div>
+                </div>
+                <div role="tabpanel" id="qc-pane-excited" aria-labelledby="qc-tab-excited" class="qc-pane" hidden>
+                    <div class="qc-conditions">
+                        <label>States <input type="number" id="qc-count" value="10" min="1" max="50" step="1"></label>
+                        <label>Spin <select id="qc-spins">
+                                <option value="singlet">Singlets</option>
+                                <option value="triplet">Triplets</option>
+                                <option value="both">Both</option>
+                            </select></label>
+                        <label>Theory <select id="qc-theory">
+                                <option value="full"></option>
+                                <option value="tamm"></option>
+                            </select></label>
+                    </div>
+                    <div data-without="excited">
+                        <p>Which light does the molecule absorb, and which electrons move when it does?</p>
+                        <p class="qc-small qc-error" data-error="excited"></p>
+                        <button type="button" class="qc-chip" data-task="excited">Compute excited states</button>
+                    </div>
+                    <div data-with="excited">
+                        <p id="qc-excited-warning" class="qc-small qc-error"></p>
+                        <div class="qc-split">
+                            <div class="qc-list">
+                                <div class="qc-row qc-state qc-head" aria-hidden="true"><span></span><span>eV</span><span>nm</span><span title="Oscillator strength">f</span><span>Main transition</span></div>
+                                <div id="qc-states" role="group" aria-label="Excited states: select one to see where its electron goes"></div>
+                            </div>
+                            <div id="qc-absorption-panel">
+                                <div class="qc-slider">
+                                    <label for="qc-width">Line width</label>
+                                    <input type="range" id="qc-width" min="0.1" max="1" step="0.05" value="0.4">
+                                    <span id="qc-width-value"></span>
+                                    <span role="group" aria-label="Unit" class="qc-chips">
+                                        <button type="button" id="qc-unit-nm" class="qc-chip" aria-pressed="true">nm</button>
+                                        <button type="button" id="qc-unit-ev" class="qc-chip" aria-pressed="false">eV</button>
+                                    </span>
+                                </div>
+                                <svg id="qc-absorption" class="qc-plot" role="img" aria-label="Calculated absorption spectrum"></svg>
+                                <p class="qc-small">Select a state to see where its electron comes from (the hole) and
+                                    where it goes, as natural transition orbitals. In the shaded region there are more
+                                    states than were computed.<span id="qc-triplets"> Triplets are left out of the spectrum: they
+                                    absorb almost no light.</span></p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div role="tabpanel" id="qc-pane-vibrations" aria-labelledby="qc-tab-vibrations" class="qc-pane" hidden>
+                    <div data-without="vibrations">
+                        <p>These need the second derivatives of the energy, at a geometry where the forces vanish.</p>
+                        <p class="qc-small qc-error" data-error="vibrations"></p>
+                        <button type="button" class="qc-chip" data-task="vibrations">Compute vibrations</button>
+                    </div>
+                    <div data-with="vibrations">
+                        <p id="qc-modes-warning" class="qc-small qc-error"></p>
+                        <div class="qc-split">
+                            <div class="qc-list">
+                                <div class="qc-row qc-mode qc-head" aria-hidden="true"><span></span><span>cm⁻¹</span><span>IR, km/mol</span></div>
+                                <div id="qc-modes" role="group" aria-label="Normal modes: select one to animate it"></div>
+                            </div>
+                            <div>
+                                <svg id="qc-infrared" class="qc-plot" role="img" aria-label="Calculated infrared spectrum"></svg>
+                                <p class="qc-small">Select a mode to animate it in the 3D view, and again to stop it.
+                                    Harmonic frequencies are usually a few percent higher than measured ones.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div role="tabpanel" id="qc-pane-thermo" aria-labelledby="qc-tab-thermo" class="qc-pane" hidden>
+                    <div data-without="vibrations">
+                        <p>These need the second derivatives of the energy, at a geometry where the forces vanish.</p>
+                        <p class="qc-small qc-error" data-error="vibrations"></p>
+                        <button type="button" class="qc-chip" data-task="vibrations">Compute vibrations</button>
+                    </div>
+                    <div data-with="vibrations">
+                        <div class="qc-conditions">
+                            <label>Temperature (K) <input type="number" id="qc-temperature" value="298.15" min="1" step="10"></label>
+                            <label>Pressure (atm) <input type="number" id="qc-pressure" value="1" min="0.0001" step="0.1"></label>
+                            <label>Symmetry number <input type="number" id="qc-symmetry" value="1" min="1" step="1"></label>
+                        </div>
+                        <table class="qc-table qc-narrow"><tbody id="qc-thermo"></tbody></table>
+                        <p class="qc-small">Ideal gas of rigid rotors and harmonic oscillators. The symmetry number, of
+                            rotations that leave the molecule unchanged, is found from the geometry.</p>
+                    </div>
+                </div>
+                <div role="tabpanel" id="qc-pane-convergence" aria-labelledby="qc-tab-convergence" class="qc-pane" hidden>
+                    <div class="qc-columns">
+                        <div><h3>SCF</h3>
+                            <p class="qc-key">
+                                <span><span class="qc-swatch qc-change"></span>Energy change (E<sub>h</sub>)</span>
+                                <span><span class="qc-swatch qc-residual"></span>Largest element of FDS − SDF</span>
+                            </p>
+                            <svg id="qc-convergence" class="qc-plot" role="img"
+                                aria-label="Energy change and orbital gradient at every SCF iteration, on a logarithmic axis."></svg>
+                            <p id="qc-solution" class="qc-small"></p></div>
+                        <div id="qc-steps-panel" hidden><h3>Geometry optimization</h3>
+                            <p class="qc-key">
+                                <span><span class="qc-swatch qc-change"></span>Energy change (E<sub>h</sub>)</span>
+                                <span><span class="qc-swatch qc-residual"></span>Largest force (E<sub>h</sub>/bohr)</span>
+                            </p>
+                            <svg id="qc-steps" class="qc-plot" role="img"
+                                aria-label="Energy change and largest force at every step, on a logarithmic axis."></svg></div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="qc-panel qc-orbitals" aria-labelledby="qc-levels-heading">
+                <h2 id="qc-levels-heading">Orbital energies (E<sub>h</sub>)</h2>
+                <div id="qc-levels" class="qc-levels"></div>
+            </section>
+        </div>
+
+        <dialog id="qc-ask" class="qc-dialog" aria-labelledby="qc-ask-title" aria-describedby="qc-ask-text">
+            <form method="dialog">
+                <h2 id="qc-ask-title">This may not be an equilibrium geometry</h2>
+                <p id="qc-ask-text"></p>
+                <div class="qc-chips">
+                    <button value="cancel" class="qc-chip">Cancel</button>
+                    <button value="ignore" class="qc-chip">Ignore</button>
+                    <button value="optimize" class="qc-task" autofocus>Optimize first</button>
+                </div>
+            </form>
+        </dialog>
+
+        <details class="qc-help">
+            <summary>How it works</summary>
+            <p>Both Hartree–Fock and Kohn–Sham DFT find the best single determinant for an effective Hamiltonian that
+                depends on its own orbitals, so the equations are solved over and over until nothing changes: the
+                self-consistent field (SCF). Closed shells use the same orbitals for ↑ and ↓ electrons; everything
+                else uses separate sets (unrestricted). If this does not settle, a slower method takes over that lowers
+                the energy at every step. At the end, the program tests if small changes of the orbitals can lower the
+                energy, and if so goes on to a lower solution.</p>
+            <p>The orbitals are combinations of Gaussian functions on each atom. A minimal basis, STO-3G, has just
+                enough of them to hold the core and valence electrons. It is quick and gives sensible orbitals, but
+                energies, dipoles and barriers from it are not quantitative. Double-zeta sets (def2-SVP, pcseg-1,
+                cc-pVDZ) have two functions for each valence orbital, and are good for a first look. Triple-zeta sets
+                (def2-TZVP, pcseg-2, cc-pVTZ) are the usual choice for results to rely on. The def2 sets cover
+                every element from H to Rn; from Rb on, an effective core potential replaces the inner electrons and
+                includes the main effects of relativity. The pcseg sets are optimized for DFT, the cc sets
+                for wave function methods.</p>
+            <p>The costly part is the repulsion between electrons, which needs integrals over four basis functions.
+                Density fitting (DF, also called resolution of the identity) replaces each product of two basis
+                functions by a sum of fitting functions, so that only integrals over three functions are left. The
+                error this makes in the total energy is below 0.001 E<sub>h</sub> for the examples we checked, up to
+                benzene, and it is what makes the program fast enough for a web page.</p>
+            <p>DFT adds an exchange–correlation energy that depends on the density at each point in space, summed
+                over a grid of points around every atom. Hybrid functionals (B3LYP and PBE0) also mix in part of the
+                Hartree–Fock exchange.</p>
+            <p>None of these functionals has the attraction between electrons that move together at a distance, called
+                dispersion, and Hartree–Fock misses it too. It holds molecules together in liquids and crystals: without
+                it, two methane molecules repel each other with B3LYP. The D3 correction adds it as a sum over pairs of
+                atoms, at almost no cost. It changes energies, geometries and vibrations, but not the orbitals.</p>
+            <p>Each calculation also gives the forces on the nuclei. Where they all vanish, the geometry is a stationary
+                point of the energy, but only for that method and basis set: another one moves it a little.
+                Optimizing the geometry follows the forces downhill to such a point, usually the nearest minimum. The search keeps any symmetry it starts with, so a flat ammonia molecule stays flat: start from a
+                slightly distorted structure if you are not sure.</p>
+            <p>At a minimum, the second derivatives of the energy give the normal modes: their frequencies, how much
+                infrared light they absorb, and from them the zero-point energy, enthalpy and entropy. They are
+                computed analytically, which needs the response of the orbitals to moving every nucleus. An
+                imaginary frequency, written with an i, means that the energy goes down along that mode: the
+                geometry is not a minimum but a saddle point, such as the transition state of a reaction.</p>
+            <p>Excited states come from the response of the density to light: at some frequencies even a weak field
+                changes it strongly, and these are the energies of the excitations. This is linear-response
+                time-dependent DFT (TDDFT), or TDHF for Hartree–Fock. The oscillator strength <i>f</i> tells how much
+                light each one absorbs. The Tamm–Dancoff approximation (TDA) neglects a part of the response: it is
+                close to the full result for most energies, and safer for triplets. For Hartree–Fock it is
+                the same as configuration interaction singles (CIS). Natural transition orbitals describe a state with as
+                few pairs of orbitals as possible, often one: an electron leaves the hole and enters the other. Expect errors of a few
+                tenths of an eV, and larger ones when the electron moves far from the hole. High states that spread
+                far from the molecule also need the diffuse functions of def2-SVPD or def2-TZVPD.</p>
+            <p>In a magnetic field, the electrons start to circulate and shield the nuclei. The program computes this
+                response with basis functions that depend on the field (GIAOs), so that the results do not depend on
+                where the origin is. The chemical shift compares the shielding of a nucleus with that in a reference,
+                such as tetramethylsilane, for the same method and basis set. With B3LYP and a triple-zeta basis at an
+                optimized geometry, expect errors of a few tenths of a ppm for <sup>1</sup>H, of several ppm for
+                <sup>13</sup>C, and of tens of ppm for <sup>19</sup>F, <sup>29</sup>Si and <sup>31</sup>P. Hydrogens in OH
+                and NH groups shift more in solution. Shifts next to heavy atoms such as Br and I are off, because
+                spin–orbit coupling is missing.</p>
+            <p>For molecules with unpaired electrons there is instead the EPR spectrum: the hyperfine couplings to
+                magnetic nuclei split its lines, and the g-tensor gives its place.</p>
+            <p>The potential map shows the energy of a small positive charge on a surface around the molecule: red where
+                it is attracted, as at lone pairs, and blue where it is repelled, as at acidic hydrogens.</p>
+            <p class="qc-small">Details: integrals by the McMurchie–Davidson scheme; def2-universal-jkfit fitting basis
+                for Coulomb and exchange; starting guess from a superposition of
+                <a href="https://doi.org/10.1063/5.0004046">atomic potentials</a> (SAP) or of atomic densities (SAD),
+                which is also used in place of SAP when there are core potentials; DIIS convergence, or a trust-region
+                second-order method after 30 iterations;
+                Becke partitioning with Lebedev angular grids; analytic gradients, with the fitted two-electron density contracted directly with the derivative
+                integrals and without the small contribution of the moving grid; BFGS optimization from Lindh's model Hessian; a smaller grid for the response of the orbitals; Hirshfeld charges with spherical Hartree–Fock atoms, and ESP charges
+                fitted on four shells around the molecule (Merz–Singh–Kollman); g-tensors with the effective nuclear charges of
+                <a href="https://doi.org/10.1021/j100205a033">Koseki, Schmidt and Gordon</a>, for H to Ar; nuclear moments from
+                N. J. Stone's tables for the IAEA. The integrals and matrix products run in
+                WebAssembly, and larger calculations are shared among several web workers. B3LYP uses the VWN RPA correlation fit, as in most
+                programs. The D3 correction has the damping of
+                <a href="https://doi.org/10.1002/jcc.21759">Becke and Johnson</a>, with its published parameters for each
+                method, and leaves out the term for three atoms. No spin–orbit coupling or, up to Kr, relativity is included. Basis sets and core
+                potentials are from the
+                <a href="https://www.basissetexchange.org">Basis Set Exchange</a>.</p>
+        </details>
+    <script src="/js/script.js"></script>
+    <script type="module" src="ui/app.js"></script>
+</body>
+
+</html>

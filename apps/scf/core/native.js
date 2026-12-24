@@ -1,0 +1,84 @@
+// Loads the WebAssembly kernels (native/) and wraps them for use with ordinary
+// typed arrays. Memory in WebAssembly is a stack: scoped() frees everything
+// allocated inside it.
+
+import { openFile, remember } from './files.js';
+
+export let kernels = null;
+let base = 0;
+
+// A module with one relaxed SIMD instruction, which only some browsers accept
+const RELAXED = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 15, 1, 13, 0, 65, 1, 253, 15, 65, 2, 253, 15,
+    253, 128, 2, 11);
+
+const load = remember(async name => {
+    const module = await WebAssembly.compile(await (await openFile(`../native/${name}.wasm`)).arrayBuffer());
+    startKernels(module);
+    return module;
+});
+
+// Load the kernels and start them in this thread. Resolves to the module, for other
+// threads to start without having to compile it again.
+export const loadKernels = () => load(WebAssembly.validate(RELAXED) ? 'kernels-fma' : 'kernels');
+
+export function startKernels(module) {
+    kernels = new WebAssembly.Instance(module, {}).exports;
+    kernels._initialize?.();
+    kernels.init();
+    base = kernels.mark();
+}
+
+// Views are only valid until the memory grows, so ask again after every call
+export const f64 = (at, n) => new Float64Array(kernels.memory.buffer, at, n);
+export const f32 = (at, n) => new Float32Array(kernels.memory.buffer, at, n);
+const i32 = (at, n) => new Int32Array(kernels.memory.buffer, at, n);
+
+export const NO_MEMORY = 'This calculation needs more memory than the browser allows.';
+const alloc = bytes => {
+    const at = kernels.alloc(bytes);
+    if (!at) throw new Error(NO_MEMORY);
+    return at >>> 0;
+};
+export const alloc64 = n => alloc(8 * n);
+export const alloc32 = n => alloc(4 * n);
+export const zeros64 = n => {
+    const at = alloc64(n);
+    f64(at, n).fill(0);
+    return at;
+};
+export const put64 = array => {
+    const at = alloc64(array.length);
+    f64(at, array.length).set(array);
+    return at;
+};
+export const zerosSingle = n => {
+    const at = alloc32(n);
+    f32(at, n).fill(0);
+    return at;
+};
+export const putSingle = array => {
+    const at = alloc32(array.length);
+    f32(at, array.length).set(array);
+    return at;
+};
+export const put32 = array => {
+    const at = alloc32(array.length);
+    i32(at, array.length).set(array);
+    return at;
+};
+export const read = (at, n) => f64(at, n).slice();
+export const copy = (to, from, n) => f64(to, n).set(f64(from, n));
+
+export function scoped(work) {
+    const mark = kernels.mark();
+    try {
+        return work();
+    } finally {
+        kernels.release(mark);
+    }
+}
+
+export const releaseAll = () => kernels.release(base);
+
+// The kernels can only stop when there is no memory for their own arrays
+export const describe = err => (err instanceof WebAssembly.RuntimeError ? NO_MEMORY : err.message ?? String(err));

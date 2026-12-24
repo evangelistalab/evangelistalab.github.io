@@ -1,0 +1,122 @@
+// Analytic second derivatives of the density-fitted Hartree–Fock or DFT energy with
+// respect to the nuclear positions. Differentiating the gradient (gradient.js) once
+// more, with superscripts in parentheses for derivatives at fixed orbitals,
+//
+//   E^xy = E^(xy) + Σ_σ [ D^y · F^(x) − W^y · S^(x) ].
+//
+// E^(xy) has the second derivatives of all integrals contracted with the densities
+// of the gradient, and, because the fit follows the nuclei,
+//
+//   Σ_Q s_Q^x s_Q^y − x Σ_σ Σ_ijQ s_ijQ^x s_ijQ^y,   s^x = L⁻¹ [(P|ρ)^(x) − (P|Q)^(x) C],
+//
+// for the density and the products of occupied orbitals. The orbitals change by
+//
+//   C^y = C_vir U^y − ½ O S_oo^(y),
+//   (ε_a − ε_i) U_ai + G[D^y]_ai = −F_ai^(y) + ε_i S_ai^(y),
+//
+// the coupled-perturbed equations, where G is the change of the Fock matrix with
+// the density. They are solved for all y together. As in the gradient, the small
+// terms from the motion of the grid points are left out.
+//
+// The same equations with the dipole operator r on the right give the response to
+// an electric field, for the polarizability, and D^y · r the change of the dipole
+// moment that makes a vibration absorb infrared light.
+
+import { addProjectorHessian } from './ecp.js';
+import { energyWeighted, fittedDensities } from './gradient.js';
+import { axpy, density, matmul, part, stack, total } from './linalg.js';
+import { kernels, put64, read, scoped, zeros64 } from './native.js';
+import { addRepulsionHessian } from './nuclei.js';
+import { OrbitalSpace } from './orbital-space.js';
+
+const MAX_MEMORY = 1e9;                 // bytes for derivatives of the fitted integrals, of which there are up to three copies
+
+// calc: from a well converged result of runSCF. Returns hess, 3 atoms × 3 atoms, in
+// Eh/bohr²; dipoles, derivatives of the dipole moment, 3 × 3 atoms, in e; and the
+// polarizability, 3 × 3, in bohr³. report as in runSCF.
+export async function nuclearHessian(calc, report = () => {}) {
+    const { atoms, basis: { n }, naux, pool, exx } = calc;
+    const n3 = 3 * atoms.length;
+    const space = new OrbitalSpace(calc);
+    const both = space.states.length === 1 ? 2 : 1;
+    if (exx > 0 && 8 * n3 * naux * space.Os.reduce((sum, { no }) => sum + no * (no + 1) / 2, 0) > MAX_MEMORY) {
+        throw new Error('This molecule is too large for frequencies with exact exchange in the browser. PBE, BLYP and LDA need much less memory.');
+    }
+    report('stage', 'Second derivatives');
+    const { hess, dipoles, SO, FO } = await fixedOrbitals(calc, space.Os);
+
+    report('stage', 'Response of the orbitals');
+    await space.prepare({ matrices: 1 });
+    // The arrays below have, for each spin, a part for each coordinate
+    const { states } = space;
+    const Soo = space.toOccupied(SO);
+    // The change O s that keeps the orbitals orthonormal, and what it does to the Fock matrices
+    const kept = Soo.map(S => S.map(x => -x / 2));
+    const G = await space.respondWithin(kept);
+    const fields = space.timesOccupied(calc.dipole);
+    const rights = stack([
+        space.toVirtual(states.map(({ no, eps }, s) => SO[s].map((x, k) => eps[k % no] * x - FO[s][k]))).map((x, k) => x - G.virtual[k]),
+        space.toVirtual(fields).map(x => -x),
+    ]);
+    const U = await space.solve(rights, { progress: f => report('progress', f) });
+    const changes = space.toOrbitals(U, n3 + 3);
+    const C1 = states.map(({ O, no }, s) => stack(Array.from({ length: n3 }, (_, y) => matmul(O, part(kept[s], y, no * no), n, no, no))).map((x, k) => x + changes[s][k]));
+    const Foo = space.toOccupied(FO);
+
+    const polarizability = new Float64Array(9);
+    states.forEach(({ no, eps }, s) => {
+        // to (rows × columns) += factor A Bᵀ, for both spins if they are the same
+        const add = (to, rows, factor, A, B) => {
+            const columns = to.length / rows;
+            axpy(both * factor, matmul(A, B, rows, B.length / columns, columns, { tb: true }), to);
+        };
+        add(hess, n3, 2, FO[s], C1[s]);
+        add(hess, n3, -2, SO[s], C1[s].map((x, k) => x * eps[k % no]));
+        add(hess, n3, -1, Soo[s], Foo[s].map((x, k) => x - Soo[s][k] * (eps[Math.floor(k / no) % no] + eps[k % no]) / 2));
+        // The change of the Fock matrix with y between occupied orbitals, times O s for x, is
+        // the same as that with O s for x, times the change of the orbitals with y
+        add(hess, n3, 2, G.occupied[s], kept[s]);
+        // Electrons have charge −1
+        add(dipoles, 3, -2, fields[s], C1[s]);
+        add(polarizability, 3, -2, fields[s], changes[s].subarray(C1[s].length));
+    });
+    axpy(2 * both, matmul(G.virtual, U.subarray(0, n3 * space.size), n3, space.size, n3, { tb: true }), hess);
+    for (let x = 0; x < n3; x++) {
+        for (let y = 0; y < x; y++) hess[x * n3 + y] = hess[y * n3 + x] = (hess[x * n3 + y] + hess[y * n3 + x]) / 2;
+    }
+    return { hess, dipoles, polarizability };
+}
+
+// E^(xy) and the same derivatives of the dipole moment; and SO and FO, the derivatives
+// of S and F at fixed orbitals times the orbitals, 3 atoms × n × no for each spin
+async function fixedOrbitals(calc, Os) {
+    const { atoms, basis, set, pool, L, exx, dft, dispersion } = calc;
+    const { n } = basis;
+    const n3 = 3 * atoms.length;
+    const D = total(Os.map(({ O, no }) => density(O, n, no)));
+    if (Os.length === 1) for (let i = 0; i < D.length; i++) D[i] *= 2;
+    const W = energyWeighted(calc, Os);
+    const { c, Cs, gamma } = await fittedDensities(calc, Os, D);
+    const parts = await pool.run('derivatives', () => ({ D, W, c, Os, Cs, exx }));
+    const d = total(parts.map(p => p.d));
+    const fits = await pool.run('fitDerivatives', k => ({
+        L, c, Cs, d: k === 0 ? d : null, products: parts.flatMap(p => p.products.map(({ atom, pieces }) => ({ atom, values: pieces[k] }))),
+    }), { transfer: a => a.products.flatMap(p => p.values.flatMap(v => v.buffer)) });
+    const fitted = pool.run('fittedHessian', k => ({ Os, exx, parts: fits.map(f => f[k]) }));
+    const xc = dft ? pool.run('gridHessian', () => ({ Os })) : [];
+    const pieces = [parts, await fitted, await xc].flat();
+    const hess = total(pieces.map(p => p.hess));
+    const [SO, FO] = [Os.map((_, s) => total(parts.map(p => p.SO[s]))), Os.map((_, s) => total(pieces.map(p => p.FO[s])))];
+    addProjectorHessian(atoms, basis, set, D, Os, hess, FO);
+    addRepulsionHessian(atoms, hess);
+    if (dispersion) axpy(1, dispersion.hessian, hess);
+    axpy(1, scoped(() => {
+        const h = zeros64(n3 * n3);
+        kernels.metricHessian(put64(gamma), h);
+        return read(h, n3 * n3);
+    }), hess);
+    // Electrons have charge −1, and the nuclei move along
+    const dipoles = total(parts.map(p => p.dipoles)).map(v => -v);
+    for (let k = 0; k < 3; k++) atoms.forEach((a, i) => { dipoles[k * n3 + 3 * i + k] += a.charge; });
+    return { hess, dipoles, SO, FO };
+}

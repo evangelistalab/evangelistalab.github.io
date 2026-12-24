@@ -1,0 +1,460 @@
+// The results panel: a tab for each kind of result, and the list of orbitals.
+
+import { $, all, center, el, fixed, percent, pickList, plural, seconds, signed, superscript, wavenumber } from './dom.js';
+import { drawAbsorption, drawConvergence, drawDerivative, drawInfrared, drawResonances } from './charts.js';
+import { electronvolts, formulaOf, keyOf, nanometers, orbitalName, stateName, transitionNames } from './names.js';
+import { describePoint } from './point.js';
+import { METHODS } from '../core/functionals.js';
+import { ISOTOPES } from '../core/isotopes.js';
+import { REFERENCES } from '../core/references.js';
+import { averaged, chemicalShift, hyperfineLines, rotors, signals } from '../core/spectra.js';
+import { findAngles, findBonds, findDihedrals, massOf, momentsOfInertia, rotationalConstants, symmetryNumber } from '../core/structure.js';
+import { EV, G_ELECTRON, KJ } from '../core/units.js';
+import { thermochemistry, zeroPointEnergy } from '../core/vibrations.js';
+
+const ATM = 101325;             // Pa
+
+// Names of the parts of a calculation, for their times
+const PARTS = {
+    guess: 'starting guess', integrals: 'integrals', grid: 'grid', jk: 'Coulomb and exchange', xc: 'exchange–correlation',
+    algebra: 'linear algebra', stability: 'test of the solution', gradient: 'forces', hessian: 'second derivatives', excited: 'excited states', properties: 'properties', magnetic: 'magnetic properties',
+};
+
+// show(what) puts something in the 3D view, and highlight(atoms) marks some atoms there
+export function createResults({ show, highlight }) {
+    let result = null;
+    let input = null;
+    let atoms = null;           // of the result
+
+    // ------------------------------------------------------------ tabs
+
+    const tabs = all('.qc-tab');
+
+    function openTab(name, focus = false) {
+        for (const tab of tabs) {
+            const on = tab.dataset.tab === name;
+            tab.setAttribute('aria-selected', on);
+            tab.tabIndex = on ? 0 : -1;
+            $(`pane-${tab.dataset.tab}`).hidden = !on;
+            if (on) {
+                center(tab.parentElement, tab);
+                if (focus) tab.focus({ preventScroll: true });
+            }
+        }
+    }
+    tabs.forEach((tab, k) => {
+        tab.addEventListener('click', () => openTab(tab.dataset.tab));
+        tab.addEventListener('keydown', e => {
+            const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+            if (step) openTab(tabs[(k + step + tabs.length) % tabs.length].dataset.tab, true);
+        });
+    });
+
+    // ------------------------------------------------------------ tables
+
+    const atomName = i => `${atoms[i].symbol}${i + 1}`;
+    const names = list => list.map(atomName).join('–');
+
+    // rows: [label, value or values, { strong, atoms }]. Rows with atoms show them in
+    // the 3D view.
+    function fillTable(id, rows, whenEmpty) {
+        if (!rows.length && whenEmpty) rows = [[whenEmpty, '']];
+        $(id).replaceChildren(...rows.map(([label, values, { strong = false, atoms: some } = {}]) => {
+            const tr = el('tr', { className: strong ? 'qc-total' : '' }, el('th', { scope: 'row' }, label), ...[values].flat().map(v => el('td', {}, String(v))));
+            if (some) {
+                tr.classList.add('qc-points');
+                tr.tabIndex = 0;
+                for (const type of ['mouseenter', 'focus']) tr.addEventListener(type, () => highlight(some));
+                for (const type of ['mouseleave', 'blur']) tr.addEventListener(type, () => highlight([]));
+            }
+            return tr;
+        }));
+    }
+
+    function showEnergy() {
+        const { energy } = result;
+        const method = METHODS[input.method];
+        fillTable('energies', [
+            ['Total energy', `${fixed(energy.total, 6)} Eh`, { strong: true }],
+            ['', `${fixed(energy.total * EV, 3)} eV`],
+            ['Nuclear repulsion', fixed(energy.nuclear, 6)],
+            ['Kinetic', fixed(energy.kinetic, 6)],
+            ['Electron–nucleus attraction', fixed(energy.attraction, 6)],
+            ['Electron–electron Coulomb', fixed(energy.coulomb, 6)],
+            ...(method.exx ? [[method.terms ? `Exact exchange (${percent(method.exx)})` : 'Exchange', fixed(energy.exchange, 6)]] : []),
+            ...(method.terms ? [['Exchange–correlation functional', fixed(energy.xc, 6)]] : []),
+            ...(input.dispersion ? [['Dispersion correction D3(BJ)', fixed(energy.dispersion, 6)]] : []),
+            // The inner electrons are missing from the energies with core potentials
+            ...(result.core ? [] : [['Virial ratio −V/T', fixed(1 - (energy.total - (energy.dispersion ?? 0)) / energy.kinetic, 4)]]),
+        ]);
+    }
+
+    function showStructure(bonds) {
+        fillTable('bonds', bonds.map(([i, j, d]) => [names([i, j]), fixed(d, 3), { atoms: [i, j] }]), 'None');
+        fillTable('angles', findAngles(atoms, bonds).map(([i, j, k, angle]) => [names([i, j, k]), `${fixed(angle, 1)}°`, { atoms: [i, j, k] }]), 'None');
+        fillTable('dihedrals', findDihedrals(atoms, bonds).map(([i, j, k, l, angle]) => [names([i, j, k, l]), `${fixed(angle, 1)}°`, { atoms: [i, j, k, l] }]), 'None');
+        const constants = rotationalConstants(atoms);
+        fillTable('rotation', [
+            ['Formula', formulaOf(atoms)],
+            ['Mass', `${fixed(atoms.reduce((sum, a) => sum + massOf(a.symbol), 0), 3)} u`],
+            ...(atoms.length < 2 ? [] : [
+                // The two constants of a linear molecule are the same
+                ...(constants.length === 3 ? constants : constants.slice(0, 1)).map((c, k, { length }) => [`Constant ${length === 3 ? 'ABC'[k] : 'B'}`, `${fixed(c, 3)} GHz`]),
+                ...momentsOfInertia(atoms).map((I, k) => [`Moment of inertia ${k + 1}`, `${fixed(I, 3)} u Å²`]),
+                ['Symmetry number', symmetryNumber(atoms)],
+            ]),
+        ]);
+    }
+
+    function showAtoms() {
+        const { charges, spin, bonds } = result.properties;
+        const { mulliken, lowdin, hirshfeld, potential } = charges;
+        fillTable('charges', atoms.map((_, i) => [atomName(i), [...[mulliken, lowdin, hirshfeld].map(q => signed(q[i], 3)), potential ? signed(potential[i], 2) : '–'], { atoms: [i] }]));
+        fillTable('orders', bonds.map(([i, j, ...orders]) => [names([i, j]), orders.map(x => fixed(x, 2)), { atoms: [i, j] }]), 'None');
+        $('spins-panel').hidden = !spin;
+        if (spin) fillTable('spin-populations', atoms.map((_, i) => [atomName(i), [spin.mulliken, spin.hirshfeld].map(x => signed(x[i], 3)), { atoms: [i] }]));
+    }
+
+    function showNuclei() {
+        fillTable('nuclei', result.properties.nuclei.map((nucleus, i) => {
+            if (!nucleus) return [atomName(i), ['–', '–', '–', '–'], { atoms: [i] }];
+            const { density, potential, quadrupole: q } = nucleus;
+            return [atomName(i), [fixed(density, 3), fixed(potential, 4), q ? `${superscript(q.mass)}${atoms[i].symbol}: ${fixed(q.coupling, 3)}` : '–', q && q.asymmetry !== null ? fixed(q.asymmetry, 3) : '–'], { atoms: [i] }];
+        }));
+    }
+
+    // Highest occupied and lowest empty orbital of either spin, in Eh; null if none
+    function frontier() {
+        const homo = Math.max(...result.orbitals.map(({ eps, no }) => (no ? eps[no - 1] : -Infinity)));
+        const lumo = Math.min(...result.orbitals.map(({ eps, no }) => eps[no] ?? Infinity));
+        return { homo, lumo: Number.isFinite(lumo) ? lumo : null, gap: Number.isFinite(lumo) ? `${electronvolts(lumo - homo)} eV` : null };
+    }
+
+    function showElectronic() {
+        const { dipole, quadrupole, extent, s2 } = result.properties;
+        const { homo, lumo, gap } = frontier();
+        const chi = -(homo + lumo) / 2;
+        fillTable('frontier', [
+            ['HOMO energy', `${electronvolts(homo)} eV`],
+            ...(gap ? [['LUMO energy', `${electronvolts(lumo)} eV`], ['HOMO–LUMO gap', gap, { strong: true }],
+                ['Electronegativity', `${electronvolts(chi)} eV`], ['Electrophilicity', `${electronvolts(chi ** 2 / 2 / (lumo - homo))} eV`]] : []),
+        ]);
+        const mixed = [1, 2, 5].map(k => quadrupole[k]);
+        fillTable('moments', [
+            ...(input.charge ? [['Dipole moment', 'depends on the origin for an ion']]
+                : [['Dipole moment', `${fixed(Math.hypot(...dipole), 3)} D`, { strong: true }], ['x, y, z', dipole.map(v => fixed(v, 3)).join(', ')]]),
+            ...(atoms.length > 1 ? [['Quadrupole (D Å) xx, yy, zz', [0, 4, 8].map(k => fixed(quadrupole[k], 2)).join(', ')],
+                ...(mixed.some(q => Math.abs(q) > 0.005) ? [['xy, xz, yz', mixed.map(q => fixed(q, 2)).join(', ')]] : [])] : []),
+            ['Extent ⟨r²⟩', `${fixed(extent, 2)} bohr²`],
+        ]);
+        const alpha = result.vibrations?.polarizability;
+        if (alpha) {
+            const [a, b, c] = alpha.principal;
+            fillTable('polarizability', [
+                ['Mean', fixed((a + b + c) / 3, 2), { strong: true }],
+                ['Anisotropy', fixed(Math.sqrt(((a - b) ** 2 + (b - c) ** 2 + (c - a) ** 2) / 2), 2)],
+                ['Principal values', [a, b, c].map(v => fixed(v, 2)).join(', ')],
+                ['xx, yy, zz', [0, 4, 8].map(k => fixed(alpha.tensor[k], 2)).join(', ')],
+            ]);
+        }
+        $('spin-panel').hidden = s2 === null;
+        const sz = (result.nAlpha - result.nBeta) / 2;
+        if (s2 !== null) fillTable('spin-state', [['⟨S²⟩', fixed(s2, 4)], ['⟨S²⟩ of a pure spin state', fixed(sz * (sz + 1), 4)]]);
+    }
+
+    // ------------------------------------------------------------ magnetic properties
+
+    let element = null;         // whose NMR spectrum is on the page
+    let lines = [];             // of the EPR spectrum
+
+    function showMagnetic(bonds) {
+        const open = !result.restricted;
+        $('tab-magnetic').textContent = open ? 'EPR' : 'NMR';
+        $('nmr').hidden = open;
+        $('epr').hidden = !open;
+        const { magnetic } = result;
+        if (open) showHyperfine(bonds);
+        if (magnetic?.shieldings) showShifts(bonds);
+        if (magnetic?.g) {
+            const { g, shift } = magnetic;
+            fillTable('g', [['Mean', fixed(G_ELECTRON + shift, 5), { strong: true }], ['Principal values', g.map(x => fixed(x, 5)).join(', ')], ['Free electron', fixed(G_ELECTRON, 5)]]);
+        }
+    }
+
+    function showShifts(bonds) {
+        const { shieldings, rings } = result.magnetic;
+        const shifts = shieldings.map((s, i) => s && chemicalShift(atoms[i].symbol, s.isotropic, input));
+        fillTable('shifts', shieldings.map((s, i) => [atomName(i), s ? [shifts[i] === null ? '–' : fixed(shifts[i], atoms[i].symbol === 'H' ? 2 : 1), fixed(s.isotropic, 2), fixed(s.anisotropy, 1)]
+            : ['–', '–', '–'], { atoms: [i] }]));
+        $('rings-panel').hidden = !rings.length;
+        fillTable('rings', rings.map(({ atoms: ring, center: inside, above, along }) => [names(ring), [inside, above, along].map(x => fixed(x, 1)), { atoms: ring }]));
+
+        const known = [...new Set(atoms.filter((_, i) => shifts[i] !== null).map(a => a.symbol))].sort((a, b) => ['C', 'H'].indexOf(b) - ['C', 'H'].indexOf(a));
+        if (!known.includes(element)) [element = null] = known;
+        const averages = averaged(shifts, rotors(atoms, bonds));
+        const drawElement = () => {
+            $('elements').replaceChildren(...known.map(symbol => {
+                const button = el('button', { type: 'button', className: 'qc-chip' }, `${superscript(ISOTOPES[symbol][0])}${symbol}`);
+                button.setAttribute('aria-pressed', symbol === element);
+                button.addEventListener('click', () => {
+                    element = symbol;
+                    drawElement();
+                    $('elements').querySelector('[aria-pressed="true"]').focus();
+                });
+                return button;
+            }));
+            $('nmr-panel').hidden = !element;
+            if (!element) return;
+            const mine = atoms.map((_, i) => i).filter(i => atoms[i].symbol === element);
+            const lines = signals(averages, mine, element === 'H' ? 0.03 : 0.3).map(({ value, atoms: some }) => ({ value, atoms: some, title: `${some.map(atomName).join(', ')}: ${fixed(value, 2)} ppm` }));
+            drawResonances($('resonances'), lines, { usual: { H: [0, 10], C: [0, 200] }[element], highlight });
+            const { name, note = '' } = REFERENCES[element];
+            $('nmr-note').textContent = `Relative to ${name}, calculated with the same method and basis set.${note} In vacuum, and without the splitting by couplings between nuclei.`
+                + (rotors(atoms, bonds).length && element === 'H' ? ' Hydrogens that turn quickly, as in methyl groups, are averaged.' : '');
+        };
+        drawElement();
+    }
+
+    function showHyperfine(bonds) {
+        const couplings = result.properties.nuclei.map(nucleus => nucleus?.hyperfine ?? null);
+        fillTable('hyperfine', couplings.map((c, i) => [atomName(i), c ? [`${superscript(c.mass)}${atoms[i].symbol}: ${fixed(c.isotropic, 1)}`, [...c.dipolar].sort((a, b) => a - b).map(x => fixed(x, 1)).join(', ')] : ['–', '–'], { atoms: [i] }]));
+        lines = hyperfineLines(atoms, averaged(couplings.map(c => c?.isotropic ?? null), rotors(atoms, bonds)), G_ELECTRON + (result.magnetic?.shift ?? 0));
+        drawEPR();
+    }
+
+    function drawEPR() {
+        const width = 10 ** Number($('epr-width').value);
+        $('epr-width-value').textContent = `${width.toFixed(2)} mT`;
+        if (lines.length) drawDerivative($('epr-spectrum'), lines, width);
+    }
+    $('epr-width').addEventListener('input', drawEPR);
+
+    // ------------------------------------------------------------ excited states
+
+    const pickState = key => result && show({ state: Number(key.split('-')[1]), pair: 0 });
+
+    function showExcited() {
+        const { states, unstable, tamm } = result.excited;
+        const restricted = result.restricted;
+        $('excited-warning').textContent = [
+            ...unstable.map(kind => `The ground state is not stable towards ${kind ? `${kind} ` : ''}excitations, so they have no meaningful energy.${tamm ? '' : ` Try ${input.method === 'hf' ? 'CIS' : 'the Tamm–Dancoff approximation'}.`}`),
+            ...(!restricted && states.some(s => s.energy * EV < 0.1) ? ['Another state has nearly the same energy as the ground state, so these energies are only a rough guide.'] : []),
+        ].join(' ');
+        const triplets = states.some(s => s.spin === 'triplet');
+        $('states').replaceChildren(...pickList(states.map((state, k) => {
+            const transitions = transitionNames(state, result);
+            return {
+                key: `state-${k}`, className: 'qc-row qc-state', title: transitions.map(t => `${t.name}: ${percent(t.weight)}`).join('\n'),
+                cells: [stateName(states, k), electronvolts(state.energy), fixed(nanometers(state.energy), 0), state.spin === 'triplet' ? '–' : fixed(state.strength, 3), transitions[0]?.name ?? 'many'],
+            };
+        }), pickState));
+        if (!states.length && !unstable.length) $('states').textContent = 'There are no empty orbitals to excite electrons to in this basis set.';
+        $('triplets').hidden = !triplets;
+        drawUV();
+    }
+
+    function drawUV() {
+        const states = result?.excited?.states;
+        if (!states) return;
+        const lines = states.map((s, k) => ({
+            energy: s.energy, strength: s.strength, key: `state-${k}`, spin: s.spin,
+            title: `${stateName(states, k)}: ${electronvolts(s.energy)} eV, ${fixed(nanometers(s.energy), 0)} nm, f = ${fixed(s.strength, 3)}`,
+        })).filter(l => l.spin !== 'triplet');
+        $('absorption-panel').hidden = !lines.length;
+        if (!lines.length) return;
+        const unit = $('unit-nm').getAttribute('aria-pressed') === 'true' ? 'nm' : 'eV';
+        const width = Number($('width').value);
+        $('width-value').textContent = `${width.toFixed(2)} eV`;
+        drawAbsorption($('absorption'), lines, { unit, width, end: Math.max(...lines.map(l => l.energy)) }, pickState);
+    }
+    $('width').addEventListener('input', drawUV);
+    for (const unit of ['nm', 'ev']) {
+        $(`unit-${unit}`).addEventListener('click', () => {
+            for (const other of ['nm', 'ev']) $(`unit-${other}`).setAttribute('aria-pressed', other === unit);
+            drawUV();
+        });
+    }
+
+    // ------------------------------------------------------------ vibrations
+
+    const pickMode = key => result && show({ mode: Number(key.split('-')[1]) });
+
+    function showVibrations() {
+        const { modes } = result.vibrations;
+        const imaginary = modes.filter(m => m.frequency < 0).length;
+        const { kind } = describePoint(result, input);
+        $('modes-warning').textContent = kind === 'slope' ? 'The forces do not vanish at this geometry. Optimize it first for meaningful frequencies.'
+            : kind === 'saddle' ? `${plural(imaginary, 'imaginary frequency', 'imaginary frequencies')}: the energy can still go down along ${imaginary === 1 ? 'that mode' : 'those modes'}.` : '';
+        $('modes').replaceChildren(...pickList(modes.map((mode, k) => ({
+            key: `mode-${k}`, className: 'qc-row qc-mode', cells: [k + 1, wavenumber(mode.frequency), fixed(mode.intensity, 1)],
+        })), pickMode));
+        if (!modes.length) $('modes').textContent = 'An atom has no vibrations.';
+        drawInfrared($('infrared'), modes, pickMode);
+        $('symmetry').value = symmetryNumber(atoms);
+        showThermochemistry();
+    }
+
+    function showThermochemistry() {
+        if (!result?.vibrations?.modes) return;
+        const [temperature, pressure, symmetry] = ['temperature', 'pressure', 'symmetry'].map(id => Number($(id).value));
+        if (!(temperature > 0 && pressure > 0 && symmetry >= 1)) return;
+        const t = thermochemistry(atoms, result.vibrations.modes.map(m => m.frequency), Math.round(result.nAlpha - result.nBeta) + 1,
+            { temperature, pressure: pressure * ATM, symmetry });
+        const E = result.energy.total;
+        fillTable('thermo', [
+            ['Zero-point energy', `${fixed(t.zpe * KJ, 2)} kJ/mol`],
+            ['Electronic + zero-point energy', `${fixed(E + t.zpe, 6)} Eh`],
+            ['Internal energy U', `${fixed(E + t.thermal, 6)} Eh`],
+            ['Enthalpy H', `${fixed(E + t.enthalpy, 6)} Eh`, { strong: true }],
+            ['Gibbs energy G', `${fixed(E + t.gibbs, 6)} Eh`, { strong: true }],
+            ['Entropy S', `${fixed(t.entropy, 2)} J/(mol K)`],
+        ]);
+    }
+    for (const id of ['temperature', 'pressure', 'symmetry']) $(id).addEventListener('input', showThermochemistry);
+
+    // ------------------------------------------------------------ summary
+
+    // Is the solution of the SCF equations the one of lowest energy, as far as is known?
+    // As [text, is it a problem?]
+    function describeSolution() {
+        const { stability, lowered } = result;
+        if (!result.converged || !stability) return ['', false];
+        const { own, triplet } = stability;
+        if (own.downhill) return ['The orbitals are not a minimum: others give a lower energy. Calculate the energy again to go on to them.', true];
+        if (triplet?.downhill) {
+            return ['Different orbitals for ↑ and ↓ electrons would give a lower energy. Take care with these results if a bond is stretched: a closed shell does not describe that well. With Hartree–Fock, this also happens for many ordinary π systems.', true];
+        }
+        const left = lowered ? `The iterations first led to a solution that is not a minimum, ${fixed(lowered, 4)} Eh higher, and went on from there. ` : '';
+        return [`${left}The orbitals are a minimum: no small change of them lowers the energy.`, false];
+    }
+
+    function showSolution() {
+        const [text, problem] = describeSolution();
+        $('solution').textContent = text;
+        $('solution-warning').textContent = problem ? text : '';
+    }
+
+    const largestOf = values => values.reduce((m, v, k) => (Math.abs(v) > Math.abs(values[m]) + 1e-6 ? k : m), 0);
+
+    function showSummary() {
+        const { energy, properties, vibrations, excited, magnetic } = result;
+        const { gap } = frontier();
+        const { charges: { hirshfeld }, dipole, s2, nuclei } = properties;
+        const tiles = [
+            ['energy', 'Total energy', `${fixed(energy.total, 6)} Eh`],
+            ...(gap ? [['electronic', 'HOMO–LUMO gap', gap]] : []),
+            ...(input.charge ? [] : [['electronic', 'Dipole moment', `${fixed(Math.hypot(...dipole), 2)} D`]]),
+            ...(s2 === null ? [] : [['electronic', '⟨S²⟩', fixed(s2, 3)]]),
+            ['structure', 'Geometry', describePoint(result, input).kind === 'slope' ? 'Not stationary' : describePoint(result, input).name.split(',')[0]],
+        ];
+        if (atoms.length > 1) {
+            const i = largestOf(hirshfeld);
+            tiles.push(['atoms', 'Largest charge', `${atomName(i)} ${signed(hirshfeld[i], 2)}`]);
+        }
+        if (!result.restricted) {
+            const couplings = nuclei.map(nucleus => nucleus?.hyperfine?.isotropic ?? 0);
+            const i = largestOf(couplings);
+            if (couplings[i]) tiles.push(['magnetic', 'Hyperfine coupling', `${atomName(i)} ${signed(couplings[i], 0)} MHz`]);
+        } else {
+            const shifts = ['H', 'C'].filter(symbol => magnetic?.shieldings && atoms.some(a => a.symbol === symbol)).map(symbol => {
+                const values = atoms.flatMap((a, i) => (a.symbol === symbol ? [chemicalShift(symbol, magnetic.shieldings[i].isotropic, input)] : []));
+                const [low, high] = [Math.min(...values), Math.max(...values)].map(v => fixed(v, symbol === 'H' ? 1 : 0));
+                return [`${superscript(ISOTOPES[symbol][0])}${symbol} shifts`, `${low === high ? low : `${low} to ${high}`} ppm`];
+            });
+            tiles.push(...(shifts.length ? shifts.map(([label, value]) => ['magnetic', label, value]) : [['magnetic', 'NMR', magnetic?.shieldings ? 'Computed' : 'Not computed']]));
+        }
+        if (excited?.states?.length) {
+            const { states } = excited;
+            const brightest = states.reduce((m, s, k) => (s.strength > states[m].strength ? k : m), 0);
+            tiles.push(['excited', 'First excited state', `${stateName(states, 0)}, ${electronvolts(states[0].energy)} eV`]);
+            if (states[brightest].strength > 1e-3) tiles.push(['excited', 'Strongest absorption', `${stateName(states, brightest)}, ${fixed(nanometers(states[brightest].energy), 0)} nm`]);
+        } else {
+            tiles.push(['excited', 'Excited states', excited ? 'None found' : 'Not computed']);
+        }
+        if (vibrations?.modes?.length) {
+            const frequencies = vibrations.modes.map(m => m.frequency);
+            tiles.push(['vibrations', 'Lowest vibration', `${wavenumber(frequencies[0])} cm⁻¹`], ['thermo', 'Zero-point energy', `${fixed(zeroPointEnergy(frequencies) * KJ, 1)} kJ/mol`]);
+        } else if (atoms.length > 1) {
+            tiles.push(['vibrations', 'Vibrations', 'Not computed']);
+        }
+        tiles.push(['convergence', 'SCF', result.converged ? plural(result.history.length, 'iteration') : 'Not converged']);
+        $('tiles').replaceChildren(...tiles.map(([tab, label, value]) => {
+            const button = el('button', { type: 'button', className: 'qc-tile' }, label, el('strong', {}, value));
+            button.addEventListener('click', () => openTab(tab, true));
+            return button;
+        }));
+
+        const { electrons, core, size, time } = result;
+        const times = Object.entries(time).filter(([, t]) => t >= 1).map(([part, t]) => `${PARTS[part]} ${seconds(t)}`);
+        $('sizes').textContent = `${[
+            plural(electrons, 'electron') + (core ? ` (${core} in effective core potentials)` : ''), plural(size.basis, 'basis function'), plural(size.fitting, 'fitting function'),
+            ...(size.grid ? [plural(size.grid, 'grid point')] : []),
+        ].join(', ')}.${times.length ? ` Time: ${times.join(', ')}.` : ''}`;
+    }
+
+    // ------------------------------------------------------------ orbitals
+
+    function showOrbitals() {
+        const { orbitals, restricted } = result;
+        const pick = key => {
+            const [, spin, orbital] = key.split('-').map(Number);
+            if (result) show({ orbital, spin });
+        };
+        $('levels').replaceChildren(...orbitals.map(({ eps, no }, spin) => {
+            const rows = Array.from(eps, (e, k) => ({
+                key: keyOf({ orbital: k, spin }), title: `${electronvolts(e)} eV`,
+                className: `qc-row qc-level${k < no ? ' qc-filled' : ''}${k === no && no > 0 ? ' qc-gap' : ''}`,
+                cells: [k + 1, k >= no ? '' : restricted ? '↑↓' : '↑↓'[spin], k === no - 1 || k === no ? orbitalName(k, no) : '', fixed(e, 4)],
+            })).reverse();
+            return el('div', { className: 'qc-column' }, ...(restricted ? [] : [el('div', { className: 'qc-spin' }, spin === 0 ? 'α (↑)' : 'β (↓)')]), ...pickList(rows, pick));
+        }));
+        // The list is long: start at the gap
+        center($('levels'), $('levels').querySelector('.qc-filled'));
+    }
+
+    // Parts of the page that need some results, or that offer to compute them
+    function updateNeeds() {
+        for (const name of ['vibrations', 'excited', 'magnetic']) {
+            const value = result?.[name];
+            for (const node of all(`[data-with="${name}"]`)) node.hidden = !value || Boolean(value.error);
+            for (const node of all(`[data-without="${name}"]`)) node.hidden = Boolean(value) && !value.error;
+            for (const node of all(`[data-error="${name}"]`)) node.textContent = value?.error ?? '';
+        }
+    }
+
+    openTab('summary');
+    updateNeeds();
+    return {
+        openTab,
+
+        // input: that of the calculation; molecule: its atoms, after any optimization
+        setResult(value, calculated, molecule) {
+            [result, input, atoms] = [value, calculated, molecule];
+            const bonds = findBonds(atoms);
+            showEnergy();
+            showStructure(bonds);
+            showAtoms();
+            showElectronic();
+            showNuclei();
+            showMagnetic(bonds);
+            if (result.excited?.states) showExcited();
+            if (result.vibrations?.modes) showVibrations();
+            showSummary();
+            showSolution();
+            showOrbitals();
+            updateNeeds();
+        },
+
+        // The numbers stay on the page, but there is nothing behind them to plot
+        clear() {
+            result = null;
+            $('levels').replaceChildren();
+        },
+
+        // SCF iterations, and steps of a geometry optimization
+        drawProgress(history, steps) {
+            drawConvergence($('convergence'), 'Iteration', history.map(h => [h.iteration, h.change, h.error]));
+            drawConvergence($('steps'), 'Step', steps.map(s => [s.step, s.change, s.force]));
+        },
+    };
+}

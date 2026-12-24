@@ -1,0 +1,158 @@
+// Molecular integration grids: Becke's partition of space into atoms, with the
+// radial grids of Treutler and Ahlrichs and Lebedev's angular ones.
+
+import { BRAGG, GRID_SCALE } from './elements.js';
+import { LEBEDEV } from './lebedev-data.js';
+import { kernels, put64, put32, alloc64, read, scoped } from './native.js';
+import { balance } from './share.js';
+import { between, norm, position } from './vectors.js';
+
+// [radial points, angular points near the nucleus, in between, in the valence]
+const GRIDS = {
+    small: [25, 50, 50, 50],                    // only for rough answers
+    coarse: [35, 50, 50, 110],
+    medium: [50, 50, 110, 194],
+    fine: [75, 50, 194, 302],
+};
+const LARGER = { 50: 50, 110: 194, 194: 302, 302: 434 };
+
+// Points on a sphere of radius 1, as x, y, z, weight, ...
+const spheres = new Map();
+export function lebedev(n) {
+    if (!spheres.has(n)) {
+        const points = new Map();
+        for (const [a, b, c, w] of LEBEDEV[n]) {
+            for (const p of [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]) {
+                for (let s = 0; s < 8; s++) {
+                    const q = p.map((x, k) => (x === 0 ? 0 : s >> k & 1 ? -x : x));
+                    points.set(q.map(x => x.toFixed(8)).join(), [...q, w]);
+                }
+            }
+        }
+        spheres.set(n, Float64Array.from([...points.values()].flat()));
+    }
+    return spheres.get(n);
+}
+
+const BOX = 2.5;            // block size (bohr)
+const BLOCK = 256;          // most points in a block
+
+// The points around an atom, as [x, y, z, weight]
+function atomicPoints(atom, level) {
+    const heavy = atom.Z > 18;
+    let [nr, ...sizes] = GRIDS[level];
+    nr += atom.Z > 54 ? 20 : atom.Z > 36 ? 15 : heavy ? 10 : 0;
+    if (heavy) sizes = sizes.map(n => LARGER[n]);
+    const scale0 = GRID_SCALE[atom.Z - 1] / Math.LN2;
+    const points = [];
+    for (let i = 1; i <= nr; i++) {
+        const t = i * Math.PI / (nr + 1);
+        const x = Math.cos(t);
+        const scale = scale0 * (1 + x) ** 0.6;
+        const lg = Math.log(2 / (1 - x));
+        const r = scale * lg;
+        const wr = Math.PI / (nr + 1) * Math.sin(t) * scale * (0.6 / (1 + x) * lg + 1 / (1 - x)) * r * r * 4 * Math.PI;
+        const f = i / nr;           // points run from the outside in
+        const sphere = lebedev(sizes[f > 2 / 3 ? 0 : f > 1 / 2 ? 1 : 2]);
+        for (let k = 0; k < sphere.length; k += 4) {
+            points.push([atom.x + r * sphere[k], atom.y + r * sphere[k + 1], atom.z + r * sphere[k + 2], wr * sphere[k + 3]]);
+        }
+    }
+    return points;
+}
+
+// What the Becke partition needs: for each pair of atoms, the inverse distance and
+// the shift of the border, from radii adjusted to the square root of the
+// Bragg–Slater ones
+function partition(atoms) {
+    const n = atoms.length;
+    const inverse = new Float64Array(n * n);
+    const adjust = new Float64Array(n * n);
+    atoms.forEach((a, i) => atoms.forEach((b, j) => {
+        if (i === j) return;
+        inverse[i * n + j] = 1 / norm(between(a, b));
+        const chi = Math.sqrt(BRAGG[a.Z - 1] / BRAGG[b.Z - 1]);
+        const u = (chi - 1) / (chi + 1);
+        adjust[i * n + j] = Math.max(-0.5, Math.min(0.5, u / (u * u - 1)));
+    }));
+    return { inverse, adjust };
+}
+
+// Grid points gathered into compact blocks in the memory of the kernels:
+// [{ n, range, x, y, z, w }], with the range of each coordinate, and x, y, z, w
+// addresses. With several parts, only the share of one of them. The molecule must
+// be loaded.
+export function makeGrid(atoms, level, part = 0, parts = 1) {
+    const boxes = new Map();
+    atoms.forEach((atom, A) => {
+        for (const point of atomicPoints(atom, level)) {
+            const key = point.slice(0, 3).reduce((s, x) => 1000 * s + Math.floor(x / BOX) + 500, 0);
+            let box = boxes.get(key);
+            if (!box) boxes.set(key, box = []);
+            point.push(A);
+            box.push(point);
+        }
+    });
+    const all = [...boxes.values()];
+    const owner = balance(all.map(b => b.length), parts);
+    const mine = all.filter((_, b) => owner[b] === part);
+
+    const points = mine.flat();
+    const { inverse, adjust } = partition(atoms);
+    const column = (list, q) => put64(Float64Array.from(list, p => p[q]));
+    if (points.length) {
+        const weights = scoped(() => {
+            const w = column(points, 3);
+            kernels.becke(points.length, column(points, 0), column(points, 1), column(points, 2), put32(points.map(p => p[4])), w, put64(adjust), put64(inverse));
+            return read(w, points.length);
+        });
+        points.forEach((p, k) => { p[3] = weights[k]; });
+    }
+
+    const blocks = [];
+    let total = 0;
+    for (const box of mine) {
+        const keep = box.filter(p => p[3] >= 1e-14);
+        total += keep.length;
+        for (let k = 0; k < keep.length; k += BLOCK) {
+            const some = keep.slice(k, k + BLOCK);
+            const range = [0, 1, 2].map(q => some.reduce(([lo, hi], p) => [Math.min(lo, p[q]), Math.max(hi, p[q])], [Infinity, -Infinity]));
+            const [x, y, z, w] = [0, 1, 2, 3].map(q => column(some, q));
+            blocks.push({ n: some.length, range, x, y, z, w });
+        }
+    }
+    return { blocks, total };
+}
+
+// Distance beyond which all functions of a group are negligible
+function extent(g) {
+    const most = g.exps.map((_, i) => Math.max(...g.coefs.map(c => Math.abs(c[i]))));
+    const value = r => g.exps.reduce((s, a, i) => s + most[i] * Math.exp(-a * r * r), 0) * r ** g.l;
+    let r = 1;
+    while (value(r) > 1e-7) r += 0.25;
+    return r;
+}
+
+// The groups that reach a box [[x0, x1], [y0, y1], [z0, z1]]: their numbers, and
+// the indices of their functions
+export function reach(atoms, basis, range) {
+    const list = [];
+    const index = [];
+    basis.groups.forEach((g, k) => {
+        g.extent ??= extent(g);
+        const away = position(atoms[g.atom]).map((c, q) => Math.max(range[q][0] - c, 0, c - range[q][1]));
+        if (norm(away) > g.extent) return;
+        list.push(k);
+        for (let i = 0; i < g.size; i++) index.push(g.start + i);
+    });
+    return { list: Int32Array.from(list), index: Int32Array.from(index) };
+}
+
+// Values of the functions of a block, and their derivatives up to an order (see
+// native/grid.hpp), in the memory of the kernels
+export function evaluateBlock(block, order) {
+    const nf = block.index.length;
+    const phi = alloc64([1, 4, 10, 20][order] * nf * block.n);
+    scoped(() => kernels.evaluate(block.list.length, put32(block.list), block.n, block.x, block.y, block.z, order, phi, nf * block.n));
+    return phi;
+}

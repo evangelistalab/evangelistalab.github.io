@@ -1,0 +1,95 @@
+// Normal modes, infrared intensities and thermochemistry from a Hessian, for an
+// ideal gas of rigid rotors and harmonic oscillators.
+
+import { dot, eigh, matmul } from './linalg.js';
+import { massOf, rigidMotions, rotorMoments, without } from './structure.js';
+import { CM } from './units.js';
+import { norm, position } from './vectors.js';
+
+const WAVENUMBER = 5140.4871;           // cm⁻¹ of a harmonic frequency of 1 (Eh/bohr²/u)^½
+const INTENSITY = 974.8801;             // km/mol for a dipole derivative of 1 e/u^½
+const FORCELESS = 4.5e-4;               // Eh/bohr, largest force at a stationary point
+const TINY = 30;                        // cm⁻¹, imaginary frequencies that small numerical errors can cause
+
+// Is a geometry a stationary point of the energy, and of which kind? force is the
+// largest one, or null if not known, and modes those of normalModes, if known:
+// 'unknown', 'slope', 'stationary' (of an unknown kind), 'minimum', 'saddle' or 'flat',
+// if the frequencies are too small to tell.
+export function kindOfPoint(force, modes = null) {
+    if (force === null) return 'unknown';
+    if (force > FORCELESS) return 'slope';
+    if (!modes) return 'stationary';
+    const lowest = Math.min(...modes.map(m => m.frequency));
+    return lowest < -TINY ? 'saddle' : lowest < 0 ? 'flat' : 'minimum';
+}
+
+// atoms in any unit; hess in Eh/bohr²; dipoles, derivatives of the dipole (3 × 3
+// atoms, in e). Returns the modes by increasing frequency: { frequency in cm⁻¹,
+// negative if imaginary; intensity in km/mol; displacements, 3 per atom, with the
+// largest atom moving by 1 }.
+export function normalModes(atoms, hess, dipoles) {
+    const n3 = 3 * atoms.length;
+    const masses = atoms.map(a => massOf(a.symbol));
+    const rigid = rigidMotions(atoms.map(position), masses);
+    if (rigid.length >= n3) return [];
+    const weights = Float64Array.from({ length: n3 }, (_, i) => 1 / Math.sqrt(masses[Math.floor(i / 3)]));
+    const H = restoreInvariance(hess, atoms.length).map((v, k) => v * weights[Math.floor(k / n3)] * weights[k % n3]);
+    // Project out the rigid motions, and move them out of the way
+    const P = without(rigid, n3);
+    const F = matmul(P, matmul(H, P, n3, n3, n3), n3, n3, n3).map((v, k) => v + 1e4 * ((k % (n3 + 1) === 0 ? 1 : 0) - P[k]));
+    const { values, vectors } = eigh(F, n3);
+    return Array.from({ length: n3 - rigid.length }, (_, k) => {
+        const move = weights.map((w, i) => vectors[i * n3 + k] * w);
+        const change = [0, 1, 2].map(q => dot(move, dipoles.subarray(q * n3, (q + 1) * n3)));
+        const farthest = Math.max(...atoms.map((__, a) => norm(move.subarray(3 * a, 3 * a + 3))));
+        return {
+            frequency: Math.sign(values[k]) * Math.sqrt(Math.abs(values[k])) * WAVENUMBER,
+            intensity: INTENSITY * norm(change) ** 2, displacements: Array.from(move, v => v / farthest),
+        };
+    });
+}
+
+// The energy does not change when the molecule moves as a whole. The finite grid
+// breaks this a little; it is restored by the blocks of each atom with itself.
+function restoreInvariance(hess, natom) {
+    const n3 = 3 * natom;
+    const H = hess.slice();
+    for (let a = 0; a < natom; a++) {
+        const sum = new Array(9).fill(0);
+        for (let b = 0; b < natom; b++) for (let q = 0; q < 9; q++) sum[q] += H[(3 * a + Math.floor(q / 3)) * n3 + 3 * b + q % 3];
+        for (let k = 0; k < 3; k++) for (let l = 0; l < 3; l++) H[(3 * a + k) * n3 + 3 * a + l] -= (sum[3 * k + l] + sum[3 * l + k]) / 2;
+    }
+    return H;
+}
+
+// In Eh
+export const zeroPointEnergy = frequencies => frequencies.reduce((s, f) => s + Math.max(f, 0) / 2 / CM, 0);
+
+const [K_B, H_PLANCK, AMU] = [1.380649e-23, 6.62607015e-34, 1.66053907e-27];
+const [EH, AVOGADRO] = [4.3597447222e-18, 6.02214076e23];
+
+// Contributions in Eh at a temperature (K) and pressure (Pa), and the entropy in
+// J/(mol K). symmetry: number of rotations that leave the molecule unchanged
+export function thermochemistry(atoms, frequencies, multiplicity, { temperature: T, pressure, symmetry = 1 }) {
+    const kT = K_B * T;
+    const mass = atoms.reduce((s, a) => s + massOf(a.symbol), 0) * AMU;
+    let thermal = 1.5 * kT;
+    let S = K_B * (Math.log((2 * Math.PI * mass * kT / H_PLANCK ** 2) ** 1.5 * kT / pressure) + 2.5) + K_B * Math.log(multiplicity);
+    const rotor = rotorMoments(atoms).map(I => 8 * Math.PI ** 2 * I * AMU * 1e-20 * kT / H_PLANCK ** 2);
+    if (rotor.length === 2) {
+        thermal += kT;
+        S += K_B * (Math.log(rotor[1] / symmetry) + 1);
+    } else if (rotor.length === 3) {
+        thermal += 1.5 * kT;
+        S += K_B * (Math.log(Math.sqrt(Math.PI * rotor[0] * rotor[1] * rotor[2]) / symmetry) + 1.5);
+    }
+    for (const f of frequencies.filter(v => v > 0)) {
+        const x = f / CM * EH / kT;
+        thermal += kT * x / Math.expm1(x);
+        S += K_B * (x / Math.expm1(x) - Math.log1p(-Math.exp(-x)));
+    }
+    const zpe = zeroPointEnergy(frequencies);
+    const energy = zpe + thermal / EH;
+    const enthalpy = energy + kT / EH;
+    return { zpe, thermal: energy, enthalpy, gibbs: enthalpy - T * S / EH, entropy: S * AVOGADRO };
+}

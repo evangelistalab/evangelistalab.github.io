@@ -1,0 +1,902 @@
+/* Hartree–Fock and DFT in the browser (apps/scf/) */
+
+.qc {
+    --navy: #0c2340;
+    --blue: #006a9e;
+    --light-blue: #007dba;
+    --gold: #f2a900;
+    --red: #c0272d;
+    --green: #2b7a3d;
+    --gray: #4a4a4a;
+    --light-gray: #6c757d;
+    --line: #e3e6ea;
+    --edge: #c9d1da;
+    --hover: #eef2f6;
+    --picked: #fbe5b0;
+    --font: "Titillium Web", sans-serif;
+
+    box-sizing: border-box;     /* main is width: 100%, so keep the padding inside */
+    max-width: 1320px;
+    padding: 10px 20px 30px;
+}
+
+.qc [hidden],
+.qc-small:empty {
+    display: none;
+}
+
+.qc-intro h1 {
+    margin: 6px 0 4px;
+}
+
+.qc-intro p {
+    margin: 0 0 14px;
+    max-width: 100ch;
+}
+
+.qc-tag {
+    display: inline-block;
+    margin-left: 10px;
+    padding: 2px 10px;
+    font-size: 14px;
+    font-weight: 600;
+    vertical-align: middle;
+    color: var(--navy);
+    background: var(--gold);
+    border-radius: 999px;
+}
+
+/* The results are below the 3D view, close enough to see both */
+.qc-app {
+    display: grid;
+    grid-template: "input tasks tasks" auto "input view orbitals" auto "input results results" 1fr / 300px minmax(0, 1fr) 270px;
+    gap: 14px;
+}
+
+.qc-input { grid-area: input; }
+.qc-tasks { grid-area: tasks; }
+.qc-view { grid-area: view; }
+.qc-orbitals { grid-area: orbitals; }
+
+.qc-results {
+    grid-area: results;
+    container-type: inline-size;
+}
+
+.qc-results.qc-stale .qc-pane:not(#qc-pane-convergence) {
+    opacity: 0.45;
+}
+
+.qc-panel {
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 10px 14px;
+    background: #ffffff;
+    border: 1px solid var(--line);
+    border-radius: var(--card-radius);
+}
+
+.qc-panel h2 {
+    margin: 0 0 6px;
+    font-size: 20px;
+    color: var(--navy);
+}
+
+.qc-panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 12px;
+}
+
+.qc-panel-head > * {
+    margin: 0;
+}
+
+.qc-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 6px;
+}
+
+.qc-middle {
+    justify-content: center;
+}
+
+.qc-chip {
+    flex: none;
+    padding: 0 10px;
+    font: 600 14px/1.5 var(--font);
+    color: var(--navy);
+    background: none;
+    border: 1px solid var(--edge);
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+.qc-chip:hover,
+.qc-chip[aria-pressed="true"] {
+    color: #ffffff;
+    background: var(--blue);
+    border-color: var(--blue);
+}
+
+/* A button that shows two sheets, and a check mark once these are copied */
+.qc-icon {
+    flex: none;
+    align-self: center;
+    padding: 3px;
+    color: var(--gray);
+    background: none;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.qc-icon:hover {
+    color: var(--navy);
+    background: var(--hover);
+}
+
+.qc-icon svg {
+    display: block;
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.qc-icon.qc-copied {
+    color: var(--blue);
+}
+
+.qc-icon:not(.qc-copied) .qc-copy-done,
+.qc-icon.qc-copied .qc-copy-sheets {
+    display: none;
+}
+
+.qc-small {
+    margin: 6px 0 0;
+    font-size: 15px;
+    line-height: 1.45;
+    color: var(--gray);
+}
+
+.qc-small.qc-error {
+    margin: 0 0 8px;
+    color: var(--red);
+}
+
+/* Input */
+.qc-panel label {
+    font-size: 15px;
+    color: var(--gray);
+}
+
+.qc-panel textarea,
+.qc-panel select,
+.qc-panel input[type="number"] {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 4px 6px;
+    font: 15px var(--font);
+    color: #1f1f1f;
+    background: #ffffff;
+    border: 1px solid var(--edge);
+    border-radius: 6px;
+}
+
+.qc-panel textarea {
+    font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace;
+    white-space: pre;
+    resize: vertical;
+}
+
+.qc-panel select:disabled {
+    opacity: 0.45;
+}
+
+.qc-fields {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 10px;
+}
+
+.qc-wide {
+    grid-column: 1 / -1;
+}
+
+/* What is known about the geometry, with a picture of the energy around it */
+.qc-point-status {
+    display: grid;
+    grid-template: "picture name" auto "picture detail" 1fr / 36px minmax(0, 1fr);
+    gap: 0 10px;
+    margin: 4px 0 8px;
+    font-size: 14px;
+    line-height: 1.35;
+    color: var(--gray);
+}
+
+.qc-input .qc-point-status {
+    min-height: 59px;           /* of two lines of details, so that nothing below moves */
+}
+
+.qc-point-status svg {
+    grid-area: picture;
+    width: 36px;
+    height: 29px;
+    fill: none;
+    stroke: var(--light-gray);
+    stroke-width: 2;
+    stroke-linecap: round;
+}
+
+.qc-point-status circle {
+    fill: var(--kind);
+    stroke: none;
+}
+
+.qc-point-status strong {
+    grid-area: name;
+    font-size: 16px;
+    color: var(--kind);
+}
+
+.qc-point-status { --kind: var(--gray); }
+.qc-point-status[data-kind="slope"] { --kind: #a85d00; }
+.qc-point-status[data-kind="stationary"] { --kind: var(--blue); }
+.qc-point-status[data-kind="minimum"] { --kind: var(--green); }
+.qc-point-status[data-kind="saddle"] { --kind: var(--red); }
+
+/* What to calculate, and how it goes */
+.qc-tasks {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    min-height: 62px;           /* of two lines of status, so that nothing below moves */
+    overflow: hidden;
+}
+
+.qc-task {
+    flex: none;
+    padding: 5px 16px;
+    font: 600 16px/1.4 var(--font);
+    color: #ffffff;
+    background: var(--blue);
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+.qc-task:hover,
+.qc-task.qc-busy {
+    background: var(--navy);
+}
+
+.qc-tasks .qc-small {
+    flex: 1 1 200px;
+    margin: 0;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+}
+
+#qc-stop {
+    color: var(--red);
+    border-color: var(--red);
+}
+
+#qc-stop:hover {
+    color: #ffffff;
+    background: var(--red);
+}
+
+.qc-progress {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 4px;
+    appearance: none;
+    border: none;
+    background: var(--line);
+}
+
+.qc-progress::-webkit-progress-bar { background: none; }
+.qc-progress::-webkit-progress-value { background: var(--gold); }
+.qc-progress::-moz-progress-bar { background: var(--gold); }
+.qc-progress:indeterminate::-moz-progress-bar { background: none; }
+
+.qc-progress:indeterminate {
+    background: var(--line) linear-gradient(90deg, transparent, var(--gold), transparent) -60% 0 / 40% 100% no-repeat;
+    animation: qc-busy 1.4s linear infinite;
+}
+
+@keyframes qc-busy {
+    to { background-position: 160% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .qc-progress:indeterminate {
+        background-position: 50% 0;
+        animation: none;
+    }
+}
+
+/* Not for calculations that end right away */
+.qc-tasks:not(.qc-running) :is(#qc-stop, .qc-progress) {
+    visibility: hidden;
+}
+
+.qc-running :is(#qc-stop, .qc-progress) {
+    transition: visibility 0s 0.2s;
+}
+
+@starting-style {
+    .qc-running :is(#qc-stop, .qc-progress) {
+        visibility: hidden;
+    }
+}
+
+/* Asks before a calculation at a geometry that is not optimized */
+.qc-dialog {
+    box-sizing: border-box;
+    width: min(460px, calc(100vw - 32px));
+    padding: 16px 20px;
+    color: var(--gray);
+    border: 1px solid var(--edge);
+    border-radius: var(--card-radius);
+}
+
+.qc-dialog::backdrop {
+    background: rgb(12 35 64 / 0.35);
+}
+
+.qc-dialog h2 {
+    margin: 0 0 6px;
+    font-size: 20px;
+    color: var(--navy);
+}
+
+.qc-dialog p {
+    margin: 0 0 16px;
+    font-size: 16px;
+    line-height: 1.45;
+}
+
+.qc-dialog .qc-chips {
+    align-items: center;
+    justify-content: flex-end;
+    margin: 0;
+}
+
+.qc-dialog .qc-chip {
+    padding: 4px 14px;
+    font-size: 16px;
+}
+
+/* 3D view */
+.qc-viewer {
+    position: relative;
+    height: clamp(290px, 43vh, 520px);
+}
+
+.qc-viewer canvas {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    cursor: grab;
+}
+
+/* Names of the two halves of the view */
+.qc-halves {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    font-weight: 600;
+    text-align: center;
+    color: var(--gray);
+    pointer-events: none;
+}
+
+.qc-halves > :last-child {
+    border-left: 1px solid var(--line);
+}
+
+/* Colors of the potential, as in viewer.js */
+.qc-scale {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-bottom: 4px;
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+    color: var(--gray);
+}
+
+.qc-scale i {
+    width: 160px;
+    height: 10px;
+    background: linear-gradient(90deg, #c0272d, #f4f1ec, #1f5fbf);
+    border-radius: 999px;
+}
+
+.qc-shown {
+    margin: 2px 0 4px;
+    min-height: 1.5em;
+    font-weight: 600;
+    text-align: center;
+    color: var(--navy);
+}
+
+.qc-slider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+}
+
+.qc-slider input {
+    flex: 1;
+    min-width: 60px;
+    accent-color: var(--gold);
+}
+
+.qc-slider .qc-chips {
+    margin: 0;
+}
+
+#qc-play {
+    width: 5em;                 /* the same for Play and Stop */
+}
+
+/* Lists to pick from: orbitals, normal modes and excited states */
+.qc-row {
+    display: grid;
+    gap: 6px;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 1px 6px;
+    font: 15px/1.6 var(--font);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    color: #1f1f1f;
+    background: none;
+    border: none;
+    border-radius: 4px;
+}
+
+button.qc-row {
+    cursor: pointer;
+}
+
+button.qc-row:hover {
+    background: var(--hover);
+}
+
+button.qc-row[aria-pressed="true"] {
+    background: var(--picked);
+}
+
+.qc-list {
+    max-height: 300px;
+    overflow-y: auto;
+}
+
+.qc-head {
+    position: sticky;
+    top: 0;
+    color: var(--light-gray);
+    background: #ffffff;
+    border-radius: 0;
+}
+
+.qc-mode {
+    grid-template-columns: 2em 1fr 1fr;
+}
+
+.qc-state {
+    grid-template-columns: 2em 2.6em 2.4em 2.8em 1fr;
+}
+
+.qc-state span:last-child {
+    overflow: hidden;
+    padding-left: 6px;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The list of orbitals is as tall as the 3D view */
+.qc-orbitals {
+    display: flex;
+    flex-direction: column;
+}
+
+.qc-levels {
+    display: flex;
+    flex: 1 1 0px;
+    gap: 8px;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.qc-column {
+    flex: 1;
+    min-width: 0;
+}
+
+.qc-spin {
+    position: sticky;
+    top: 0;
+    font-size: 14px;
+    font-weight: 600;
+    text-align: center;
+    background: #ffffff;
+}
+
+.qc-level {
+    grid-template-columns: 1.6em 1.6em 1fr auto;
+    gap: 4px;
+    line-height: 1.45;
+    text-align: left;
+    color: var(--light-gray);
+}
+
+/* The α and β columns are narrow: leave out the HOMO and LUMO names */
+.qc-column + .qc-column .qc-level,
+.qc-column:has(+ .qc-column) .qc-level {
+    grid-template-columns: 1.4em 0.8em auto;
+    padding: 1px 4px;
+}
+
+.qc-column + .qc-column .qc-level span:nth-child(3),
+.qc-column:has(+ .qc-column) .qc-level span:nth-child(3) {
+    display: none;
+}
+
+.qc-level span:last-child {
+    text-align: right;
+}
+
+.qc-level span:nth-child(2) {
+    color: var(--red);
+    letter-spacing: -0.15em;
+}
+
+.qc-level.qc-filled {
+    font-weight: 600;
+    color: var(--navy);
+}
+
+.qc-level.qc-gap {
+    margin-bottom: 10px;
+}
+
+/* Results */
+.qc-tabs {
+    display: flex;
+    margin: -4px 0 10px;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--line);
+}
+
+.qc-tab {
+    flex: none;
+    padding: 4px 8px;
+    font: 600 15px var(--font);
+    color: var(--gray);
+    background: none;
+    border: none;
+    border-bottom: 3px solid transparent;
+    cursor: pointer;
+}
+
+.qc-tab:hover {
+    color: var(--blue);
+}
+
+.qc-tab[aria-selected="true"] {
+    color: var(--navy);
+    border-bottom-color: var(--gold);
+}
+
+.qc-pane {
+    min-height: 230px;
+}
+
+.qc-split ~ h3,
+#qc-rings-panel h3 {
+    margin-top: 14px;
+}
+
+.qc-pane h3 {
+    margin: 0 0 4px;
+    font-size: 17px;
+    color: var(--navy);
+}
+
+.qc-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 10px;
+}
+
+.qc-tile {
+    padding: 6px 12px;
+    font: 15px/1.4 var(--font);
+    text-align: left;
+    color: var(--gray);
+    background: #f6f8fa;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.qc-tile:hover {
+    border-color: var(--blue);
+}
+
+.qc-tile strong {
+    display: block;
+    font-size: 20px;
+    font-variant-numeric: tabular-nums;
+    color: var(--navy);
+}
+
+.qc-columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 16px 28px;
+    align-items: start;
+}
+
+/* Long tables scroll */
+.qc-columns .qc-table {
+    display: block;
+    max-height: 330px;
+    overflow-y: auto;
+}
+
+.qc-columns .qc-table :is(thead, tbody) {
+    display: table;
+    width: 100%;
+}
+
+.qc-columns .qc-table:has(thead) :is(thead, tbody) {
+    table-layout: fixed;
+}
+
+/* The table of charges has many columns */
+@container (min-width: 620px) {
+    .qc-broad {
+        grid-column: span 2;
+    }
+}
+
+/* A list next to its spectrum */
+.qc-split {
+    display: grid;
+    grid-template-columns: 330px minmax(0, 1fr);
+    gap: 8px 20px;
+    align-items: start;
+}
+
+@container (max-width: 660px) {
+    .qc-split {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .qc-list {
+        max-height: 200px;
+    }
+}
+
+.qc-conditions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin-bottom: 8px;
+}
+
+#qc-restore {
+    margin: 0 0 8px;
+}
+
+.qc-conditions label {
+    width: 150px;
+}
+
+.qc-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 16px;
+    font-variant-numeric: tabular-nums;
+}
+
+.qc-narrow {
+    max-width: 560px;
+}
+
+.qc-table th,
+.qc-table td {
+    padding: 3px 6px;
+    border-bottom: 1px solid var(--line);
+}
+
+.qc-table th {
+    font-weight: 400;
+    text-align: left;
+    color: var(--gray);
+}
+
+.qc-table td,
+.qc-table thead th:not(:first-child) {
+    text-align: right;
+}
+
+.qc-table td {
+    white-space: nowrap;
+}
+
+.qc-table thead th {
+    vertical-align: bottom;
+    font-size: 15px;
+}
+
+.qc-list thead th {
+    position: sticky;
+    top: 0;
+    background: #ffffff;
+}
+
+.qc-total th,
+.qc-total td {
+    font-weight: 600;
+    color: var(--navy);
+}
+
+.qc-points:hover,
+.qc-points:focus {
+    background: var(--picked);
+}
+
+/* Plots */
+.qc-plot {
+    display: block;
+    width: 100%;
+    height: 250px;
+    font-family: var(--font);
+}
+
+.qc-gridline {
+    stroke: #eef0f3;
+}
+
+.qc-tick {
+    font-size: 12px;
+    fill: var(--light-gray);
+}
+
+.qc-axis-label {
+    font-size: 13px;
+    fill: var(--gray);
+}
+
+.qc-curve {
+    fill: none;
+    stroke-width: 2.4;
+    stroke-linejoin: round;
+    pointer-events: none;
+}
+
+.qc-curve.qc-absorption { stroke: var(--navy); }
+.qc-curve.qc-change { stroke: var(--red); }
+.qc-curve.qc-residual { stroke: var(--light-blue); stroke-dasharray: 6 4; }
+.qc-point.qc-change { fill: var(--red); }
+.qc-point.qc-residual { fill: var(--light-blue); }
+
+.qc-stick {
+    stroke: var(--light-blue);
+    stroke-width: 1.5;
+    cursor: pointer;
+}
+
+.qc-stick:hover,
+.qc-stick.qc-picked {
+    stroke: var(--red);
+    stroke-width: 3;
+}
+
+/* Where a click still picks a line */
+.qc-stick .qc-near {
+    stroke: transparent;
+    stroke-width: 10;
+}
+
+.qc-beyond {
+    fill: #f1f3f5;
+}
+
+.qc-key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 16px;
+    margin: 0 0 4px;
+    font-size: 14px;
+    color: var(--gray);
+}
+
+.qc-swatch {
+    display: inline-block;
+    width: 20px;
+    height: 0;
+    margin-right: 6px;
+    vertical-align: middle;
+    border-top: 3px solid;
+}
+
+.qc-swatch.qc-change { border-color: var(--red); }
+.qc-swatch.qc-residual { border-color: var(--light-blue); border-top-style: dashed; }
+
+.qc-help {
+    max-width: 85ch;
+    margin: 18px 0 0;
+}
+
+.qc-help summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--navy);
+}
+
+@media (max-width: 1100px) {
+    .qc-app {
+        grid-template: "input tasks" auto "input view" auto "input results" auto "input orbitals" 1fr / 280px minmax(0, 1fr);
+    }
+
+    .qc-levels {
+        flex: none;
+        height: 260px;
+    }
+}
+
+@media (max-width: 800px) {
+    /* Not a grid, where the 3D view could not stick beyond its own cell */
+    .qc-app {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .qc-viewer {
+        height: 260px;
+    }
+}
+
+/* On a phone, the 3D view stays in sight above the results */
+@media (max-width: 800px) and (min-height: 600px) {
+    .qc-view {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        padding: 6px 10px;
+    }
+}
+
+@media (max-width: 700px) {
+    .qc {
+        padding: 5px 12px 20px;
+    }
+}

@@ -1,0 +1,211 @@
+// Occupied and virtual orbitals of a converged calculation, and the change of its
+// Fock matrices when the orbitals change: what the equations for vibrations
+// (hessian.js) and for excited states (excited.js) have in common.
+//
+// Two kinds of arrays hold several changes, one after the other:
+//   vectors, with an element for each virtual (row) and occupied orbital, first of one
+//     spin and then of the other;
+//   changes C1 of the occupied orbitals, or matrices times these, n × no, as an array
+//     for each spin.
+
+import { axpy, columns, dot, largest, matmul, part, stack, total } from './linalg.js';
+import { NO_MEMORY, describe } from './native.js';
+import { reorthonormalize } from './orbitals.js';
+
+const BATCH_BYTES = 6e7;                // of changes in an engine at a time
+const MAX_STORED = 5e8;                 // bytes for the exchange integrals of all engines together,
+const MAX_PIECES = 2e8;                 // and of what they exchange at a time to compute them
+const CONVERGED = 1e-6;                 // largest error of the response equations
+const ROUGH = 1e-2;                     // the same relative to the right-hand side, for approximate solutions
+
+export class OrbitalSpace {
+    // calc: from the result of runSCF
+    constructor({ basis: { n }, naux, orbitals, Os, pool, exx, responseGrid }) {
+        Object.assign(this, { n, naux, pool, exx, responseGrid, closed: Os.length === 1, size: 0 });
+        // O and V, coefficients of the no occupied and nv virtual orbitals of each spin,
+        // and where its part of a vector starts
+        this.states = orbitals.map(({ C, eps, m }, s) => {
+            const { no } = Os[s];
+            const nv = m - no;
+            const start = this.size;
+            this.size += no * nv;
+            return { O: columns(C, n, m, 0, no), V: columns(C, n, m, no, m), no, nv, eps, start };
+        });
+        this.Os = this.states.map(({ O, no }) => ({ O, no }));
+        // Energy differences ε_a − ε_i
+        this.gaps = stack(this.states.map(({ no, nv, eps }) => Float64Array.from({ length: nv * no }, (_, k) => eps[no + Math.floor(k / no)] - eps[k % no])));
+    }
+
+    // Has to come before the response. For many vectors, matrices can be how many to
+    // store for exact exchange, if there is enough memory: one for A + B, or two for
+    // A − B as well
+    async prepare({ matrices = 0 } = {}) {
+        const { exx, pool, states } = this;
+        const start = stored => pool.run('prepareResponse', () => ({ orbitals: states, exx, level: this.responseGrid, stored }));
+        const bytes = states.reduce((sum, { no, nv }) => sum + 4 * matrices * no * no * nv * (nv + 1) / 2, 0);
+        this.stored = false;
+        if (exx > 0 && bytes > 0 && bytes < MAX_STORED) {
+            try {
+                await start(matrices);
+                await this.storeExchange();
+                this.stored = true;
+                return;
+            } catch (err) {
+                if (describe(err) !== NO_MEMORY) throw err;
+            }
+        }
+        await start(0);
+    }
+
+    // Each engine has a slice of the fitting functions for all pairs of orbitals, but
+    // stores the integrals of some pairs, with contributions from all fitting functions
+    async storeExchange() {
+        const { naux, pool, states } = this;
+        const bytes = states.reduce((sum, { no, nv }) => sum + 4 * naux * (pool.parts * no * (nv + no / 2) + nv * nv / 2), 0);
+        const rounds = Math.ceil(bytes / MAX_PIECES);
+        for (let round = 0; round < rounds; round++) {
+            const found = await pool.run('exchangePieces', () => ({ round, rounds }));
+            const piecesOf = part => states.map((_, s) => found.map(spins => ({ ...spins[s].shared, own: spins[s].own[part] })));
+            await pool.run('storeExchange', part => ({ pieces: piecesOf(part) }), {
+                transfer: ({ pieces }) => pieces.flat().flatMap(({ own }) => own.map(({ buffer }) => buffer)),
+            });
+        }
+    }
+
+    // The part of each spin of a vector
+    split(x) {
+        return this.states.map(({ no, nv, start }) => x.subarray(start, start + no * nv));
+    }
+
+    // Changes V x for vectors x
+    toOrbitals(X, count = X.length / this.size) {
+        const vectors = Array.from({ length: count }, (_, y) => this.split(part(X, y, this.size)));
+        return this.states.map(({ V, nv, no }, s) => stack(vectors.map(x => matmul(V, x[s], this.n, nv, no))));
+    }
+
+    // Orthonormal orbitals { C, m } of each spin, with the occupied ones O + V x and the
+    // virtual ones V − O xᵀ, for a vector x and the overlap S
+    mix(orbitals, x, S) {
+        const { n } = this;
+        return this.split(x).map((x_, s) => {
+            const { O, V, no, nv } = this.states[s];
+            const { m } = orbitals[s];
+            const [up, down] = [matmul(V, x_, n, nv, no), matmul(O, x_, n, no, nv, { tb: true })];
+            const C = new Float64Array(n * m);
+            for (let i = 0; i < n; i++) {
+                for (let k = 0; k < no; k++) C[i * m + k] = O[i * no + k] + up[i * no + k];
+                for (let a = 0; a < nv; a++) C[i * m + no + a] = V[i * nv + a] - down[i * nv + a];
+            }
+            return { C: reorthonormalize(C, S, n, m), m };
+        });
+    }
+
+    // Vectors Vᵀ M for changes M
+    toVirtual(Ms) {
+        return stack(this.each(Ms, ({ V, nv, no }, M) => matmul(V, M, nv, this.n, no, { ta: true })).flat());
+    }
+
+    // Matrices Oᵀ M for changes M: no × no, one after the other, for each spin
+    toOccupied(Ms) {
+        const found = this.each(Ms, ({ O, no }, M) => matmul(O, M, no, this.n, no, { ta: true }));
+        return this.states.map((_, s) => stack(found.map(f => f[s])));
+    }
+
+    // Results of f(state, M) for the M of each change and spin
+    each(Ms, f) {
+        const sizes = this.states.map(({ no }) => this.n * no);
+        return Array.from({ length: Ms[0].length / sizes[0] }, (_, y) => this.states.map((state, s) => f(state, part(Ms[s], y, sizes[s]))));
+    }
+
+    // Products M O with some matrices M (n × n)
+    timesOccupied(Ms) {
+        return this.states.map(({ O, no }) => stack(Ms.map(M => matmul(M, O, this.n, this.n, no))));
+    }
+
+    // Vectors (A + B) X, where the first term is (ε_a − ε_i) X and the second the change
+    // of the Fock matrices; and with antisymmetric, also (A − B) X. triplet: for opposite
+    // changes of the two spins of a closed shell; rough: without the functional; symmetric:
+    // set to false for only (A − B) X
+    async multiply(X, options = {}) {
+        const { gaps, size } = this;
+        const products = await this.inBatches(X.length / size, async (from, to) => {
+            const some = X.slice(from * size, to * size);
+            const parts = await this.pool.run('response', () => ({ X: some, count: to - from, ...options }));
+            return parts[0].map((_, k) => total(parts.map(p => p[k])));
+        });
+        for (const Y of products) for (let k = 0; k < Y.length; k++) Y[k] += gaps[k % size] * X[k];
+        return products;
+    }
+
+    // Changes of the Fock matrices when the occupied orbitals change by O s, for symmetric
+    // matrices Ss as from toOccupied: { virtual: vectors, occupied: as Ss }; or for
+    // antisymmetric ones, from exchange alone
+    async respondWithin(Ss, { antisymmetric = false } = {}) {
+        const sizes = this.states.map(({ no }) => no * no);
+        const s = sizes.findIndex(Boolean);
+        const [virtual, ...occupied] = await this.inBatches(Ss[s].length / sizes[s], async (from, to) => {
+            const some = Ss.map((S, k) => S.slice(from * sizes[k], to * sizes[k]));
+            const parts = await this.pool.run('responseWithin', () => ({ Ss: some, count: to - from, antisymmetric }));
+            return [total(parts.map(p => p.virtual)), ...sizes.map((_, k) => total(parts.map(p => p.occupied[k])))];
+        });
+        return { virtual, occupied };
+    }
+
+    // Arrays of all results of work(from, to), which gives some for a batch of count changes
+    async inBatches(count, work) {
+        const batch = Math.max(1, Math.floor(BATCH_BYTES / (8 * this.states.reduce((sum, { no }) => sum + this.n * no, 0))));
+        const found = [];
+        for (let from = 0; from < count; from += batch) found.push(await work(from, Math.min(from + batch, count)));
+        return found[0].map((_, k) => stack(found.map(f => f[k])));
+    }
+
+    // Solve (A + B) U = R for all vectors R together. A functional takes most of the time,
+    // so start by leaving out its part, and use this as the preconditioner as well, unless
+    // the exchange is as slow. field: solve (A − B) U = R instead, which has no such part.
+    // progress(fraction)
+    async solve(R, { field = false, progress = () => {} } = {}) {
+        const target = new Float64Array(R.length / this.size).fill(CONVERGED);
+        const byGaps = async r => r.map((x, k) => x / this.gaps[k % this.size]);
+        if (field) {
+            if (!this.exx) return byGaps(R);
+            return this.conjugateGradients(R, target, async X => (await this.multiply(X, { symmetric: false, antisymmetric: true }))[0], byGaps, progress);
+        }
+        const full = async X => (await this.multiply(X))[0];
+        if (!this.responseGrid || (this.exx > 0 && !this.stored)) return this.conjugateGradients(R, target, full, byGaps, progress);
+        const rough = async X => (await this.multiply(X, { rough: true }))[0];
+        const nearly = r => this.conjugateGradients(r, Array.from({ length: r.length / this.size }, (_, y) => ROUGH * largest(part(r, y, this.size))), rough, byGaps);
+        return this.conjugateGradients(R, target, full, nearly, progress);
+    }
+
+    // The same for some symmetric product multiply(X), until no error of vector y is larger
+    // than target[y]. precondition(R) gives approximate solutions, not always the same ones.
+    async conjugateGradients(R, target, multiply, precondition, progress = () => {}) {
+        const { size } = this;
+        const U = new Float64Array(R.length);
+        let left = Array.from(target, (_, y) => ({ y, r: part(R, y, size).slice(), u: part(U, y, size), p: null, rz: 0 }));
+        const excess = ({ r, y }) => largest(r) / target[y];
+        const unsolved = () => left.filter(q => excess(q) > 1);
+        left = unsolved();
+        const start = Math.max(1, ...left.map(excess));
+        for (let it = 0; left.length; it++) {
+            if (it === 60) throw new Error('The response of the orbitals did not converge.');
+            const z = await precondition(stack(left.map(q => q.r)));
+            left.forEach((q, k) => {
+                const mine = part(z, k, size);
+                const rz = dot(q.r, mine);
+                if (q.p) axpy((rz - dot(q.before, mine)) / q.rz, q.p, mine);
+                Object.assign(q, { p: mine, rz, before: q.r.slice() });
+            });
+            const products = await multiply(stack(left.map(q => q.p)));
+            left.forEach((q, k) => {
+                const Ap = part(products, k, size);
+                const a = q.rz / dot(q.p, Ap);
+                axpy(a, q.p, q.u);
+                axpy(-a, Ap, q.r);
+            });
+            left = unsolved();
+            progress(1 - Math.log(Math.max(1, ...left.map(excess))) / Math.log(start));
+        }
+        return U;
+    }
+}

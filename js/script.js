@@ -13,6 +13,15 @@ document.addEventListener('DOMContentLoaded', function() {
     update();
 });
 
+// Typing FF on any page opens an app that nothing links to yet
+let typed = '';
+document.addEventListener('keydown', event => {
+    const writing = event.target.closest?.('input, textarea, select, [contenteditable]');
+    if (event.key === 'Shift' || event.repeat || writing) return;
+    typed = event.key === 'F' && !event.ctrlKey && !event.metaKey && !event.altKey ? typed + 'F' : '';
+    if (typed === 'FF' && !location.pathname.startsWith('/apps/scf/')) location.href = '/apps/scf/';
+});
+
 function createFooter() {
     const year = new Date().getFullYear();
     return `

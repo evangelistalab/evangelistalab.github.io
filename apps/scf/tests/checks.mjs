@@ -1,0 +1,185 @@
+// One process of run.mjs: does the cases it is sent, with one build of the kernels
+
+import { readFileSync } from 'node:fs';
+
+// The app takes the plain build if the browser does not know the instructions of the other
+if (process.argv[2] === 'plain') WebAssembly.validate = () => false;
+
+const [
+    { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion },
+    { METHODS }, { makeAtoms }, { loadKernels }, magnetic, structure, vibration, units,
+] = await Promise.all([
+    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion',
+    'functionals', 'basis', 'native', 'magnetic', 'structure', 'vibrations', 'units',
+].map(name => import(`../core/${name}.js`)));
+const read = name => JSON.parse(readFileSync(new URL(name, import.meta.url)));
+const molecules = read('molecules.json');
+const references = new Map();                   // program → kind → case → expected values
+
+function atomsOf(name) {
+    return molecules[name].atoms.split(';').map(line => {
+        const [symbol, ...numbers] = line.trim().split(/\s+/);
+        const [x, y, z] = numbers.map(Number);
+        return { symbol, x, y, z };
+    });
+}
+
+// key: 'molecule basis method', or 'method-d3' with the dispersion correction
+async function calculate(key, tolerance = 1e-6) {
+    const [name, basis, label] = key.split(' ');
+    const method = label.replace('-d3', '');
+    const { charge = 0, multiplicity = 1 } = molecules[name];
+    const result = await runSCF({
+        atoms: atomsOf(name), charge, multiplicity, method, dispersion: label !== method, basis: basis === 'high-l' ? '../tests/high-l' : basis,
+        grid: 'fine', responseGrid: 'fine',
+    }, () => {}, { tolerance });
+    if (!result.converged) throw new Error('not converged');
+    return { ...result, multiplicity, atoms: atomsOf(name) };
+}
+
+// Largest difference between two numbers or nested lists of them; null equals only null
+function difference(found, expected) {
+    if (found === null || expected === null) return found === expected ? 0 : Infinity;
+    if (typeof found === 'number') return Math.abs(found - expected);
+    const [a, b] = [found, expected].map(list => Array.from(list).flat(9));
+    return a.length === b.length ? a.reduce((max, x, i) => Math.max(max, difference(x, b[i])), 0) : Infinity;
+}
+
+// Each returns the quantities to compare: [name, found, expected, limit]
+const kinds = {
+    async energy(key, expected) {
+        const { energy, orbitals: [{ eps }], calc } = await calculate(key, 1e-5);
+        const { dipole, charges, s2 } = await properties(calc);
+        return [
+            ['energy', energy.total, expected.energy, 1e-5],
+            ['dipole', dipole, expected.dipole, 3e-4],
+            ['Mulliken', charges.mulliken, expected.mulliken, 5e-5],
+            ['S²', s2, expected.s2, 1e-5],
+            ['orbitals', eps.slice(0, expected.orbitals.length), expected.orbitals, 5e-5],
+        ];
+    },
+
+    async gradient(key, expected) {
+        const { calc, energy } = await calculate(key);
+        return [
+            ['gradient', await nuclearGradient(calc), expected.gradient, 1e-5],
+            ...(expected.energy ? [['energy', energy.total, expected.energy, 1e-5]] : []),
+        ];
+    },
+
+    async vibrations(key, expected) {
+        const { calc, atoms, multiplicity } = await calculate(key);
+        const { hess, dipoles, polarizability } = await nuclearHessian(calc);
+        const compared = [
+            // The app leaves out how the grid of a functional moves with the atoms
+            / hf(-d3)?$/.test(key) ? ['Hessian', hess, expected.hessian, 1e-5] : ['Hessian of functionals', hess, expected.hessian, 5e-4],
+            ...(expected.dipoles ? [['dipole derivatives', dipoles, expected.dipoles, 3e-5]] : []),
+            ...(expected.polarizability ? [['polarizability', polarizability, expected.polarizability, 3e-4]] : []),
+        ];
+        if (!expected.frequencies) return compared;
+        const modes = vibration.normalModes(atoms, hess, dipoles);
+        const frequencies = modes.map(m => m.frequency);
+        const { zpe, enthalpy, entropy } = vibration.thermochemistry(atoms, frequencies, multiplicity, { temperature: 298.15, pressure: 101325, symmetry: 1 });
+        return [
+            ...compared,
+            ['frequencies', frequencies, expected.frequencies, 0.1],
+            ...(expected.intensities ? [['intensities', modes.map(m => m.intensity), expected.intensities, 0.02]] : []),
+            ['enthalpies', [zpe, enthalpy], [expected.thermochemistry.zpe, expected.thermochemistry.enthalpy], 1e-6],
+            ...(expected.thermochemistry.entropy ? [['entropy', entropy, expected.thermochemistry.entropy, 1e-3]] : []),
+        ];
+    },
+
+    async excited(key, expected) {
+        const { calc } = await calculate(key);
+        const { states } = await excitedStates(calc, { count: 8, spins: 'both', tamm: key.endsWith('tda') });
+        return Object.entries(expected).flatMap(([spin, known]) => {
+            const found = states.filter(s => (s.spin ?? 'both') === spin).slice(0, known.length).map(s => [s.energy * units.EV, s.strength]);
+            if (found.length < known.length) throw new Error(`${found.length} instead of ${known.length} states`);
+            return [
+                ['energies', found.map(s => s[0]), known.map(s => s[0]), 1e-3],
+                ['strengths', strengths(found), strengths(known), 1e-4],
+            ];
+        });
+    },
+
+    async properties(key, expected) {
+        const { calc } = await calculate(key);
+        const found = await properties(calc);
+        const orders = k => expected.mayer.map(([i, j]) => found.bonds.find(b => b[0] === i && b[1] === j)?.[k] ?? 0);
+        // The app leaves out weak bonds
+        const known = (list, k) => list.map(([, , order], i) => (orders(k)[i] || expected.mayer[i][2] > 0.11 ? order : 0));
+        const compare = (name, value, field, limit) => [name, ...[[found.nuclei, value], [expected.nuclei, n => n[field]]].map(([list, of]) => list.map(n => n && (of(n) ?? null))), limit];
+        return [
+            ['extent', found.extent, expected.extent, 5e-4],
+            ['quadrupole', principal(found.quadrupole), expected.quadrupole, 5e-4],
+            ['Löwdin', found.charges.lowdin, expected.lowdin, 1e-5],
+            ['Mayer', orders(2), known(expected.mayer, 2), 1e-5],
+            ['Wiberg', orders(3), known(expected.wiberg, 3), 1e-5],
+            compare('density at nuclei', n => n.density, 'density', 1e-3),
+            compare('potential at nuclei', n => n.potential, 'potential', 2e-5),
+            compare('quadrupole coupling', n => n.quadrupole?.coupling, 'coupling', 1e-3),
+            compare('asymmetry', n => n.quadrupole?.asymmetry, 'asymmetry', 1e-4),
+            compare('hyperfine isotropic', n => n.hyperfine?.isotropic, 'isotropic', 0.05),
+            compare('hyperfine dipolar', n => n.hyperfine?.dipolar, 'dipolar', 0.02),
+            ...(expected.hirshfeld ? [['Hirshfeld', found.charges.hirshfeld, expected.hirshfeld, 2e-3]] : []),
+            ...(expected.spin ? [['Hirshfeld spin', found.spin.hirshfeld, expected.spin, 1e-3]] : []),
+            ...(expected.potential ? [['potential', await potentialAt(calc, expected.potential.points.flat()), expected.potential.values, 1e-3]] : []),
+        ];
+    },
+
+    async shieldings(key, expected) {
+        const { calc } = await calculate(key);
+        const tensors = await magnetic.shieldingTensors(calc, await magnetic.magneticResponse(calc), expected.points);
+        return [['tensors', tensors.map(t => t.total), expected.tensors, 0.01]];
+    },
+
+    async gshift(key, expected) {
+        const { calc } = await calculate(key);
+        const { g } = await magnetic.magneticProperties(calc);
+        return [['g-tensor', g.map(x => x - units.G_ELECTRON), expected.shift, 1e-5]];
+    },
+
+    // key: 'molecule method'
+    async dispersion(key, expected) {
+        const [name, method] = key.split(' ');
+        const atoms = atomsOf(name);
+        await loadKernels();
+        const found = await dispersion(makeAtoms(atoms, Object.fromEntries(atoms.map(a => [a.symbol, {}]))), METHODS[method].d3);
+        return ['energy', 'gradient', 'hessian'].map(k => [k, found[k], expected[k], 1e-10]);
+    },
+
+    // Without a reference: angles that follow from the coordinates
+    structure() {
+        const atoms = atomsOf('h2o2');
+        const [[, , , , angle]] = structure.findDihedrals(atoms, structure.findBonds(atoms));
+        const hexagon = Array.from({ length: 6 }, (_, k) => ({ symbol: 'C', x: 1.4 * Math.cos(k * Math.PI / 3), y: 1.4 * Math.sin(k * Math.PI / 3), z: 0 }));
+        return [
+            ['dihedral', angle, 2 * Math.atan2(0.8, 0.45) * 180 / Math.PI, 1e-9],
+            ['rings', structure.findRings(hexagon, structure.findBonds(hexagon)), [[0, 1, 2, 3, 4, 5]], 0],
+        ];
+    },
+};
+
+// Oscillator strengths, added up for states of the same energy, whose own ones are not
+// defined. The last energy is left out, because more states may follow.
+function strengths(states) {
+    const groups = [];
+    for (const [energy, strength] of states) {
+        const last = groups.at(-1);
+        if (last && energy - last.energy < 1e-3) last.strength += strength;
+        else groups.push({ energy, strength });
+    }
+    return groups.slice(0, -1).map(g => g.strength);
+}
+
+process.on('message', async name => {
+    const [kind, ...key] = name.split(' ').slice(0, -2);
+    const program = name.split(' ').at(-2);
+    try {
+        if (!references.has(program)) references.set(program, kind === 'structure' ? {} : read(`references/${program}.json`));
+        const compared = await kinds[kind](key.join(' '), references.get(program)[kind]?.[key.join(' ')]);
+        process.send({ errors: compared.map(([quantity, found, expected, limit]) => ({ quantity, error: difference(found, expected), limit })) });
+    } catch (err) {
+        process.send({ failed: err.message });
+    }
+});

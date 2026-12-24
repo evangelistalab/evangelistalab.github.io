@@ -1,0 +1,168 @@
+// The panel with the 3D view: what it shows, its caption, and its controls.
+
+import { $, el, fixed, markPicked, percent, signed, wavenumber } from './dom.js';
+import { electronvolts, keyOf, nanometers, orbitalName, spinName, stateName } from './names.js';
+import { createViewer } from './viewer.js';
+import { KJ } from '../core/units.js';
+
+const PAIRS = { most: 4, weight: 0.02 };                // natural orbitals worth a button
+const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+// Different things need different isovalues: remember one for each kind
+const isovalues = { orbital: 0.05, total: 0.05, spin: 0.02, potential: 0.002, pair: 0.04, change: 0.004 };
+const kindOf = what => (what.density ?? (what.change ? 'change' : what.state !== undefined ? 'pair' : 'orbital'));
+
+// request(message) asks the worker for a field: { what, box, id }
+export function createView(request) {
+    const viewer = createViewer($('viewer'));
+    let result = null;
+    let shown = null;
+    let latest = 0;                 // id of the latest field asked for
+    let waiting = false;            // for the worker
+    let next = null;                // only the newest request waits its turn
+    const swing = { playing: true, amplitude: 0.7, arrows: false };
+
+    function send() {
+        waiting = true;
+        request(next);
+        next = null;
+    }
+
+    function show(what) {
+        const moving = what.mode !== undefined;
+        // Picking the same mode again stops it, or lets it go on
+        if (moving && shown?.mode === what.mode) return setSwing({ playing: !swing.playing });
+        if (shown?.mode !== undefined || moving) viewer.vibrate(moving ? result.vibrations.modes[what.mode].displacements : null);
+        shown = what;
+        latest++;                   // forget a field that is still on its way
+        next = null;
+        if (moving) {
+            clearFields();
+            if (!stillness.matches) setSwing({ playing: true });
+        } else {
+            setIsovalue(isovalues[kindOf(what)]);
+            next = { id: latest, what, box: viewer.getBox() };
+            if (!waiting) send();
+        }
+        describe();
+        return undefined;
+    }
+
+    function clearFields() {
+        viewer.clearFields();
+        $('halves').hidden = true;
+        $('scale').hidden = true;
+    }
+
+    function describe() {
+        markPicked(shown ? keyOf(shown) : null);
+        const moving = shown?.mode !== undefined;
+        $('iso').hidden = moving;
+        $('motion').hidden = !moving;
+        $('pairs').hidden = shown?.state === undefined;
+        $('shown').textContent = shown ? caption(shown) : '';
+        if (shown?.state !== undefined) drawPairs();
+    }
+
+    function caption({ orbital, spin, density, mode, state }) {
+        if (mode !== undefined) return `Mode ${mode + 1} · ${wavenumber(result.vibrations.modes[mode].frequency)} cm⁻¹`;
+        if (density) return { total: 'Electron density', spin: 'Spin density (α − β)', potential: 'Electrostatic potential on a surface of constant density' }[density];
+        if (state !== undefined) {
+            const { states } = result.excited;
+            const { energy, strength, spin: kind } = states[state];
+            return `State ${stateName(states, state)} · ${electronvolts(energy)} eV · ${fixed(nanometers(energy), 0)} nm`
+                + (kind === 'triplet' ? '' : ` · f = ${fixed(strength, 3)}`);
+        }
+        const { eps, no } = result.orbitals[spin];
+        return `Orbital ${orbital + 1}${spinName(spin, result.restricted)} · ${orbitalName(orbital, no)} · ${fixed(eps[orbital], 4)} Eh`;
+    }
+
+    // Buttons for the pairs of natural orbitals of a state, and its density change
+    function drawPairs() {
+        const { state } = shown;
+        const pairs = result.excited.pairs[state].filter((p, k) => k === 0 || (k < PAIRS.most && p.weight > PAIRS.weight));
+        const chip = (label, title, what, on) => {
+            const button = el('button', { type: 'button', className: 'qc-chip', title }, label);
+            button.setAttribute('aria-pressed', on);
+            button.addEventListener('click', () => show({ state, ...what }));
+            return button;
+        };
+        $('pairs').replaceChildren(
+            ...pairs.map(({ spin, weight }, pair) => chip(`Pair ${pair + 1}${spinName(spin, result.restricted)}: ${percent(weight)}`,
+                'Natural transition orbitals: the electron leaves the hole and enters the other', { pair }, shown.pair === pair)),
+            chip('Density change', 'Where electrons go (gold) and where they come from (blue)', { change: true }, Boolean(shown.change)),
+        );
+    }
+
+    // ------------------------------------------------------------ controls
+
+    function setIsovalue(value) {
+        $('isovalue').value = Math.log10(value);
+        $('isovalue-value').textContent = value.toFixed(value < 0.0095 ? 4 : 3);
+    }
+    $('isovalue').addEventListener('input', () => {
+        const value = 10 ** Number($('isovalue').value);
+        setIsovalue(value);
+        if (!shown || shown.mode !== undefined) return;
+        isovalues[kindOf(shown)] = value;
+        viewer.setIsovalue(value);
+    });
+
+    function setSwing(changes) {
+        Object.assign(swing, changes);
+        viewer.setSwing(swing);
+        $('play').textContent = swing.playing ? 'Stop' : 'Play';
+        $('arrows').setAttribute('aria-pressed', swing.arrows);
+        $('amplitude').value = swing.amplitude;
+    }
+    $('play').addEventListener('click', () => setSwing({ playing: !swing.playing }));
+    $('arrows').addEventListener('click', () => setSwing({ arrows: !swing.arrows }));
+    $('amplitude').addEventListener('input', () => setSwing({ amplitude: Number($('amplitude').value) }));
+    // Without motion, arrows tell how the atoms move
+    setSwing(stillness.matches ? { playing: false, arrows: true } : {});
+
+    $('labels').addEventListener('click', () => {
+        const on = $('labels').getAttribute('aria-pressed') !== 'true';
+        $('labels').setAttribute('aria-pressed', on);
+        viewer.setLabels(on);
+    });
+    for (const [id, density] of [['density', 'total'], ['spin-density', 'spin'], ['potential', 'potential']]) {
+        $(id).dataset.key = keyOf({ density });
+        $(id).addEventListener('click', () => result && show({ density }));
+    }
+
+    return {
+        show,
+        highlight: viewer.highlight,
+        setMolecule: viewer.setMolecule,
+
+        // The worker has the orbitals of a new result
+        setResult(value) {
+            result = value;
+            $('spin-density').hidden = result.restricted;
+        },
+
+        // Forget the result: its orbitals are gone. If the worker is too, it will not answer.
+        clear({ stopped = false } = {}) {
+            if (shown?.mode !== undefined) viewer.vibrate(null);
+            result = null;
+            shown = null;
+            latest++;
+            next = null;
+            if (stopped) waiting = false;
+            clearFields();
+            describe();
+        },
+
+        receive({ id, fields, potential }) {
+            waiting = false;
+            if (id === latest) {
+                const range = viewer.setFields(fields, isovalues[kindOf(shown)], potential);
+                $('scale').hidden = !range;
+                range?.forEach((v, k) => { $('scale').querySelectorAll('span')[k].textContent = `${signed(v * KJ, 0)}${k ? ' kJ/mol' : ''}`; });
+                $('halves').hidden = fields.length < 2;
+            }
+            if (next) send();
+        },
+    };
+}

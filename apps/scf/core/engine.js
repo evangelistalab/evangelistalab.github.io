@@ -1,0 +1,249 @@
+// The heavy work of a calculation: integrals, Coulomb and exchange matrices, and
+// the exchange–correlation potential. An Engine does one part of each, so the work
+// can be split among several workers (pool.js); with a single part it does
+// everything. Matrices are n × n, orbitals { O, no } have coefficients O (n × no).
+//
+// Three-center integrals are computed pair by pair of groups of functions, and
+// each engine owns some pairs. After fitting, each keeps instead a slice of the
+// fitting functions Q for all pairs, so that J and K are sums over engines.
+//
+// engine-response.js and engine-derivatives.js add what follows an SCF calculation.
+
+import { loadMolecule, makeBasis, makeFitting } from './basis.js';
+import { METHODS } from './functionals.js';
+import { evaluateBlock, makeGrid, reach } from './grid.js';
+import { alloc64, f64, kernels, put64, read, scoped, zeros64 } from './native.js';
+import { balance, cut, slice } from './share.js';
+
+const MAX_GRID_MEMORY = 1.6e9;          // bytes for basis functions kept on the grid, in all parts
+
+// L of the metric (P|Q) = L Lᵀ of the loaded molecule
+export function metricFactor(naux) {
+    return scoped(() => {
+        const M = alloc64(naux * naux);
+        kernels.metric(M);
+        if (!kernels.cholesky(naux, M)) throw new Error('The fitting metric is singular. Are two atoms on top of each other?');
+        return read(M, naux * naux);
+    });
+}
+
+// Rows of a matrix with no columns for the functions of a block, for the kernels
+export function rowsOf({ O, no }, index) {
+    const out = new Float64Array(index.length * no);
+    for (let i = 0; i < index.length; i++) out.set(O.subarray(index[i] * no, (index[i] + 1) * no), i * no);
+    return put64(out);
+}
+
+export class Engine {
+    constructor(part = 0, parts = 1) {
+        this.part = part;
+        this.parts = parts;
+    }
+
+    // Returns this part of S, T, V and the dipole x, y, z, each n × n with only
+    // the blocks of its pairs filled, on one side of the diagonal
+    setup({ atoms, set, fitting }) {
+        this.atoms = atoms;
+        this.basis = makeBasis(atoms, set);
+        this.aux = makeFitting(atoms, fitting);
+        this.grid = null;
+        this.gga = 0;
+        this.components = 1;
+        this.responseGrids = {};
+        this.responseMemory = null;
+        const { groups, n } = this.basis;
+        loadMolecule(atoms, this.basis, this.aux, set);
+        const all = groups.flatMap((_, a) => groups.slice(0, a + 1).map((__, b) => [a, b]));
+        const owner = balance(all.map(([a, b]) => {
+            const L = groups[a].l + groups[b].l;
+            return 1 + kernels.countPrimitives(a, b) * (L + 2) * (L + 3) * (L + 4);
+        }), this.parts);
+        this.pairs = all.filter((_, k) => owner[k] === this.part);
+        const [first, last] = slice(this.aux.n, this.part, this.parts);
+        this.nq = last - first;
+        this.B = alloc64(n * (n + 1) / 2 * this.nq);
+        return this.blocks(6, kernels.oneElectron);
+    }
+
+    // Matrices from kernel(a, b, out), which gives their blocks for a pair of groups
+    blocks(count, kernel) {
+        const { groups, n } = this.basis;
+        const out = new Float64Array(count * n * n);
+        scoped(() => {
+            const block = alloc64(count * Math.max(...groups.map(g => g.size)) ** 2);
+            for (const [a, b] of this.pairs) {
+                const [A, B] = [groups[a], groups[b]];
+                kernel(a, b, block);
+                const values = f64(block, count * A.size * B.size);
+                for (let k = 0, at = 0; k < count; k++) {
+                    for (let i = 0; i < A.size; i++, at += B.size) {
+                        out.set(values.subarray(at, at + B.size), (k * n + A.start + i) * n + B.start);
+                    }
+                }
+            }
+        });
+        return out;
+    }
+
+    // This part of the repulsion from Gaussian charges: atom, exponent, charge, ...
+    screening({ charges }) {
+        return scoped(() => {
+            const list = put64(charges);
+            return this.blocks(1, (a, b, out) => kernels.screening(a, b, charges.length / 3, list, out));
+        });
+    }
+
+    // Three-center integrals (P|μν) of this part's pairs, a row per product μ ≥ ν
+    integrals(_, progress) {
+        const { groups } = this.basis;
+        const naux = this.aux.n;
+        const rows = [];
+        const start = this.pairs.map(([a, b]) => {
+            const first = rows.length;
+            for (let i = 0; i < groups[a].size; i++) {
+                for (let j = 0; j < (a === b ? i + 1 : groups[b].size); j++) {
+                    const mu = groups[a].start + i;
+                    rows.push(mu * (mu + 1) / 2 + groups[b].start + j);
+                }
+            }
+            return first;
+        });
+        this.mark = kernels.mark();
+        this.rows = rows;
+        this.raw = alloc64(rows.length * naux);
+        this.pairs.forEach(([a, b], k) => {
+            const at = this.raw + 8 * start[k] * naux;
+            if (a !== b) {
+                kernels.threeCenter(a, b, at);
+            } else {
+                scoped(() => {
+                    const s = groups[a].size;
+                    const block = alloc64(s * s * naux);
+                    kernels.threeCenter(a, a, block);
+                    const from = f64(block, s * s * naux);
+                    const to = f64(at, s * (s + 1) / 2 * naux);
+                    for (let i = 0, r = 0; i < s; r += ++i) to.set(from.subarray(i * s * naux, (i * s + i + 1) * naux), r * naux);
+                });
+            }
+            if (k % 16 === 0) progress?.(k / this.pairs.length);
+        });
+    }
+
+    // Turn them into B = L⁻¹ (P|μν), and cut them into a piece for every engine
+    fit({ L }) {
+        const naux = this.aux.n;
+        const nr = this.rows.length;
+        scoped(() => kernels.forward(nr, naux, put64(L), this.raw));
+        const pieces = cut(f64(this.raw, nr * naux), naux, this.parts);
+        kernels.release(this.mark);
+        return { rows: Int32Array.from(this.rows), pieces };
+    }
+
+    // Collect this engine's slice of B from the pieces of all of them
+    collect(parts) {
+        const { nq } = this;
+        const n = this.basis.n;
+        const B = f64(this.B, n * (n + 1) / 2 * nq);
+        for (const { rows, piece } of parts) {
+            for (let r = 0; r < rows.length; r++) B.set(piece.subarray(r * nq, (r + 1) * nq), rows[r] * nq);
+        }
+    }
+
+    // Contributions to J (packed) of the density D, from packDensity, and to K of each
+    // O Oᵀ. In single precision, K takes half the time.
+    coulombExchange({ D, Os, single = false }) {
+        const { n } = this.basis;
+        const { nq } = this;
+        const np = n * (n + 1) / 2;
+        const J = scoped(() => {
+            const [d, j] = [this.fittedDensity(D), zeros64(np)];
+            kernels.gemv(np, nq, this.B, d, j);
+            return read(j, np);
+        });
+        const Ks = Os.map(({ O, no }) => scoped(() => {
+            const K = zeros64(n * n);
+            if (no) kernels.exchange(single ? 1 : 0, n, no, nq, this.B, put64(O), K);
+            return read(K, n * n);
+        }));
+        return { J, Ks };
+    }
+
+    // This part of d^Q = Σ B_μν^Q D_μν, in kernel memory
+    fittedDensity(D) {
+        const d = zeros64(this.nq);
+        scoped(() => kernels.gemvt(D.length, this.nq, this.B, put64(D), d));
+        return d;
+    }
+
+    // Returns the number of points in this part
+    makeGrid({ method, level }) {
+        this.method = METHODS[method];
+        this.gga = this.method.gga ? 1 : 0;
+        this.components = this.gga ? 4 : 1;             // the density, and its gradient
+        const { grid, total } = this.blocksOf(level);
+        this.grid = grid;
+        this.responseGrids[level] = grid;
+        return total;
+    }
+
+    // The blocks of this part of a grid, with the functions that reach them, and the
+    // number of points
+    blocksOf(level) {
+        const { blocks, total } = makeGrid(this.atoms, level, this.part, this.parts);
+        const grid = blocks.map(block => ({ ...block, ...reach(this.atoms, this.basis, block.range) })).filter(b => b.index.length);
+        let memory = 0;
+        for (const block of grid) {
+            memory += 8 * block.n * block.index.length * this.components;
+            // Beyond this, evaluate the functions whenever they are needed
+            if (memory < MAX_GRID_MEMORY / this.parts) block.phi = evaluateBlock(block, this.gga);
+        }
+        return { grid, total };
+    }
+
+    // use(block, phi) for every block of a grid, with the functions in kernel memory and
+    // derivatives of them beyond those that the functional needs
+    eachBlock(use, { more = 0, grid = this.grid } = {}) {
+        for (const block of grid ?? []) {
+            scoped(() => use(block, (more === 0 && block.phi) || evaluateBlock(block, this.gga + more)));
+        }
+    }
+
+    // Densities rho of the orbitals of each spin on a block, from their rows o[spin],
+    // the weighted derivatives f of the energy with respect to ρ and ∇ρ (both spins ×
+    // components × points, in kernel memory), and the energy and number of electrons
+    potentialOnBlock(block, phi, o, Os) {
+        const { n: np, index } = block;
+        const size = np * this.components;
+        const [rho, f] = [alloc64(Os.length * size), alloc64(Os.length * size)];
+        const sums = zeros64(2);
+        Os.forEach(({ no }, s) => kernels.density(index.length, np, no, o[s], phi, this.gga, rho + 8 * s * size));
+        kernels.functional(np, put64(this.method.terms), this.gga, Os.length, block.w, rho, f, sums);
+        const [energy, electrons] = read(sums, 2);
+        return { rho, f, size, energy, electrons };
+    }
+
+    // Exchange–correlation energy, electrons, and half of a potential matrix for each
+    // spin, to add to its transpose, from one set of orbitals (restricted) or two
+    exchangeCorrelation({ Os, single = false }) {
+        const { n } = this.basis;
+        const Vs = Os.map(() => new Float64Array(n * n));
+        let [energy, electrons] = [0, 0];
+        this.eachBlock((block, phi) => {
+            const { index, n: np } = block;
+            const nf = index.length;
+            const xc = this.potentialOnBlock(block, phi, Os.map(orbitals => rowsOf(orbitals, index)), Os);
+            energy += xc.energy;
+            electrons += xc.electrons;
+            Vs.forEach((V, s) => {
+                const v = zeros64(nf * nf);
+                kernels.potentialMatrix(single ? 1 : 0, nf, np, phi, this.gga, xc.f + 8 * s * xc.size, v);
+                const from = f64(v, nf * nf);
+                for (let i = 0, at = 0; i < nf; i++) {
+                    const row = index[i] * n;
+                    for (let j = 0; j < nf; j++, at++) V[row + index[j]] += from[at];
+                }
+            });
+        });
+        return { energy, electrons, Vs };
+    }
+}
