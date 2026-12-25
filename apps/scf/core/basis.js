@@ -28,7 +28,7 @@ export async function loadElements(name, atoms) {
 }
 
 // Atoms with atomic number Z, and charge less the core electrons of a core potential;
-// from coordinates in Å to bohr
+// from coordinates in Å to bohr. One that is a ghost only has its functions and grid points.
 export const makeAtoms = (atoms, set) => atoms.map(({ symbol, x, y, z }) => {
     const Z = ELEMENTS.indexOf(symbol) + 1;
     return { symbol, Z, charge: Z - (set[symbol].ecp?.core ?? 0), x: x / BOHR, y: y / BOHR, z: z / BOHR };
@@ -98,7 +98,10 @@ export function makeFitting(atoms, set) {
     return { n, fits, values, first };
 }
 
-// Copy a molecule to the kernels, which work on it from then on
+export const makeGhost = atom => ({ ...atom, charge: 0, ghost: true });
+
+// Copy a molecule to the kernels, which work on it from then on. Returns what to give to
+// setMolecule to go back to it.
 export function loadMolecule(atoms, basis, aux, set) {
     const ints = [];
     const data = [];
@@ -106,9 +109,11 @@ export function loadMolecule(atoms, basis, aux, set) {
         ints.push(g.atom, g.l, g.exps.length, g.coefs.length, g.start, data.length, data.length + g.exps.length, 0);
         data.push(...g.exps, ...g.coefs.flat());
     }
-    const local = atoms.flatMap((a, A) => (set[a.symbol].ecp?.local ?? []).flatMap(([e, c]) => [A, e, c]));
-    kernels.setMolecule(
+    const local = atoms.flatMap((a, A) => ((!a.ghost && set[a.symbol].ecp?.local) || []).flatMap(([e, c]) => [A, e, c]));
+    const molecule = [
         atoms.length, put64(atoms.flatMap(a => [a.x, a.y, a.z, a.charge])), put32(ints), put64(data),
         aux.n, aux.fits.length / 4, put32(aux.fits), put64(aux.values), put32(aux.first), local.length / 3, put64(local),
-    );
+    ];
+    kernels.setMolecule(...molecule);
+    return molecule;
 }

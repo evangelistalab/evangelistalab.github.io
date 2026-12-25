@@ -25,15 +25,18 @@ export function findBonds(atoms) {
     return bonds;
 }
 
-// The molecules among some atoms: lists of those held together by bonds
-export function findMolecules(atoms) {
+// The molecules among some atoms: lists of the numbers of those held together by bonds
+export function findFragments(atoms) {
     const label = atoms.map((_, i) => i);
     for (const [i, j] of findBonds(atoms)) {
         const [from, to] = [label[j], label[i]];
         label.forEach((l, k) => { if (l === from) label[k] = to; });
     }
-    return [...new Set(label)].map(l => atoms.filter((_, k) => label[k] === l));
+    return [...new Set(label)].map(l => label.flatMap((own, k) => (own === l ? [k] : [])));
 }
+
+// The same as lists of atoms
+export const findMolecules = atoms => findFragments(atoms).map(some => some.map(i => atoms[i]));
 
 // Angles between bonds [i, j, k, degrees] at the atom j
 export function findAngles(atoms, bonds) {

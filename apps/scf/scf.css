@@ -954,6 +954,11 @@ button.qc-row[aria-pressed="true"] {
     color: var(--navy);
 }
 
+#qc-parts input {
+    width: 72px;
+    padding: 1px 4px;
+}
+
 .qc-points:hover,
 .qc-points:focus {
     background: var(--picked);

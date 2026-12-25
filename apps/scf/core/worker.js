@@ -3,6 +3,7 @@
 // calculation by terminating the worker, which also ends its helpers.
 
 import { Clock, addTimes } from './clock.js';
+import { interactionEnergy } from './counterpoise.js';
 import { axialTensors } from './dichroism.js';
 import { excitedStates } from './excited.js';
 import { evaluateField, fieldsOf } from './fields.js';
@@ -13,6 +14,7 @@ import { magneticProperties } from './magnetic.js';
 import { describe } from './native.js';
 import { optimizeGeometry } from './optimize.js';
 import { reactionPath } from './path.js';
+import { checkParts, findParts } from './parts.js';
 import { memoryOfAll } from './pool.js';
 import { potentialGrid } from './potential.js';
 import { principal, properties } from './properties.js';
@@ -32,16 +34,16 @@ const keyOf = ({ charge, multiplicity, method, dispersion, solvent, basis, grid,
 
 // input: as in runSCF, with optimize, to move the atoms unless the forces vanish
 // already, or transition, to move them to a transition state unless they are at one, uphill
-// along a direction or null; vibrations, raman, magnetic and path, true or false; and excited, null
-// or the options of excitedStates. path needs transition, and that and raman
+// along a direction or null; vibrations, raman, magnetic and path, true or false; excited, null
+// or the options of excitedStates; and interaction, null or { chosen } for findParts. path needs transition, and that and raman
 // need vibrations. Goes on
 // from the last result if it is for the same molecule and method. Returns the result of runSCF
 // with its atoms, properties and largest force, and, now or from before, optimization,
-// vibrations, excited, magnetic and path; the last four are { error } if they failed. With a
+// vibrations, excited, magnetic, interaction and path; the last five are { error } if they failed. With a
 // solvent also solvation, the energy it wins, or { error }.
 async function calculate(input, report) {
     const response = Boolean(input.vibrations || input.excited || input.magnetic);
-    const more = input.optimize || response;
+    const more = input.optimize || input.interaction || response;
     const before = more && last?.result.converged && last.key === keyOf(input, input.atoms) ? last : null;
     let { result, natural, tight } = before ?? { result: null, natural: null, tight: false };
     last = null;
@@ -83,6 +85,11 @@ async function calculate(input, report) {
             clock.lap(name);
             addTimes(result.time, clock.time);
         }
+    };
+    // After other molecules, bring the kernels back to this one
+    const goBack = async () => {
+        const { calc } = await runSCF({ ...input, atoms: result.atoms }, () => {}, { ...(tight ? TIGHT : {}), start: result.calc.orbitals });
+        result.calc = calc;
     };
     if (!result.properties) {
         report('stage', 'Properties');
@@ -132,11 +139,20 @@ async function calculate(input, report) {
         result.excited = { ...excited, tamm: input.excited.tamm, edge: input.excited.edge, pairs: pairs?.map(some => some.map(({ spin, weight }) => ({ spin, weight }))) };
     }
     if (input.magnetic) result.magnetic = !ready ? unready : await attempt('magnetic', calc => magneticProperties(calc, report));
+    if (input.interaction) {
+        result.interaction = !ready ? unready : await attempt('interaction', async () => {
+            const parts = findParts(result, input.charge, input.interaction.chosen);
+            checkParts(result.atoms, parts, input.charge);
+            try {
+                return await interactionEnergy(input, result, parts, report);
+            } finally {
+                await goBack();
+            }
+        });
+    }
     if (input.path) {
         result.path = await attempt('path', () => reactionPath(input, result, report));
-        // The kernels are at the end of the path: bring them back
-        const { calc } = await runSCF({ ...input, atoms: result.atoms }, () => {}, { ...TIGHT, start: result.calc.orbitals });
-        result.calc = calc;
+        await goBack();
     }
     return { key: keyOf(input, result.atoms), tight, result, natural };
 }

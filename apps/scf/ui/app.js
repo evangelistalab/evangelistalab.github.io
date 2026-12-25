@@ -12,7 +12,9 @@ import { countFunctions, loadSet, missingFrom } from '../core/basis.js';
 import { BASES, ELEMENTS } from '../core/elements.js';
 import { METHODS } from '../core/functionals.js';
 import { buildOfKernels } from '../core/native.js';
+import { checkParts } from '../core/parts.js';
 import { SOLVENTS } from '../core/solvents.js';
+import { findFragments } from '../core/structure.js';
 import { KJ } from '../core/units.js';
 
 const DECIMALS = 5;             // of optimized geometries
@@ -26,6 +28,7 @@ const TASKS = {
     transition: { transition: true, vibrations: true },
     path: { transition: true, vibrations: true, path: true },
     excited: { excited: true, warning: 'Excitation energies change with the geometry, so these may not be the ones of the molecule at equilibrium.' },
+    interaction: { interaction: true },
     magnetic: { magnetic: true, warning: 'Magnetic fields at the nuclei are sensitive to bond lengths, so these may not be the values of the molecule at equilibrium.' },
     raman: { vibrations: true, raman: true, warning: 'Frequencies and Raman intensities are only meaningful at a stationary point.' },
     vibrations: { vibrations: true, warning: 'Frequencies and thermochemistry are only meaningful at a stationary point.' },
@@ -44,6 +47,7 @@ let history = [];               // SCF iterations at the latest geometry
 let steps = [];                 // steps of the latest geometry optimization
 let optimizing = false;         // is it taking steps?
 let passed = [];                // points of the latest reaction path
+let chosen = null;              // charge and multiplicity of each molecule, if not found by the program
 let original = null;            // geometry text before the program changed it, to go back
 
 const counts = { valence: 10, edge: 30 };       // of excited states: X-rays need more, with some for each atom
@@ -90,6 +94,7 @@ function readInput(options = {}) {
         optimize: Boolean(options.optimize), transition: Boolean(options.transition), along: options.along ?? null, path: Boolean(options.path),
         vibrations: Boolean(options.vibrations), raman: Boolean(options.raman), magnetic: Boolean(options.magnetic),
         excited: options.excited ? { count, spins: $('spins').value, tamm: $('theory').value === 'tamm', edge: $('edge').value || null } : null,
+        interaction: options.interaction ? { chosen } : null,
     };
 }
 
@@ -106,6 +111,7 @@ function isCurrent() {
 
 // Tell what is known about the geometry, and if the results are of something else
 function compare() {
+    offerInteraction();
     if (isRunning()) return;
     const current = isCurrent();
     showPoint(describePoint(current ? result : null, input));
@@ -302,11 +308,11 @@ function finish() {
 
 // What the last calculation did, and if something went wrong
 function summarize(moved) {
-    const { converged, history: iterations, optimization, vibrations, excited, magnetic, path } = result;
+    const { converged, history: iterations, optimization, vibrations, excited, magnetic, interaction, path } = result;
     if (!converged) return [`Not converged after ${iterations.length} iterations. The numbers below are not reliable.`, true];
     if (moved && !optimization.converged) return [`The forces do not vanish yet after ${steps.length} steps. Optimize again to go on from here.`, true];
     const error = (input.vibrations && vibrations.error) || (input.raman && vibrations.raman?.error) || (input.excited && excited.error)
-        || (input.magnetic && magnetic.error) || (input.path && path.error);
+        || (input.magnetic && magnetic.error) || (input.interaction && interaction.error) || (input.path && path.error);
     if (error) return [error, true];
     const done = [
         ...(moved ? [`${input.transition ? 'found the transition state' : 'optimized the geometry'} in ${plural(steps.length, 'step')}`] : []),
@@ -314,6 +320,7 @@ function summarize(moved) {
         ...(input.vibrations && !input.transition ? [`computed ${plural(vibrations.modes.length, 'vibration')}${input.raman ? ' and their Raman intensities' : ''}`] : []),
         ...(input.excited ? [`found ${plural(excited.states.length, 'excited state')}`] : []),
         ...(input.magnetic ? [magnetic.g ? 'computed the g-tensor' : 'computed the magnetic shieldings'] : []),
+        ...(input.interaction ? ['computed the interaction energy'] : []),
     ];
     const text = done.join(' and ') || (input.optimize ? 'the forces vanish already'
         : input.transition ? 'this geometry is a transition state' : `converged in ${plural(iterations.length, 'iteration')}`);
@@ -332,16 +339,17 @@ function load(example) {
     $('geometry').value = example.xyz;
     $('charge').value = example.charge ?? 0;
     $('multiplicity').value = example.multiplicity ?? 1;
+    chosen = null;
     updateControls();
     start('energy', { resetView: true });
 }
 
-// A new setting repeats what runs now, or else the energy and any excited states or
-// magnetic properties of the last calculation. It never moves the atoms.
+// A new setting repeats what runs now, or else the energy and any excited states,
+// magnetic properties or interaction energy of the last calculation. It never moves the atoms.
 function restart() {
     updateControls();
     if (isRunning()) start(task, { open: opens, optimize: input.optimize });
-    else start(['excited', 'magnetic'].includes(task) ? task : 'energy');
+    else start(['excited', 'magnetic', 'interaction'].includes(task) ? task : 'energy');
 }
 
 // Show the controls that matter for the method
@@ -354,6 +362,7 @@ function updateControls() {
     $('dispersion').disabled = !d3;
     $('dispersion').value = d3 ? correction : 'own';
     updateEdges();
+    offerInteraction();
     methodMenu.show();
     basisMenu.show();
     loadSets([$('basis').value]);
@@ -364,6 +373,18 @@ function updateControls() {
     button.title = closed ? 'Magnetic shielding of the nuclei and chemical shifts at this geometry' : 'Coupling of the unpaired electrons to magnetic fields and nuclei at this geometry';
     const [full, tamm] = $('theory').options;
     [full.textContent, tamm.textContent] = dft ? ['Full TDDFT', 'Tamm–Dancoff (TDA)'] : ['Full TDHF', 'CIS'];
+}
+
+// Offer the interaction energy if there is more than one molecule
+function offerInteraction() {
+    let several = false;
+    try {
+        several = findFragments(parseGeometry($('geometry').value)).length > 1;
+    } catch {
+        // the next calculation tells what is wrong
+    }
+    for (const button of all('[data-task="interaction"]')) button.hidden = !several;
+    $('one-molecule').hidden = several;
 }
 
 // Offer the 1s electrons of the elements in the geometry
@@ -443,6 +464,17 @@ for (const id of ['charge', 'multiplicity']) {
 for (const button of all('[data-task]')) {
     button.addEventListener('click', () => press(button));
 }
+$('again').addEventListener('click', () => {
+    const parts = results.readParts();
+    try {
+        checkParts(molecule, parts, input.charge);
+    } catch (err) {
+        $('parts-error').textContent = err.message;
+        return;
+    }
+    chosen = parts;
+    start('interaction', { open: 'interaction' });
+});
 $('stop').addEventListener('click', () => {
     stopWorker();
     fail('Stopped.');

@@ -84,15 +84,22 @@ def continuum(mf, name, fitted):
     return mf.PCM(cavity)
 
 
-# With a fourth word in the key, in this solvent
-def converged(key, grid=5, geometry=None, field=None, start=None, gradient=1e-8, fitted=True):
+# With a fourth word in the key, in this solvent; with a part [atoms, charge, multiplicity], for only
+# that, with the functions of all atoms if inside
+def converged(key, part=None, inside=False, grid=5, geometry=None, field=None, start=None, gradient=1e-8, fitted=True):
     from pyscf import dft, gto, scf
     name, basis, method, *solvent = key.split()
     solvent = [word for word in solvent if word in SOLVENTS]
     molecule = MOLECULES[name]
     basis, ecp = in_format(basis_set(basis, name))
-    mol = gto.M(atom=molecule['atoms'], charge=molecule.get('charge', 0), spin=molecule.get('multiplicity', 1) - 1,
-                basis=basis, ecp=ecp, verbose=0)
+    atoms, charge, multiplicity = [a.split() for a in molecule['atoms'].split(';')], molecule.get('charge', 0), molecule.get('multiplicity', 1)
+    fitting = in_format(basis_set(FITTING, name))[0]
+    if part:
+        mine, charge, multiplicity = part
+        atoms = [[a[0] if i in mine else f'ghost-{a[0]}', *a[1:]] for i, a in enumerate(atoms) if inside or i in mine]
+        for functions in (basis, fitting):
+            functions.update({f'ghost-{e}': functions[e] for e in list(functions)})
+    mol = gto.M(atom='; '.join(map(' '.join, atoms)), charge=charge, spin=multiplicity - 1, basis=basis, ecp=ecp, verbose=0)
     if geometry is not None:
         mol.set_geom_(geometry, unit='Bohr')
     if method == 'hf':
@@ -102,7 +109,14 @@ def converged(key, grid=5, geometry=None, field=None, start=None, gradient=1e-8,
         mf.xc = FUNCTIONALS[method]
         mf.grids.level = grid
         mf.nlcgrids.level = 1         # enough for 2e-7 Eh
-    mf = mf.density_fit(auxbasis=in_format(basis_set(FITTING, name))[0])
+        if inside:                    # PySCF has worse grids for atoms without a charge
+            all_atoms = gto.M(atom=molecule['atoms'], charge=charge, spin=None, basis=basis, ecp=ecp, verbose=0)
+            for own in (mf.grids, mf.nlcgrids):
+                same = type(own)(all_atoms)
+                same.level, same.prune = own.level, own.prune
+                same.build()
+                own.coords, own.weights = same.coords, same.weights
+    mf = mf.density_fit(auxbasis=fitting)
     if method != 'hf' and mf._numint.rsh_coeff(mf.xc)[0]:
         use_same_fit(mf)
     if solvent:
@@ -142,6 +156,13 @@ def energy(key):
         's2': mf.spin_square()[0] if mf.mol.spin else None,
         'orbitals': (mf.mo_energy[0] if mf.mol.spin else mf.mo_energy)[:mf.mol.nelec[0] + 1],
     }
+
+
+# Energies of all molecules together, and of each on its own and with the functions of all
+def interaction(key):
+    parts = MOLECULES[key.split()[0]]['parts']
+    alone, inside = [[converged(key, part, all_functions).e_tot for part in parts] for all_functions in (False, True)]
+    return {'parts': parts, 'energy': converged(key).e_tot, 'alone': alone, 'inside': inside}
 
 
 # PySCF does not have the derivatives of basis functions with l = 6, nor those with the fit of
@@ -757,6 +778,8 @@ CASES = {
     axial: ['h2o def2-svp hf', 'h2o def2-svp b3lyp', 'h2o def2-svp r2scan', 'h2o+ def2-svp hf', 'hi def2-svp hf', 'h2o2 def2-svp cam-b3lyp'],
     reaction: ['hcn-ts def2-svp hf', 'h3-ts def2-svp hf'],
     solvent: ['h2o def2-svp hf water', 'h2o+ def2-svp hf water', 'hi def2-svp hf toluene', 'h2o def2-svp b3lyp water', 'ch2o def2-svp cam-b3lyp chloroform'],
+    interaction: ['h2o-dimer def2-svp hf', 'h2o-dimer def2-svp b3lyp', 'h2o-dimer def2-svp wb97x-v', 'cl-h2o def2-svpd pbe', 'o2-h2o def2-svp b3lyp',
+                  'hi-h2o def2-svp hf', 'ch4-dimer cc-pvtz hf'],
     gshift: ['no2 def2-svp hf', 'no2 def2-svp pbe0', 'h2o+ def2-svp b3lyp', 'cn def2-svp pbe', 'o2 def2-svp hf', 'h2o+ def2-svp cam-b3lyp'],
 }
 

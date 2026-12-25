@@ -47,7 +47,7 @@ const panels = edges => edges.slice(1).flatMap((b, k) => {
 function project(atoms, basis, set, order, use, { moments = false } = {}) {
     atoms.forEach((C, c) => {
         const potentials = set[C.symbol].ecp?.semilocal;
-        if (!potentials) return;
+        if (!potentials || C.ghost) return;
         const smallest = Math.min(...potentials.flatMap(([, terms]) => terms.map(([e]) => e)));
         const range = Math.sqrt(36 / smallest);
         // Radii: dense near C and around the distance to each neighbor

@@ -8,7 +8,7 @@ import { METHODS } from '../core/functionals.js';
 import { ISOTOPES } from '../core/isotopes.js';
 import { REFERENCES } from '../core/references.js';
 import { averaged, chemicalShift, hyperfineLines, rotors, signals } from '../core/spectra.js';
-import { findAngles, findBonds, findDihedrals, findMolecules, isChiral, massOf, momentsOfInertia, rotationalConstants, symmetryNumber } from '../core/structure.js';
+import { findAngles, findBonds, findDihedrals, findFragments, findMolecules, isChiral, massOf, momentsOfInertia, rotationalConstants, symmetryNumber } from '../core/structure.js';
 import { EV, G_ELECTRON, KJ, ROTATORY } from '../core/units.js';
 import { between, norm } from '../core/vectors.js';
 import { crossSection, rateConstant, thermochemistry, zeroPointEnergy } from '../core/vibrations.js';
@@ -21,7 +21,7 @@ const FINGERPRINT = [600, 1800]; // cm⁻¹, where most vibrations are of many a
 const PARTS = {
     guess: 'starting guess', integrals: 'integrals', grid: 'grid', jk: 'Coulomb and exchange', xc: 'exchange–correlation', nonlocal: 'nonlocal correlation', solvent: 'solvent',
     algebra: 'linear algebra', stability: 'test of the solution', gradient: 'forces', hessian: 'second derivatives', excited: 'excited states', properties: 'properties', magnetic: 'magnetic properties',
-    raman: 'Raman scattering', path: 'reaction path',
+    raman: 'Raman scattering', interaction: 'interaction energy', path: 'reaction path',
 };
 
 // How much exact exchange there is, at short and at long distances if that differs
@@ -68,7 +68,7 @@ export function createResults({ show, getPoint, highlight }) {
     function fillTable(id, rows, whenEmpty) {
         if (!rows.length && whenEmpty) rows = [[whenEmpty, '']];
         $(id).replaceChildren(...rows.map(([label, values, { strong = false, atoms: some } = {}]) => {
-            const tr = el('tr', { className: strong ? 'qc-total' : '' }, el('th', { scope: 'row' }, label), ...[values].flat().map(v => el('td', {}, String(v))));
+            const tr = el('tr', { className: strong ? 'qc-total' : '' }, el('th', { scope: 'row' }, label), ...[values].flat().map(v => el('td', {}, v instanceof Node ? v : String(v))));
             if (some) {
                 tr.classList.add('qc-points');
                 tr.tabIndex = 0;
@@ -398,6 +398,23 @@ export function createResults({ show, getPoint, highlight }) {
     }
     for (const id of ['temperature', 'pressure', 'symmetry']) $(id).addEventListener('input', showThermochemistry);
 
+    // ------------------------------------------------------------ interaction
+
+    function showInteraction() {
+        const { parts, energy, uncorrected, dispersion } = result.interaction;
+        const kj = x => fixed(x * KJ, 2);
+        fillTable('interactions', [
+            ['Interaction energy', kj(energy), { strong: true }],
+            ['Without the counterpoise correction', kj(uncorrected)],
+            ['Basis set superposition error', kj(uncorrected - energy)],
+            ...(dispersion === null ? [] : [['Part of the dispersion correction', kj(dispersion)]]),
+        ]);
+        const box = (value, k, label, more) => el('input', { type: 'number', step: 1, value, ariaLabel: `${label} of molecule ${k + 1}`, ...more });
+        fillTable('parts', parts.map((p, k) => [`${k + 1}: ${formulaOf(p.atoms.map(i => atoms[i]))}`,
+            [box(p.charge, k, 'Charge'), box(p.multiplicity, k, 'Multiplicity', { min: 1 }), kj(p.alone - p.inside)], { atoms: p.atoms }]));
+        $('parts-error').textContent = '';
+    }
+
     // ------------------------------------------------------------ reaction path
 
     // While the program goes along a path: [{ side, s, energy, atoms }], from the top on
@@ -489,7 +506,7 @@ export function createResults({ show, getPoint, highlight }) {
     const largestOf = values => values.reduce((m, v, k) => (Math.abs(v) > Math.abs(values[m]) + 1e-6 ? k : m), 0);
 
     function showSummary() {
-        const { energy, properties, vibrations, excited, magnetic } = result;
+        const { energy, properties, vibrations, excited, magnetic, interaction } = result;
         const { gap } = frontier();
         const { charges: { hirshfeld }, dipole, s2, nuclei } = properties;
         const tiles = [
@@ -530,6 +547,9 @@ export function createResults({ show, getPoint, highlight }) {
         } else if (atoms.length > 1) {
             tiles.push(['vibrations', 'Vibrations', 'Not computed']);
         }
+        if (findFragments(atoms).length > 1) {
+            tiles.push(['interaction', 'Interaction energy', interaction?.parts ? `${fixed(interaction.energy * KJ, 1)} kJ/mol` : 'Not computed']);
+        }
         tiles.push(['convergence', 'SCF', result.converged ? plural(result.history.length, 'iteration') : 'Not converged']);
         $('tiles').replaceChildren(...tiles.map(([tab, label, value]) => {
             const button = el('button', { type: 'button', className: 'qc-tile' }, label, el('strong', {}, value));
@@ -567,7 +587,7 @@ export function createResults({ show, getPoint, highlight }) {
 
     // Parts of the page that need some results, or that offer to compute them
     function updateNeeds() {
-        for (const name of ['vibrations', 'excited', 'magnetic', 'path']) {
+        for (const name of ['vibrations', 'excited', 'magnetic', 'interaction', 'path']) {
             const value = result?.[name];
             for (const node of all(`[data-with="${name}"]`)) node.hidden = !value || Boolean(value.error);
             for (const node of all(`[data-without="${name}"]`)) node.hidden = Boolean(value) && !value.error;
@@ -600,6 +620,7 @@ export function createResults({ show, getPoint, highlight }) {
             showNuclei();
             showMagnetic(bonds);
             if (result.excited?.states) showExcited();
+            if (result.interaction?.parts) showInteraction();
             if (result.path?.points) showPath();
             if (result.vibrations?.modes) showVibrations();
             showSummary();
@@ -615,6 +636,15 @@ export function createResults({ show, getPoint, highlight }) {
         },
 
         drawProfile,
+
+        // The molecules of an interaction energy, with what the user made of their charges and
+        // multiplicities
+        readParts() {
+            return result.interaction.parts.map(({ atoms: some }, k) => {
+                const [charge, multiplicity] = [...$('parts').rows[k].querySelectorAll('input')].map(box => (box.value === '' ? NaN : Number(box.value)));
+                return { atoms: some, charge, multiplicity };
+            });
+        },
 
         // The mode in the 3D view, or undefined: offer to go uphill along it
         setMode(mode) {

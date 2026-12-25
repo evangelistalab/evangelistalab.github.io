@@ -16,13 +16,14 @@ import { scoped } from './native.js';
 import { diagonalize, inverseSqrt } from './orbitals.js';
 
 // The charges that screen the nuclei for the SAP guess, as atom, exponent, charge;
-// or null if there is a core potential, for which there are no fits
+// or null if there is a core potential, for which there are no fits. Ghosts have none.
 export async function screeningCharges(atoms) {
-    if (atoms.some(a => a.charge !== a.Z)) return null;
+    const real = atoms.filter(a => !a.ghost);
+    if (real.some(a => a.charge !== a.Z)) return null;
     const fits = await loadSet('sap');
-    if (atoms.some(a => !fits[a.symbol])) return null;
+    if (real.some(a => !fits[a.symbol])) return null;
     return Float64Array.from(atoms.flatMap((a, i) => {
-        const list = fits[a.symbol].map(([e, q]) => [i, e, q]);
+        const list = (a.ghost ? [] : fits[a.symbol]).map(([e, q]) => [i, e, q]);
         if (list.length % 2) list.push([i, 1, 0]);              // the kernel takes them in pairs
         return list.flat();
     }));

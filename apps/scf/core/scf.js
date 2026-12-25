@@ -9,12 +9,11 @@
 //
 // with the fraction of exact exchange in the weights w (fit.js).
 
-import { FITTING, basisName, loadElements, loadMolecule, makeAtoms, makeBasis, makeFitting } from './basis.js';
+import { FITTING, basisName, loadElements, loadMolecule, makeAtoms, makeBasis, makeFitting, makeGhost } from './basis.js';
 import { Clock } from './clock.js';
 import { Diis } from './diis.js';
 import { dispersion } from './dispersion.js';
 import { addProjectors } from './ecp.js';
-import { ELEMENTS } from './elements.js';
 import { makeFit } from './fit.js';
 import { METHODS } from './functionals.js';
 import { atomsGuess, freeAtoms, screeningCharges } from './guess.js';
@@ -23,6 +22,7 @@ import { loadKernels, releaseAll } from './native.js';
 import { nonlocalPotential } from './nonlocal.js';
 import { repulsion } from './nuclei.js';
 import { diagonalize, inverseSqrt, reorthonormalize, rotateOrbitals } from './orbitals.js';
+import { countElectrons } from './parts.js';
 import { choosePool } from './pool.js';
 import { descend, examine, leave } from './second-order.js';
 import { cut, join } from './share.js';
@@ -41,15 +41,20 @@ const RESPONSE_GRIDS = { coarse: 'coarse', medium: 'coarse', fine: 'medium' };
 
 const hasExchange = method => Boolean(method.exx || method.long);
 
-// Number of α and β electrons, or an error in words
-function countElectrons(atoms, charge, multiplicity) {
-    const electrons = atoms.reduce((s, a) => s + ELEMENTS.indexOf(a.symbol) + 1, 0) - charge;
-    const unpaired = multiplicity - 1;
-    if (electrons < 1) throw new Error('There are no electrons left: lower the charge.');
-    if (unpaired > electrons || (electrons - unpaired) % 2) {
-        throw new Error(`${electrons} electron${electrons === 1 ? '' : 's'} cannot have multiplicity ${multiplicity}.`);
-    }
-    return { electrons, nAlpha: (electrons + unpaired) / 2, nBeta: (electrons - unpaired) / 2 };
+// What countElectrons returns, for atoms from makeAtoms, and also core, the number of electrons in
+// core potentials, and counts, that of occupied orbitals of each spin, or one for closed shells
+function occupy(atoms, charge, multiplicity) {
+    const { electrons, nAlpha, nBeta } = countElectrons(atoms, charge, multiplicity);
+    const core = atoms.reduce((s, a) => s + a.Z - a.charge, 0);
+    const counts = (nAlpha === nBeta ? [nAlpha] : [nAlpha, nBeta]).map(k => k - core / 2);
+    if (Math.min(...counts) < 0) throw new Error('This charge would take electrons from the core that the basis set leaves out.');
+    return { electrons, core, nAlpha, nBeta, counts };
+}
+
+// The parts of the energy that do not depend on the electrons, and the dispersion correction
+async function classicalParts(atoms, method, optional) {
+    const correction = await dispersion(atoms, method, optional);
+    return { classical: { nuclear: repulsion(atoms), ...(correction && { dispersion: correction.energy }) }, correction };
 }
 
 // input: { atoms: [{ symbol, x, y, z }] in Å, charge, multiplicity, method, basis,
@@ -75,25 +80,24 @@ function countElectrons(atoms, charge, multiplicity) {
 //   compared with the molecule on its own at the same geometry, while the engines have this one;
 //   inField(field, start), which resolves to the next three in an electric field [x, y, z]
 //   (Eh/(e bohr)), beginning with some orbitals;
+//   within({ atoms, charge, multiplicity }), which resolves to the energy of a part of the
+//   molecule, with the numbers of its atoms, in the basis of all, while the engines have it;
 //   Os, the occupied orbitals { O, no } of each spin (one for closed shells), with
 //   their density D and Fock matrices Fs; and all orbitals { C, eps, m } of these.
 export async function runSCF(input, report = () => {}, { start = null, tolerance = 1e-5, pool = null, check = false } = {}) {
     const clock = new Clock();
     await loadKernels();
-    const { electrons, nAlpha, nBeta } = countElectrons(input.atoms, input.charge, input.multiplicity);
+    countElectrons(input.atoms, input.charge, input.multiplicity);
     const method = METHODS[input.method];
     const [set, fitting] = await Promise.all([input.basis, FITTING].map(name => loadElements(name, input.atoms)));
     const atoms = makeAtoms(input.atoms, set);
-    const core = atoms.reduce((s, a) => s + a.Z - a.charge, 0);
-    const counts = (nAlpha === nBeta ? [nAlpha] : [nAlpha, nBeta]).map(k => k - core / 2);
-    if (Math.min(...counts) < 0) throw new Error('This charge would take electrons from the core that the basis set leaves out.');
-    const classical = { nuclear: repulsion(atoms) };
-    const correction = await dispersion(atoms, method, input.dispersion);
-    if (correction) classical.dispersion = correction.energy;
+    const { electrons, core, nAlpha, nBeta, counts } = occupy(atoms, input.charge, input.multiplicity);
+    const { classical, correction } = await classicalParts(atoms, method, input.dispersion);
 
     report('stage', 'Starting guess');
     releaseAll();
-    const charges = input.guess === 'sad' ? null : await screeningCharges(atoms);
+    const screeningOf = async some => (input.guess === 'sad' ? null : screeningCharges(some));
+    const charges = await screeningOf(atoms);
     const free = freeAtoms(atoms, set, fitting, input.basis);
     clock.lap('guess');
 
@@ -139,43 +143,12 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
     }
 
     report('stage', 'SCF');
-    const problem = { n, S, T, V, H: T.map((t, i) => t + V[i]), classical, method, pool, clock, solvent };
-    // The orbitals of a nearby geometry can start the iterations themselves, and
-    // SAP gives some; those of the atoms do not have the right occupations, so they
-    // need a Fock matrix first
-    let first = near;
-    if (!usable && charges) {
-        const [screening] = fromTriangles(await pool.run('screening', () => ({ charges })), n);
-        const orbitals = diagonalize(problem.H.map((h, i) => h + screening[i]), X);
-        first = counts.map(() => orbitals);
-    } else if (!usable) {
-        const guess = atomsGuess(free);
-        first = (await fockMatrices(problem, counts.map(() => guess), SINGLE)).Fs.map(F => diagonalize(F, X));
-    }
-    let found = await iterate(problem, X, counts, first, tolerance, report);
-    const { history } = found;
     const system = { basis, naux, S, pool, solvent, exact: hasExchange(method), dft: Boolean(method.terms), nonlocal: Boolean(method.vv10) };
-    const goDown = async from => {
-        report('stage', 'Second-order SCF');
-        return descend(system, counts, from, Os => fockMatrices(problem, Os, DOUBLE), tolerance, ({ energy, error }) => {
-            history.push({ iteration: history.length + 1, energy, change: energy - history.at(-1).energy, error });
-            report('iteration', history.at(-1));
-            clock.lap('algebra');
-            return history.length < MAX_ITERATIONS;
-        });
-    };
-    if (!found.converged) found = await goDown(found.lowest);
-    let stability = null;
-    let saddle = null;                                          // energy of one that was left
-    while (check && found.converged) {
-        report('stage', 'Is this solution a minimum?');
-        stability = await examine({ ...system, ...found });
-        clock.lap('stability');
-        if (!stability?.own.downhill || history.length > MAX_ITERATIONS / 2) break;
-        saddle ??= found.state.energy.total;
-        found = await goDown(leave({ ...system, ...found }, stability.own.x));
-    }
-    const { converged, Os, state, orbitals } = found;
+    const problem = { system, n, S, T, V, H: T.map((t, i) => t + V[i]), classical, method, pool, clock, solvent };
+    // The orbitals of a nearby geometry can start the iterations themselves
+    const first = usable ? near : await firstOrbitals(problem, X, counts, charges, free);
+    const { found, stability, lowered } = await settle(problem, X, counts, first, tolerance, report, check);
+    const { converged, history, Os, state, orbitals } = found;
     const solvation = async () => {
         const alone = await iterate({ ...problem, solvent: null, clock: new Clock() }, X, counts, orbitals, tolerance, () => {});
         if (!alone.converged) throw new Error('The calculation without the solvent did not converge.');
@@ -188,18 +161,78 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
         if (!inside.converged) throw new Error('The calculation in an electric field did not converge.');
         return { Os: inside.Os, D: inside.state.D, Fs: inside.state.Fs };
     };
+    const within = async ({ atoms: mine, charge, multiplicity }) => {
+        const real = mine.map(i => atoms[i]);
+        const all = atoms.map((a, i) => (mine.includes(i) ? a : makeGhost(a)));
+        const { counts: some } = occupy(real, charge, multiplicity);
+        const [V_] = fromTriangles(await pool.run('attraction', () => ({ atoms: all })), n);
+        addProjectors(all, basis, set, V_);
+        const cavity = solvent && new Solvent(real, aux, fit, SOLVENTS[input.solvent]);
+        const part = {
+            ...problem, system: { ...system, solvent: cavity }, V: V_, H: T.map((t, i) => t + V_[i]),
+            classical: (await classicalParts(real, method, input.dispersion)).classical, clock: new Clock(), solvent: cavity,
+        };
+        const own = free.map((f, i) => (mine.includes(i) ? f : { ...f, O: new Float64Array(0), no: 0 }));
+        const { found: inside } = await settle(part, X, some, await firstOrbitals(part, X, some, await screeningOf(all), own), tolerance, () => {}, true);
+        if (!inside.converged) throw new Error('The calculation of a part of the molecule did not converge.');
+        return inside.state.energy;
+    };
     return {
         converged, history, energy: state.energy, stability: stability && summary(stability),
-        lowered: saddle === null ? 0 : saddle - state.energy.total, electrons, core, nAlpha, nBeta, restricted: counts.length === 1,
+        lowered, electrons, core, nAlpha, nBeta, restricted: counts.length === 1,
         orbitals: orbitals.map(({ eps }, s) => ({ eps, no: counts[s] })),
         gridElectrons: method.terms ? state.electrons + core : null, time: clock.time,
         size: { basis: n, fitting: naux, grid: gridPoints },
         calc: {
             ...system, atoms, set, free, T, dipole, fit,
             responseGrid: method.terms ? input.responseGrid ?? RESPONSE_GRIDS[level] : null, dispersion: correction,
-            Os, D: state.D, Fs: state.Fs, orbitals, solvation: solvent && solvation, inField,
+            Os, D: state.D, Fs: state.Fs, orbitals, solvation: solvent && solvation, inField, within,
         },
     };
+}
+
+// Orbitals to start from. SAP gives some, with the screening charges, or null for SAD. The atoms
+// of that do not have the right occupations, so they need a Fock matrix first.
+async function firstOrbitals(problem, X, counts, charges, free) {
+    const { n, H, pool } = problem;
+    if (charges) {
+        const [screening] = fromTriangles(await pool.run('screening', () => ({ charges })), n);
+        const orbitals = diagonalize(H.map((h, i) => h + screening[i]), X);
+        return counts.map(() => orbitals);
+    }
+    const guess = atomsGuess(free);
+    return (await fockMatrices(problem, counts.map(() => guess), SINGLE)).Fs.map(F => diagonalize(F, X));
+}
+
+// Solve the SCF equations, if necessary with the second-order method, and with check, go on to a
+// minimum. Returns found, from iterate or descend, with the history of all iterations, and
+// stability and lowered as in the result of runSCF, but with the directions of examine.
+async function settle(problem, X, counts, first, tolerance, report, check) {
+    const { system, clock } = problem;
+    let found = await iterate(problem, X, counts, first, tolerance, report);
+    const { history } = found;
+    const goDown = async from => {
+        report('stage', 'Second-order SCF');
+        const lower = await descend(system, counts, from, Os => fockMatrices(problem, Os, DOUBLE), tolerance, ({ energy, error }) => {
+            history.push({ iteration: history.length + 1, energy, change: energy - history.at(-1).energy, error });
+            report('iteration', history.at(-1));
+            clock.lap('algebra');
+            return history.length < MAX_ITERATIONS;
+        });
+        return { ...lower, history };
+    };
+    if (!found.converged) found = await goDown(found.lowest);
+    let stability = null;
+    let saddle = null;                                          // energy of one that was left
+    while (check && found.converged) {
+        report('stage', 'Is this solution a minimum?');
+        stability = await examine({ ...system, ...found });
+        clock.lap('stability');
+        if (!stability?.own.downhill || history.length > MAX_ITERATIONS / 2) break;
+        saddle ??= found.state.energy.total;
+        found = await goDown(leave({ ...system, ...found }, stability.own.x));
+    }
+    return { found, stability, lowered: saddle === null ? 0 : saddle - found.state.energy.total };
 }
 
 // The curvatures of examine without the directions

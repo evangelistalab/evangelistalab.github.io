@@ -226,6 +226,24 @@ def reaction(key):
     return {'energy': value, 'distances': np.linalg.norm(X[:, None] - X[None], axis=2)}
 
 
+# Energies of all molecules together, and of each on its own and with the functions of all
+def interaction(key):
+    name = key.split()[0]
+    parts = MOLECULES[name]['parts']
+    out = {'parts': parts, 'energy': converged(key)[1].energy(), 'alone': [], 'inside': []}
+    for atoms, charge, multiplicity in parts:
+        for kind in ('alone', 'inside'):
+            mol, method = prepare(key)
+            lines = [f'{charge} {multiplicity}']
+            for i, x in enumerate(mol.geometry().np):
+                if i in atoms or kind == 'inside':
+                    lines.append(' '.join([('' if i in atoms else '@') + mol.symbol(i), *(f'{v:.14f}' for v in x)]))
+            some = psi4.geometry('\n'.join([*lines, 'units bohr', 'symmetry c1', 'no_com', 'no_reorient']))
+            psi4.set_options({'reference': 'uhf' if multiplicity > 1 else 'rhf'})
+            out[kind].append(psi4.energy(**method, molecule=some))
+    return out
+
+
 # Of ωB97X-D
 def dispersion(key):
     name, method = key.split()
@@ -253,6 +271,7 @@ CASES = {
     dichroism: [f'h2o2 def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']] + ['h2o2 def2-svp cam-b3lyp full', 'h2o2+ def2-svp b3lyp full'],
     properties: ['h2o def2-svp hf', 'hi def2-svp b3lyp', 'ch2o def2-tzvp pbe', 'o2 def2-tzvp hf', 'ch3cl def2-svp blyp'],
     reaction: ['hcn-ts def2-svp hf', 'h3-ts def2-svp hf'],
+    interaction: ['h2o-dimer def2-svp hf', 'h2o-dimer def2-svp b3lyp', 'ch4-dimer def2-svp b3lyp-d3', 'o2-h2o def2-svp pbe0', 'hi-h2o def2-svp hf'],
     dispersion: ['ch4-dimer wb97x-d', 'ch3cl wb97x-d', 'hi wb97x-d'],
 }
 

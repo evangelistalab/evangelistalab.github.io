@@ -112,6 +112,7 @@
                 <button type="button" class="qc-task" data-task="excited" data-open="excited" title="Absorption of light or X-rays at this geometry">Excited states</button>
                 <button type="button" class="qc-task" data-task="magnetic" data-open="magnetic"></button>
                 <button type="button" class="qc-task" data-task="vibrations" data-open="vibrations" title="Normal modes, infrared spectrum and thermochemistry at this geometry">Vibrations</button>
+                <button type="button" class="qc-task" data-task="interaction" data-open="interaction" title="How strongly the molecules at this geometry attract each other" hidden>Interaction</button>
                 <p id="qc-status" class="qc-small" role="status"></p>
                 <button type="button" id="qc-stop" class="qc-chip">Stop</button>
                 <p id="qc-build" class="qc-memory"></p>
@@ -167,6 +168,7 @@
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-excited" data-tab="excited" aria-controls="qc-pane-excited">Excited states</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-vibrations" data-tab="vibrations" aria-controls="qc-pane-vibrations">Vibrations</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-thermo" data-tab="thermo" aria-controls="qc-pane-thermo">Thermochemistry</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-interaction" data-tab="interaction" aria-controls="qc-pane-interaction">Interaction</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-path" data-tab="path" aria-controls="qc-pane-path">Reaction</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-convergence" data-tab="convergence" aria-controls="qc-pane-convergence">Convergence</button>
                 </div>
@@ -422,6 +424,33 @@
                             rotations that leave the molecule unchanged, is found from the geometry.</p>
                     </div>
                 </div>
+                <div role="tabpanel" id="qc-pane-interaction" aria-labelledby="qc-tab-interaction" class="qc-pane" hidden>
+                    <div data-without="interaction">
+                        <p>How strongly do molecules next to each other attract? That is the energy of all of them together, less
+                            that of each on its own.</p>
+                        <p id="qc-one-molecule" class="qc-small">This needs a geometry with two or more molecules that are not
+                            bonded to each other, such as the example (H₂O)₂.</p>
+                        <p class="qc-small qc-error" data-error="interaction"></p>
+                        <button type="button" class="qc-chip" data-task="interaction" data-open="interaction" hidden>Compute interaction energy</button>
+                    </div>
+                    <div data-with="interaction">
+                        <div class="qc-split qc-even">
+                            <div><h3>Energies (kJ/mol)</h3>
+                                <table class="qc-table"><tbody id="qc-interactions"></tbody></table>
+                                <p class="qc-small">Negative if the molecules attract each other.</p></div>
+                            <div><h3>Molecules</h3>
+                                <table class="qc-table">
+                                    <thead><tr><th scope="col">Molecule</th><th scope="col">Charge</th><th scope="col">Multiplicity</th><th scope="col" title="How much the basis functions of the other molecules lower its energy, in kJ/mol">Lowered by</th></tr></thead>
+                                    <tbody id="qc-parts"></tbody></table>
+                                <p id="qc-parts-error" class="qc-small qc-error" role="alert"></p>
+                                <button type="button" id="qc-again" class="qc-chip" title="With the charges and multiplicities in this table">Calculate again</button></div>
+                        </div>
+                        <p class="qc-small">Each molecule also uses the basis functions of the others to lower its energy (last column),
+                            which has nothing to do with attraction. The counterpoise correction takes that out: it compares with
+                            molecules that have the functions of all. The program guesses the charges and multiplicities from the
+                            density: change them if they are not what you expect.</p>
+                    </div>
+                </div>
                 <div role="tabpanel" id="qc-pane-path" aria-labelledby="qc-tab-path" class="qc-pane" hidden>
                     <div data-without="path">
                         <p id="qc-top" hidden></p>
@@ -534,6 +563,12 @@
                 atoms, at almost no cost. It changes energies, geometries and vibrations, but not the orbitals.
                 ωB97X-D always has a similar sum, called D2. ωB97X-V and ωB97M-V instead get dispersion from the density itself, as
                 a sum over all pairs of grid points (VV10), which takes longer.</p>
+            <p>The interaction energy compares molecules next to each other with the same molecules far apart. In a small basis
+                set they seem to attract too much, because each one borrows the functions of the others to
+                describe its own electrons better. The counterpoise correction gives every molecule those functions,
+                without the nuclei and electrons that belong to them. The error it removes gets smaller with
+                larger basis sets, and is often as large as the interaction itself with the smallest ones. The molecules keep the shapes that they have
+                together, so the energy to separate them completely is a little smaller: they relax once they are apart.</p>
             <p>A solvent is not made of molecules here, but of a continuum that surrounds the molecule and that the
                 molecule polarizes: the charges this makes on the surface of a cavity around the atoms act back on the electrons and nuclei.
                 This is the conductor-like polarizable continuum model (C-PCM). It matters most for ions and polar
@@ -617,7 +652,8 @@
                 paths in mass-weighted coordinates by the method of <a href="https://doi.org/10.1063/1.454172">Page and McIver</a>; rates from
                 <a href="https://doi.org/10.1063/1.1749604">Eyring's equation</a> with
                 <a href="https://doi.org/10.1515/zpch-1932-1920">Wigner's correction</a>; a smaller grid for the response of the orbitals; X-ray absorption with
-                <a href="https://doi.org/10.1103/PhysRevA.22.206">core–valence separation</a>; rotatory strengths of excited states in the velocity form, and those of vibrations by <a href="https://doi.org/10.1021/j100251a006">Stephens' theory</a> with <a href="https://doi.org/10.1016/0009-2614(96)00154-6">GIAOs</a>, neither of which depends on the origin; Raman intensities from the change of the forces in electric fields of ±0.0035 atomic units, along six axes, where a solvent follows the field completely; Hirshfeld charges with spherical Hartree–Fock atoms, and ESP charges
+                <a href="https://doi.org/10.1103/PhysRevA.22.206">core–valence separation</a>; rotatory strengths of excited states in the velocity form, and those of vibrations by <a href="https://doi.org/10.1021/j100251a006">Stephens' theory</a> with <a href="https://doi.org/10.1016/0009-2614(96)00154-6">GIAOs</a>, neither of which depends on the origin; interaction energies with the
+                <a href="https://doi.org/10.1080/00268977000101561">counterpoise correction</a>, where the grid also has the points of all atoms, and with a solvent each molecule has a cavity of its own; Raman intensities from the change of the forces in electric fields of ±0.0035 atomic units, along six axes, where a solvent follows the field completely; Hirshfeld charges with spherical Hartree–Fock atoms, and ESP charges
                 fitted on four shells around the molecule (Merz–Singh–Kollman); g-tensors with the effective nuclear charges of
                 <a href="https://doi.org/10.1021/j100205a033">Koseki, Schmidt and Gordon</a>, for H to Ar; nuclear moments from
                 N. J. Stone's tables for the IAEA. The integrals and matrix products run in

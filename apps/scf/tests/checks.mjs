@@ -12,10 +12,10 @@ if (build === 'plain') {
 
 const [
     { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors }, { polarizabilityDerivatives },
-    { findStationaryPoint }, { reactionPath },
+    { findStationaryPoint }, { reactionPath }, { findParts }, { interactionEnergy },
     { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units,
 ] = await Promise.all([
-    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path',
+    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path', 'parts', 'counterpoise',
     'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units',
 ].map(name => import(`../core/${name}.js`)));
 if (buildOfKernels() !== { fma: 'kernels-fma', plain: 'kernels' }[build]) throw new Error(`This program cannot test the build ${build}.`);
@@ -250,6 +250,23 @@ const kinds = {
             );
         });
         return errors;
+    },
+
+    async interaction(key, expected, program) {
+        const input = inputOf(key);
+        const result = await calculate(key);
+        result.properties = await properties(result.calc);
+        const parts = findParts(result, input.charge);
+        const found = await interactionEnergy(input, result, parts);
+        const more = looser(key, program);
+        const sum = values => values.reduce((a, b) => a + b, 0);
+        return [
+            ['molecules', parts.map(p => [p.atoms, p.charge, p.multiplicity]), expected.parts, 0],
+            ['energies alone', found.parts.map(p => p.alone), expected.alone, more * 1e-5],
+            ['energies inside', found.parts.map(p => p.inside), expected.inside, more * 1e-5],
+            ['corrected', found.energy, expected.energy - sum(expected.inside), more * 5e-6],
+            ['uncorrected', found.uncorrected, expected.energy - sum(expected.alone), more * 5e-6],
+        ];
     },
 
     async gshift(key, expected) {

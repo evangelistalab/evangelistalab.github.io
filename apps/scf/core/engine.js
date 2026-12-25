@@ -33,6 +33,7 @@ export class Engine {
     // the blocks of its pairs filled, on one side of the diagonal
     setup({ atoms, set, fitting }) {
         this.atoms = atoms;
+        this.set = set;
         this.basis = makeBasis(atoms, set);
         this.aux = makeFitting(atoms, fitting);
         this.method = null;                             // only with a functional
@@ -42,7 +43,7 @@ export class Engine {
         this.responseGrids = {};
         this.responseMemory = null;
         const { groups, n } = this.basis;
-        loadMolecule(atoms, this.basis, this.aux, set);
+        this.loaded = loadMolecule(atoms, this.basis, this.aux, set);
         const all = groups.flatMap((_, a) => groups.slice(0, a + 1).map((__, b) => [a, b]));
         const owner = balance(all.map(([a, b]) => {
             const L = groups[a].l + groups[b].l;
@@ -54,6 +55,19 @@ export class Engine {
         this.B = alloc64(n * (n + 1) / 2 * this.nq);
         this.weights = alloc64(this.nq);
         return this.blocks(6, kernels.oneElectron);
+    }
+
+    // This part of V for the same atoms, of which some are ghosts now
+    attraction({ atoms }) {
+        const { n } = this.basis;
+        try {
+            return scoped(() => {
+                loadMolecule(atoms, this.basis, this.aux, this.set);
+                return this.blocks(6, kernels.oneElectron).slice(2 * n * n, 3 * n * n);
+            });
+        } finally {
+            kernels.setMolecule(...this.loaded);
+        }
     }
 
     // Matrices from kernel(a, b, out), which gives their blocks for a pair of groups
