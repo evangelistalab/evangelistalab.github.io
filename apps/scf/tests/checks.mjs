@@ -8,7 +8,7 @@ if (process.argv[2] === 'plain') WebAssembly.validate = () => false;
 const [
     { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors },
     { findStationaryPoint }, { reactionPath },
-    { METHODS }, { makeAtoms }, { loadKernels }, magnetic, structure, vibration, units,
+    { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { loadKernels }, magnetic, structure, vibration, units,
 ] = await Promise.all([
     'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'stationary', 'path',
     'functionals', 'basis', 'native', 'magnetic', 'structure', 'vibrations', 'units',
@@ -205,7 +205,7 @@ const kinds = {
     },
 
     // Without a reference: what follows from the coordinates
-    structure() {
+    async structure() {
         const atoms = atomsOf('h2o2');
         const [[, , , , angle]] = structure.findDihedrals(atoms, structure.findBonds(atoms));
         const hexagon = Array.from({ length: 6 }, (_, k) => ({ symbol: 'C', x: 1.4 * Math.cos(k * Math.PI / 3), y: 1.4 * Math.sin(k * Math.PI / 3), z: 0 }));
@@ -215,6 +215,8 @@ const kinds = {
             ['rotations', ['h2o2', 'ch3cl', 'nh4+', 'o2'].map(name => structure.symmetryNumber(atomsOf(name))), [2, 3, 12, 2], 0],
             ['chiral', ['h2o2', 'ch3cl', 'nh4+', 'o2', 'ch4-dimer'].map(name => Number(structure.isChiral(atomsOf(name)))), [1, 0, 0, 0, 0], 0],
             ['molecules', ['h2o2', 'ch4-dimer'].map(name => structure.findMolecules(atomsOf(name)).map(atoms => atoms.length)), [[4], [5, 5]], 0],
+            ['functions', await Promise.all(['sto-3g', 'def2-tzvpd', 'cc-pvtz'].map(async set => countFunctions(await loadSet(set), atomsOf('ch3cl')))), [17, 110, 106], 0],
+            ['missing element', Number(missingFrom(await loadSet('cc-pvtz'), atomsOf('hi')) === 'I'), 1, 0],
             // For 80 kJ/mol and 1000i cm⁻¹ at 298.15 K
             ['logarithm of the rate', Math.log(vibration.rateConstant(80 / units.KJ, -1000, 298.15)), Math.log(0.1181410420), 1e-7],
         ];

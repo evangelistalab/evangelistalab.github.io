@@ -3,11 +3,12 @@
 import { $, all, el, fixed, plural, seconds } from './dom.js';
 import { EXAMPLES, REACTIONS } from './examples.js';
 import { formatGeometry, parseGeometry, sameGeometry } from './geometry.js';
-import { createLadder } from './ladder.js';
+import { createMenu } from './menu.js';
 import { levelOf } from './names.js';
 import { describePoint, largestForce, showPoint } from './point.js';
 import { createResults } from './results.js';
 import { createView } from './view.js';
+import { countFunctions, loadSet, missingFrom } from '../core/basis.js';
 import { BASES } from '../core/elements.js';
 import { METHODS } from '../core/functionals.js';
 import { KJ } from '../core/units.js';
@@ -43,7 +44,11 @@ let original = null;            // geometry text before the program changed it, 
 
 let correction = 'none';        // the dispersion correction, for methods without their own
 
-const showMethod = createLadder($('method'), $('method-button'), $('methods'), METHODS);
+// The methods are on the rungs of Jacob's ladder, with the simplest at the bottom
+const methodMenu = createMenu($('method'), $('method-button'), $('methods'), METHODS, { groupOf: method => method.rung, upward: true });
+const basisMenu = createMenu($('basis'), $('basis-button'), $('bases'), BASES,
+    { groupOf: basis => basis.zeta, onOpen: () => loadSets(Object.keys(BASES)) });
+const sets = {};                // basis sets that the page knows
 const view = createView(message => worker.postMessage({ type: 'field', ...message }), what => results.setMode(what?.mode));
 const results = createResults({ show: what => view.show(what), getPoint: () => view.getPoint(), highlight: atoms => view.highlight(atoms) });
 
@@ -128,6 +133,7 @@ function clear() {
 function stopWorker() {
     worker?.terminate();
     worker = null;
+    showMemory(0);
     run++;
 }
 
@@ -211,6 +217,7 @@ function start(name, { resetView = false, open = null, optimize = false, along =
 
 function receive({ type, id, value, ...data }) {
     if (type === 'field') return view.receive({ id, ...data });
+    if (type === 'memory') return showMemory(value);
     if (type === 'error' && data.during === 'field') {
         setStatus(data.message, true);
         return view.receive({ id, fields: [] });
@@ -341,7 +348,9 @@ function updateControls() {
     if (!$('dispersion').disabled) correction = $('dispersion').value === 'd3' ? 'd3' : 'none';
     $('dispersion').disabled = !d3;
     $('dispersion').value = d3 ? correction : 'own';
-    showMethod();
+    methodMenu.show();
+    basisMenu.show();
+    loadSets([$('basis').value]);
     const closed = Number($('multiplicity').value) === 1;
     $('spins').disabled = !closed;
     const [button] = all('.qc-task[data-task="magnetic"]');
@@ -351,6 +360,34 @@ function updateControls() {
     [full.textContent, tamm.textContent] = dft ? ['Full TDDFT', 'Tamm–Dancoff (TDA)'] : ['Full TDHF', 'CIS'];
 }
 
+// Tell in the menu how many functions each basis set has for this molecule. The files of all
+// sets are only needed when it opens.
+async function loadSets(names) {
+    await Promise.all(names.map(async name => {
+        sets[name] ??= await loadSet(name).catch(() => null);
+    }));
+    showCounts();
+}
+
+function showCounts() {
+    let atoms;
+    try {
+        atoms = parseGeometry($('geometry').value);
+    } catch {
+        basisMenu.setNotes({});
+        return;
+    }
+    basisMenu.setNotes(Object.fromEntries(Object.entries(sets).filter(([, set]) => set).map(([name, set]) => {
+        const missing = missingFrom(set, atoms);
+        return [name, missing ? `not for ${missing}` : plural(countFunctions(set, atoms), 'function')];
+    })));
+}
+
+// Memory that the workers hold, in bytes
+function showMemory(bytes) {
+    $('memory').textContent = `Memory: ${Math.round(bytes / 1e6).toLocaleString('en-US')} MB`;
+}
+
 for (const [id, list] of [['examples', EXAMPLES], ['reactions', REACTIONS]]) {
     $(id).append(...list.map(example => {
         const button = el('button', { type: 'button', className: 'qc-chip', title: example.name, ariaLabel: example.name }, example.formula);
@@ -358,7 +395,6 @@ for (const [id, list] of [['examples', EXAMPLES], ['reactions', REACTIONS]]) {
         return button;
     }));
 }
-for (const [key, name] of Object.entries(BASES)) $('basis').add(new Option(name, key));
 for (const id of ['method', 'dispersion', 'basis', 'guess', 'grid']) $(id).addEventListener('change', restart);
 for (const id of ['spins', 'theory', 'count']) {
     $(id).addEventListener('change', () => {
@@ -384,6 +420,7 @@ $('geometry').addEventListener('keydown', e => {
 $('geometry').addEventListener('change', tidyGeometry);         // on leaving the box
 $('geometry').addEventListener('input', e => {
     if (e.inputType === 'insertFromPaste') tidyGeometry();
+    showCounts();
     compare();
 });
 $('restore').addEventListener('click', () => {

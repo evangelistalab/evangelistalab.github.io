@@ -13,6 +13,7 @@ import { magneticProperties } from './magnetic.js';
 import { describe } from './native.js';
 import { optimizeGeometry } from './optimize.js';
 import { reactionPath } from './path.js';
+import { memoryOfAll } from './pool.js';
 import { potentialGrid } from './potential.js';
 import { principal, properties } from './properties.js';
 import { runSCF } from './scf.js';
@@ -126,10 +127,21 @@ function joined(first, second) {
     return [...first, ...second.map(h => ({ ...h, iteration: iteration + h.iteration, change: h.change ?? h.energy - energy }))];
 }
 
+// Tell the page how much memory the kernels hold, if that changed
+let told = 0;
+function tellMemory() {
+    const held = memoryOfAll();
+    if (held !== told) self.postMessage({ type: 'memory', value: held });
+    told = held;
+}
+
 self.onmessage = async ({ data: { type, id, input, what, box } }) => {
     try {
         if (type === 'run') {
-            last = await calculate(input, (kind, value) => self.postMessage({ type: kind, id, value }));
+            last = await calculate(input, (kind, value) => {
+                self.postMessage({ type: kind, id, value });
+                tellMemory();
+            });
             const { calc, second, modes, ...result } = last.result;
             self.postMessage({ type: 'result', id, result });
         } else if (type === 'field' && last) {
@@ -141,4 +153,5 @@ self.onmessage = async ({ data: { type, id, input, what, box } }) => {
     } catch (err) {
         self.postMessage({ type: 'error', during: type, id, message: describe(err) });
     }
+    tellMemory();
 };

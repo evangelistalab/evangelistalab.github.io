@@ -12,13 +12,18 @@ export const FITTING = 'def2-universal-jkfit';
 
 export const loadSet = remember(async name => (await openFile(`../basis/${name}.json`)).json());
 
-export const basisName = key => BASES[key]?.split(' ')[0] ?? key;
+export const basisName = key => BASES[key]?.name ?? key;
+
+// The symbol of an element that a set lacks for some atoms, if any
+export const missingFrom = (set, atoms) => atoms.find(a => !set[a.symbol])?.symbol;
+
+export const countFunctions = (set, atoms) => atoms.flatMap(a => set[a.symbol].shells).reduce((n, [l]) => n + 2 * l + 1, 0);
 
 // The entries of a set for the elements of a molecule
 export async function loadElements(name, atoms) {
     const set = await loadSet(name);
-    const missing = atoms.find(a => !set[a.symbol]);
-    if (missing) throw new Error(`${basisName(name)} has no basis functions for ${missing.symbol}. def2-SVP, def2-TZVP and def2-TZVPP cover H to Rn.`);
+    const missing = missingFrom(set, atoms);
+    if (missing) throw new Error(`${basisName(name)} has no basis functions for ${missing}. def2-SVP, def2-TZVP and def2-TZVPP cover H to Rn.`);
     return Object.fromEntries(atoms.map(({ symbol }) => [symbol, set[symbol]]));
 }
 

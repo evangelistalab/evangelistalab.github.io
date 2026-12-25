@@ -211,8 +211,8 @@
     grid-column: 1 / -1;
 }
 
-/* The menu of methods: a button, and a list with the rungs of Jacob's ladder */
-.qc-ladder {
+/* Menus of methods and basis sets: a button, and a list with groups of options */
+.qc-menu {
     position: relative;
 }
 
@@ -247,13 +247,13 @@
     content: "";
 }
 
-.qc-rung-tag {
+.qc-hint {
     margin-left: auto;
     font-size: 13px;
     color: var(--light-gray);
 }
 
-.qc-methods {
+.qc-options {
     position: absolute;
     top: calc(100% + 4px);
     left: 0;
@@ -269,7 +269,12 @@
     box-shadow: 0 8px 24px rgb(12 35 64 / 0.18);
 }
 
-.qc-rung {
+.qc-options.qc-above {
+    top: auto;
+    bottom: 38px;               /* over the button */
+}
+
+.qc-group {
     position: relative;
     display: flex;
     flex-direction: column;
@@ -277,11 +282,11 @@
     padding-left: 26px;
 }
 
-.qc-rung + .qc-rung {
+.qc-group + .qc-group {
     margin-top: 4px;
 }
 
-.qc-rung-name {
+.qc-group-name {
     position: absolute;
     inset: 0 auto 0 0;
     display: flex;
@@ -293,32 +298,32 @@
     line-height: 1;
     letter-spacing: 0.03em;
     color: #ffffff;
-    background: var(--rung);
+    background: var(--shade);
     border-radius: 5px;
 }
 
-.qc-rung-name span {
+.qc-group-name span {
     writing-mode: vertical-rl;
     transform: rotate(180deg);  /* to read from the bottom to the top */
 }
 
-/* Up the ladder */
-.qc-rung { --rung: var(--navy); }
-.qc-rung[aria-label="HF"] { --rung: var(--light-gray); }
-.qc-rung[aria-label="GGA"] { --rung: #3a7896; }
-.qc-rung[aria-label="meta-GGA"] { --rung: var(--blue); min-height: 66px; }
-.qc-rung[aria-label="hybrid"] { --rung: #1d4e79; }
+/* Darker for more */
+.qc-group { --shade: var(--navy); }
+.qc-group:is([aria-label="HF"], [aria-label="minimal"]) { --shade: var(--light-gray); }
+.qc-group[aria-label="minimal"] { min-height: 52px; }
+.qc-group:is([aria-label="GGA"], [aria-label="double zeta"]) { --shade: #3a7896; }
+.qc-group[aria-label="meta-GGA"] { --shade: var(--blue); min-height: 66px; }
+.qc-group:is([aria-label="hybrid"], [aria-label="triple zeta"]) { --shade: #1d4e79; }
 
 .qc-option {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: baseline;
+    column-gap: 8px;
     padding: 2px 8px 3px;
     line-height: 1.3;
     border-radius: 5px;
     cursor: pointer;
-}
-
-.qc-option strong,
-.qc-option span {
-    display: block;
 }
 
 .qc-option strong {
@@ -330,6 +335,14 @@
 .qc-option span {
     font-size: 13px;
     color: var(--gray);
+}
+
+.qc-note {
+    font-variant-numeric: tabular-nums;
+}
+
+.qc-about {
+    grid-column: 1 / -1;
 }
 
 .qc-option.qc-active {
@@ -414,6 +427,17 @@
     margin: 0;
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
+}
+
+.qc-memory {
+    flex: none;
+    min-width: 118px;           /* of four digits, so that Stop does not move */
+    text-align: right;
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+    color: var(--gray);
 }
 
 #qc-stop {
@@ -1065,6 +1089,10 @@ button.qc-row[aria-pressed="true"] {
 }
 
 @media (max-width: 700px) {
+    .qc-memory {
+        text-align: left;       /* on a line of its own */
+    }
+
     .qc {
         padding: 5px 12px 20px;
     }

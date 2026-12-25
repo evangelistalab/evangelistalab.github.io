@@ -80,5 +80,9 @@ export function scoped(work) {
 
 export const releaseAll = () => kernels.release(base);
 
+// Bytes that this thread holds for the kernels. They stay for what comes next, because the
+// memory of WebAssembly can only grow.
+export const memoryHeld = () => kernels?.memory.buffer.byteLength ?? 0;
+
 // The kernels can only stop when there is no memory for their own arrays
 export const describe = err => (err instanceof WebAssembly.RuntimeError ? NO_MEMORY : err.message ?? String(err));

@@ -70,19 +70,25 @@
                 <div class="qc-fields">
                     <label>Charge <input type="number" id="qc-charge" value="0" step="1"></label>
                     <label>Multiplicity <input type="number" id="qc-multiplicity" value="1" min="1" step="1"></label>
-                    <div class="qc-wide qc-ladder">
+                    <div class="qc-wide qc-menu">
                         <label for="qc-method-button">Method</label>
                         <select id="qc-method" hidden></select>
                         <button type="button" id="qc-method-button" class="qc-choice" role="combobox" aria-haspopup="listbox"
                             aria-expanded="false" aria-controls="qc-methods"></button>
-                        <div id="qc-methods" class="qc-methods" role="listbox" aria-label="Methods, on Jacob's ladder" hidden></div>
+                        <div id="qc-methods" class="qc-options" role="listbox" aria-label="Methods, on Jacob's ladder" hidden></div>
                     </div>
                     <label class="qc-wide">Dispersion correction <select id="qc-dispersion">
                             <option value="none">None</option>
                             <option value="d3">D3(BJ)</option>
                             <option value="own" hidden>Part of the method</option>
                         </select></label>
-                    <label class="qc-wide">Basis set <select id="qc-basis"></select></label>
+                    <div class="qc-wide qc-menu">
+                        <label for="qc-basis-button">Basis set</label>
+                        <select id="qc-basis" hidden></select>
+                        <button type="button" id="qc-basis-button" class="qc-choice" role="combobox" aria-haspopup="listbox"
+                            aria-expanded="false" aria-controls="qc-bases"></button>
+                        <div id="qc-bases" class="qc-options" role="listbox" aria-label="Basis sets, with the number of functions for this molecule" hidden></div>
+                    </div>
                     <label class="qc-wide">Starting guess <select id="qc-guess">
                             <option value="sap">Atomic potentials (SAP)</option>
                             <option value="sad">Atomic densities (SAD)</option>
@@ -105,6 +111,7 @@
                 <button type="button" class="qc-task" data-task="vibrations" data-open="vibrations" title="Normal modes, infrared spectrum and thermochemistry at this geometry">Vibrations</button>
                 <p id="qc-status" class="qc-small" role="status"></p>
                 <button type="button" id="qc-stop" class="qc-chip">Stop</button>
+                <p id="qc-memory" class="qc-memory" title="What the calculations hold, and keep for the next one. The browser needs more for the page, and for what it has not cleaned up yet."></p>
                 <progress id="qc-progress" class="qc-progress" max="1" aria-label="Calculation progress"></progress>
             </section>
 
@@ -477,7 +484,9 @@
                 enough of them to hold the core and valence electrons. It is quick and gives sensible orbitals, but
                 energies, dipoles and barriers from it are not quantitative. Double-zeta sets (def2-SVP, pcseg-1,
                 cc-pVDZ) have two functions for each valence orbital, and are good for a first look. Triple-zeta sets
-                (def2-TZVP, pcseg-2, cc-pVTZ) are the usual choice for results to rely on. The def2 sets cover
+                (def2-TZVP, pcseg-2, cc-pVTZ) are the usual choice for results to rely on. The menu tells how many
+                functions each set has for your molecule: the memory for the integrals grows with the square of that
+                number. The def2 sets cover
                 every element from H to Rn; from Rb on, an effective core potential replaces the inner electrons and
                 includes the main effects of relativity. The pcseg sets are optimized for DFT, the cc sets
                 for wave function methods.</p>

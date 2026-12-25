@@ -31,7 +31,7 @@ export function stateName(states, k) {
 }
 
 // Such as B3LYP/def2-SVP
-export const levelOf = ({ method, dispersion, basis }) => `${METHODS[method].name}${dispersion ? '-D3(BJ)' : ''}/${BASES[basis].split(' ')[0]}`;
+export const levelOf = ({ method, dispersion, basis }) => `${METHODS[method].name}${dispersion ? '-D3(BJ)' : ''}/${BASES[basis].name}`;
 
 // Such as C₂H₆O: carbon, hydrogen, and the rest in alphabetical order
 export function formulaOf(atoms) {

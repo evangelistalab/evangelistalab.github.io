@@ -78,16 +78,17 @@ export const MASSES = [
     209.987131, 222.01757,
 ];
 
-// Orbital basis sets: files in basis/ and their names in the menu
+// Orbital basis sets, whose files are in basis/: name, how many functions there are for each
+// valence orbital, and in a few words about it
 export const BASES = {
-    'sto-3g': 'STO-3G (minimal, H–Xe)',
-    'def2-svp': 'def2-SVP (double zeta, H–Rn)',
-    'def2-tzvp': 'def2-TZVP (triple zeta, H–Rn)',
-    'def2-tzvpp': 'def2-TZVPP (larger triple zeta, H–Rn)',
-    'def2-svpd': 'def2-SVPD (def2-SVP and diffuse)',
-    'def2-tzvpd': 'def2-TZVPD (def2-TZVP and diffuse)',
-    'pcseg-1': 'pcseg-1 (double zeta, H–Kr)',
-    'pcseg-2': 'pcseg-2 (triple zeta, H–Kr)',
-    'cc-pvdz': 'cc-pVDZ (double zeta, H–Kr)',
-    'cc-pvtz': 'cc-pVTZ (triple zeta, H–Kr)',
+    'sto-3g': { name: 'STO-3G', zeta: 'minimal', about: 'Quick and rough, H to Xe' },
+    'def2-svp': { name: 'def2-SVP', zeta: 'double zeta', about: 'H to Rn' },
+    'def2-svpd': { name: 'def2-SVPD', zeta: 'double zeta', about: 'Adds diffuse functions' },
+    'pcseg-1': { name: 'pcseg-1', zeta: 'double zeta', about: 'For DFT, H to Kr' },
+    'cc-pvdz': { name: 'cc-pVDZ', zeta: 'double zeta', about: 'For wave functions, H to Kr' },
+    'def2-tzvp': { name: 'def2-TZVP', zeta: 'triple zeta', about: 'H to Rn' },
+    'def2-tzvpp': { name: 'def2-TZVPP', zeta: 'triple zeta', about: 'Adds polarization functions' },
+    'def2-tzvpd': { name: 'def2-TZVPD', zeta: 'triple zeta', about: 'Adds diffuse functions' },
+    'pcseg-2': { name: 'pcseg-2', zeta: 'triple zeta', about: 'For DFT, H to Kr' },
+    'cc-pvtz': { name: 'cc-pVTZ', zeta: 'triple zeta', about: 'For wave functions, H to Kr' },
 };

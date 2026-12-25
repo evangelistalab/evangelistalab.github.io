@@ -4,7 +4,7 @@
 // workers keep their own data and only exchange small matrices after the setup.
 
 import { PropertyEngine as Engine } from './engine-properties.js';
-import { loadKernels } from './native.js';
+import { loadKernels, memoryHeld } from './native.js';
 
 class LocalPool {
     constructor() {
@@ -23,6 +23,7 @@ class WorkerPool {
         this.parts = parts;
         this.calls = new Map();
         this.next = 0;
+        this.memory = new Array(parts).fill(0);         // bytes that each worker holds
         this.workers = Array.from({ length: parts }, (_, part) => {
             const worker = new Worker(new URL('engine-worker.js', import.meta.url), { type: 'module' });
             worker.onmessage = ({ data }) => this.receive(data);
@@ -32,7 +33,8 @@ class WorkerPool {
         });
     }
 
-    receive({ id, part, progress, value, error }) {
+    receive({ id, part, memory, progress, value, error }) {
+        this.memory[part] = memory;
         const call = this.calls.get(id);
         if (!call) return;
         if (progress !== undefined) {
@@ -76,6 +78,9 @@ class WorkerPool {
 
 let team = null;
 let alone = null;
+
+// Bytes that this thread and the workers hold for the kernels
+export const memoryOfAll = () => memoryHeld() + (team?.memory ?? []).reduce((a, b) => a + b, 0);
 
 // The pool for a calculation of a given cost: basis² × fitting functions, times four
 // for DFT and ten if vibrations or excited states follow. Workers take a moment to
