@@ -1,12 +1,12 @@
 // 3D viewer for the SCF app: a ball-and-stick molecule that can swing along a normal
-// mode, and orbitals or densities drawn as gold (+) and blue (−) isosurfaces, one or
+// mode or go along a path, and orbitals or densities drawn as gold (+) and blue (−) isosurfaces, one or
 // two side by side, or as one colored by the electrostatic potential. Same look as the other apps. Lengths are in bohr.
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { COLORS } from '../core/elements.js';
-import { findBonds } from '../core/structure.js';
+import { bondLimit, findBonds } from '../core/structure.js';
 import { BOHR } from '../core/units.js';
 
 const GOLD = 0xf2a900;
@@ -16,6 +16,8 @@ const PAD = 5;              // grid margin around the atoms
 const MAX_POLYS = 150000;
 const SPEED = 0.8;          // swings per second
 const CLOSER = 1.35;        // zoom for vibrations, which have no surfaces around the atoms
+const TRIP = 4;             // seconds from one end of a path to the other
+const REST = 0.7;           // seconds at each end
 const VIEW_DIR = new THREE.Vector3(0.35, 0.45, 1).normalize();
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -168,15 +170,21 @@ export function createViewer(container) {
     let rest = [];              // positions of the atoms
     let motion = null;          // displacement of every atom
     const swing = { playing: true, phase: 0, amplitude: 0.7, arrows: false };
+    let route = null;           // { stops, at, forward, wait, playing, tell, closer }: see travel
     let showLabels = false;
     let dirty = true;           // is there anything new to draw?
 
     // Put the atoms, and the bonds between them, where they are now
     function place() {
         const shift = motion ? swing.amplitude * Math.sin(2 * Math.PI * swing.phase) : 0;
-        const at = rest.map((r, i) => (motion ? r.clone().addScaledVector(motion[i], shift) : r));
+        const from = route && Math.min(Math.floor(route.at), route.stops.length - 2);
+        const at = rest.map((r, i) => {
+            if (route) return route.stops[from][i].clone().lerp(route.stops[from + 1][i], route.at - from);
+            return motion ? r.clone().addScaledVector(motion[i], shift) : r;
+        });
         balls.forEach((ball, i) => ball.position.copy(at[i]));
-        for (const { mesh, i, j } of sticks) {
+        for (const { mesh, i, j, limit } of sticks) {
+            mesh.visible = !limit || at[i].distanceTo(at[j]) < limit;
             mesh.scale.y = at[i].distanceTo(at[j]);
             mesh.position.copy(at[i]).add(at[j]).multiplyScalar(0.5);
             mesh.quaternion.setFromUnitVectors(UP, at[j].clone().sub(at[i]).normalize());
@@ -223,11 +231,10 @@ export function createViewer(container) {
             molecule.add(ball);
             return ball;
         });
-        sticks = findBonds(atoms).map(([i, j]) => {
-            const mesh = new THREE.Mesh(cylinder, bondMaterial);
-            molecule.add(mesh);
-            return { mesh, i, j };
-        });
+        for (const { mesh } of sticks) mesh.removeFromParent();
+        sticks = [];
+        bond(findBonds(atoms));
+        route = null;
         vibrate(null);
         const distance = 2.1 * Math.max(...half);
         if (resetView) {
@@ -236,6 +243,41 @@ export function createViewer(container) {
         } else if (camera.position.length() < distance) {
             camera.position.setLength(distance);
         }
+    }
+
+    // Draw bonds between pairs of atoms; those with a limit (bohr) only while they are shorter
+    function bond(pairs, limitOf = () => null) {
+        for (const [i, j] of pairs) {
+            const mesh = new THREE.Mesh(cylinder, bondMaterial);
+            molecule.add(mesh);
+            sticks.push({ mesh, i, j, limit: limitOf(i, j) });
+        }
+    }
+
+    // Go back and forth between geometries of the molecule, lists of atoms as for setMolecule,
+    // or stop with null. tell(k) is called when the atoms get to number k.
+    function travel(geometries, atoms, tell = () => {}) {
+        for (const { mesh } of sticks) mesh.removeFromParent();
+        sticks = [];
+        route = null;
+        if (geometries) {
+            const { center, half } = box;
+            const stops = geometries.map(list => list.map(a => new THREE.Vector3(...['x', 'y', 'z'].map((k, q) => a[k] / BOHR - center[q]))));
+            const reach = Math.max(...stops.flat().map(r => r.length()));
+            route = { stops, at: 0, forward: true, wait: 0, playing: false, tell, closer: Math.min(CLOSER, Math.max(...half) / (reach + 1)) };
+            const pairs = new Map(geometries.flatMap(findBonds).map(([i, j]) => [`${i} ${j}`, [i, j]]));
+            bond(pairs.values(), (i, j) => bondLimit(atoms[i], atoms[j]) / BOHR);
+        } else {
+            bond(findBonds(atoms));
+        }
+        place();
+    }
+
+    // Any of at, the number of a geometry, and playing
+    function setTravel(changes) {
+        if (!route) return;
+        Object.assign(route, changes, { wait: 0 });
+        place();
     }
 
     // Swing the atoms along a normal mode (3 numbers per atom), or stop with null
@@ -307,7 +349,7 @@ export function createViewer(container) {
         const width = size.width / parts;
         camera.aspect = width / size.height;
         // Keep all of the molecule in a narrow view
-        camera.zoom = Math.min(1, 0.72 * camera.aspect) * (motion ? CLOSER : 1);
+        camera.zoom = Math.min(1, 0.72 * camera.aspect) * (route ? route.closer : motion ? CLOSER : 1);
         camera.updateProjectionMatrix();
         renderer.setScissorTest(true);
         for (let k = 0; k < parts; k++) {
@@ -329,11 +371,23 @@ export function createViewer(container) {
             swing.phase = (swing.phase + elapsed * SPEED) % 1;
             place();
         }
+        if (route?.playing) {
+            const last = route.stops.length - 1;
+            const passed = Math.round(route.at);
+            if (route.wait > 0) {
+                route.wait -= elapsed;
+            } else {
+                route.at = Math.max(0, Math.min(last, route.at + (route.forward ? 1 : -1) * elapsed * last / TRIP));
+                if (route.at === 0 || route.at === last) Object.assign(route, { forward: route.at === 0, wait: REST });
+                place();
+                if (Math.round(route.at) !== passed) route.tell(Math.round(route.at));
+            }
+        }
         if (controls.update() || dirty) {
             dirty = false;
             render();
         }
     });
 
-    return { setMolecule, vibrate, setSwing, highlight, setLabels, setFields, clearFields, setIsovalue, getBox: () => box };
+    return { setMolecule, vibrate, setSwing, travel, setTravel, highlight, setLabels, setFields, clearFields, setIsovalue, getBox: () => box };
 }

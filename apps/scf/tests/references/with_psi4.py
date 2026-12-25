@@ -181,6 +181,15 @@ def properties(key):
     return out
 
 
+# The transition state close to a geometry, with Psi4's own optimizer
+def reaction(key):
+    mol, method = prepare(key)
+    psi4.set_options({'opt_type': 'ts', 'full_hess_every': 1, 'g_convergence': 'gau_verytight', 'geom_maxiter': 50})
+    value = psi4.optimize(**method, molecule=mol)
+    X = mol.geometry().np
+    return {'energy': value, 'distances': np.linalg.norm(X[:, None] - X[None], axis=2)}
+
+
 # Of ωB97X-D
 def dispersion(key):
     name, method = key.split()
@@ -205,6 +214,7 @@ CASES = {
     + ['h2o def2-svp cam-b3lyp tda', 'h2o def2-svp cam-b3lyp full'],
     dichroism: [f'h2o2 def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']] + ['h2o2 def2-svp cam-b3lyp full', 'h2o2+ def2-svp b3lyp full'],
     properties: ['h2o def2-svp hf', 'hi def2-svp b3lyp', 'ch2o def2-tzvp pbe', 'o2 def2-tzvp hf', 'ch3cl def2-svp blyp'],
+    reaction: ['hcn-ts def2-svp hf', 'h3-ts def2-svp hf'],
     dispersion: ['ch4-dimer wb97x-d', 'ch3cl wb97x-d', 'hi wb97x-d'],
 }
 

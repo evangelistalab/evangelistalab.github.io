@@ -1,7 +1,7 @@
 // Page code for the SCF app: the input, and the worker that does the calculations.
 
 import { $, all, el, fixed, plural, seconds } from './dom.js';
-import { EXAMPLES } from './examples.js';
+import { EXAMPLES, REACTIONS } from './examples.js';
 import { formatGeometry, parseGeometry, sameGeometry } from './geometry.js';
 import { createLadder } from './ladder.js';
 import { levelOf } from './names.js';
@@ -10,6 +10,7 @@ import { createResults } from './results.js';
 import { createView } from './view.js';
 import { BASES } from '../core/elements.js';
 import { METHODS } from '../core/functionals.js';
+import { KJ } from '../core/units.js';
 
 const DECIMALS = 5;             // of optimized geometries
 
@@ -18,6 +19,8 @@ const DECIMALS = 5;             // of optimized geometries
 const TASKS = {
     energy: {},
     optimize: { optimize: true },
+    transition: { transition: true, vibrations: true },
+    path: { transition: true, vibrations: true, path: true },
     excited: { excited: true, warning: 'Excitation energies change with the geometry, so these may not be the ones of the molecule at equilibrium.' },
     magnetic: { magnetic: true, warning: 'Magnetic fields at the nuclei are sensitive to bond lengths, so these may not be the values of the molecule at equilibrium.' },
     vibrations: { vibrations: true, warning: 'Frequencies and thermochemistry are only meaningful at a stationary point.' },
@@ -35,13 +38,14 @@ let result = null;              // null while it runs
 let history = [];               // SCF iterations at the latest geometry
 let steps = [];                 // steps of the latest geometry optimization
 let optimizing = false;         // is it taking steps?
-let original = null;            // geometry text before the last optimization, to undo it
+let passed = [];                // points of the latest reaction path
+let original = null;            // geometry text before the program changed it, to go back
 
 let correction = 'none';        // the dispersion correction, for methods without their own
 
 const showMethod = createLadder($('method'), $('method-button'), $('methods'), METHODS);
-const view = createView(message => worker.postMessage({ type: 'field', ...message }));
-const results = createResults({ show: what => view.show(what), highlight: atoms => view.highlight(atoms) });
+const view = createView(message => worker.postMessage({ type: 'field', ...message }), what => results.setMode(what?.mode));
+const results = createResults({ show: what => view.show(what), getPoint: () => view.getPoint(), highlight: atoms => view.highlight(atoms) });
 
 // ---------------------------------------------------------------- input
 
@@ -73,7 +77,8 @@ function readInput(options = {}) {
         // The box has rounded numbers: go on with those of the calculation
         atoms: sameGeometry(atoms, molecule) ? molecule : atoms, charge, multiplicity,
         method, basis: $('basis').value, dispersion: $('dispersion').value === 'd3', grid: $('grid').value, guess: $('guess').value,
-        optimize: Boolean(options.optimize), vibrations: Boolean(options.vibrations), magnetic: Boolean(options.magnetic),
+        optimize: Boolean(options.optimize), transition: Boolean(options.transition), along: options.along ?? null, path: Boolean(options.path),
+        vibrations: Boolean(options.vibrations), magnetic: Boolean(options.magnetic),
         excited: options.excited ? { count, spins: $('spins').value, tamm: $('theory').value === 'tamm' } : null,
     };
 }
@@ -160,11 +165,17 @@ function press({ dataset: { task: name, open } }) {
     $('ask').showModal();
 }
 
-// optimize: before the task, unless the forces vanish
-function start(name, { resetView = false, open = null, optimize = false } = {}) {
+// optimize: before the task, unless the forces vanish; along: the direction in which to look for
+// a transition state, or null
+function start(name, { resetView = false, open = null, optimize = false, along = null } = {}) {
     tidyGeometry();
     if (name === 'optimize' && isStationary()) {
         setStatus('The forces already vanish at this geometry: there is nothing to optimize.');
+        return;
+    }
+    if (name === 'transition' && isCurrent() && describePoint(result, input).kind === 'transition') {
+        setStatus('This geometry is a transition state already.');
+        if (open) results.openTab(open);
         return;
     }
     if (isRunning()) stopWorker();      // an idle worker is kept, along with its helpers
@@ -172,7 +183,7 @@ function start(name, { resetView = false, open = null, optimize = false } = {}) 
     [task, opens] = [name, open];
     clear();
     try {
-        input = readInput({ optimize, ...TASKS[task] });
+        input = readInput({ optimize, along, ...TASKS[task] });
     } catch (err) {
         fail(err.message);
         return;
@@ -180,9 +191,9 @@ function start(name, { resetView = false, open = null, optimize = false } = {}) 
     if (input.atoms !== molecule) setOriginal(null);
     molecule = input.atoms;
     view.setMolecule(molecule, { resetView });
-    [history, steps, optimizing] = [[], [], input.optimize];
+    [history, steps, passed, optimizing] = [[], [], [], input.optimize || input.transition];
     [started, written] = [performance.now(), $('geometry').value];
-    $('steps-panel').hidden = !input.optimize;
+    $('steps-panel').hidden = !optimizing;
     results.drawProgress(history, steps);
     setRunning(true);
     setStatus('Starting…');
@@ -216,10 +227,20 @@ function receive({ type, id, value, ...data }) {
             molecule = value.atoms;
             view.setMolecule(molecule);
             results.drawProgress(history, steps);
-            showPoint({ kind: 'slope', name: 'Optimizing…', detail: `Step ${value.step}: largest force ${largestForce(value.force)}.` });
+            const name = input.transition ? 'Searching for a transition state…' : 'Optimizing…';
+            showPoint({ kind: 'slope', name, detail: `Step ${value.step}: largest force ${largestForce(value.force)}.` });
+        },
+        point() {
+            passed.push(value);
+            optimizing = false;
+            view.setMolecule(value.atoms);
+            if (passed.length === 1) results.openTab('path');
+            results.drawProfile(passed);
+            const down = (value.energy - passed[0].energy) * KJ;
+            if (down) setStatus(`Going down ${value.side ? 'the other side' : 'one side'}: ${fixed(down, 1)} kJ/mol`);
         },
         stage() {
-            setStatus(`${prefix}${value}…`);
+            if (!passed.length) setStatus(`${prefix}${value}…`);
             $('progress').removeAttribute('value');
         },
         progress() {
@@ -249,8 +270,9 @@ function finish() {
     const moved = steps.length > 1;
     if (moved && $('geometry').value === written) {             // not edited in the meantime
         $('geometry').value = formatGeometry(molecule, DECIMALS);
-        setOriginal(written);
+        setOriginal(written, input.transition ? 'Undo search' : 'Undo optimization');
     }
+    if (passed.length) view.setMolecule(molecule);
     setStatus(...summarize(moved));
     results.setResult(result, input, molecule);
     results.drawProgress(result.history, optimization?.steps ?? []);
@@ -259,7 +281,8 @@ function finish() {
     compare();
 
     const [vibrating, exciting] = [input.vibrations && vibrations.modes?.length, input.excited && excited.states?.length];
-    if (vibrating) view.show({ mode: 0 });
+    if (input.path && result.path.points) view.show({ point: 0, playing: true });
+    else if (vibrating) view.show({ mode: 0 });
     else if (exciting) view.show({ state: 0, pair: 0 });
     else view.show({ orbital: Math.max(result.orbitals[0].no - 1, 0), spin: 0 });
     if (opens) results.openTab(opens);
@@ -267,31 +290,35 @@ function finish() {
 
 // What the last calculation did, and if something went wrong
 function summarize(moved) {
-    const { converged, history: iterations, optimization, vibrations, excited, magnetic } = result;
+    const { converged, history: iterations, optimization, vibrations, excited, magnetic, path } = result;
     if (!converged) return [`Not converged after ${iterations.length} iterations. The numbers below are not reliable.`, true];
     if (moved && !optimization.converged) return [`The forces do not vanish yet after ${steps.length} steps. Optimize again to go on from here.`, true];
-    const error = (input.vibrations && vibrations.error) || (input.excited && excited.error) || (input.magnetic && magnetic.error);
+    const error = (input.vibrations && vibrations.error) || (input.excited && excited.error)
+        || (input.magnetic && magnetic.error) || (input.path && path.error);
     if (error) return [error, true];
     const done = [
-        ...(moved ? [`optimized the geometry in ${plural(steps.length, 'step')}`] : []),
-        ...(input.vibrations ? [`computed ${plural(vibrations.modes.length, 'vibration')}`] : []),
+        ...(moved ? [`${input.transition ? 'found the transition state' : 'optimized the geometry'} in ${plural(steps.length, 'step')}`] : []),
+        ...(input.path ? [`followed the path to both sides in ${plural(path.points.length - 1, 'point')}`] : []),
+        ...(input.vibrations && !input.transition ? [`computed ${plural(vibrations.modes.length, 'vibration')}`] : []),
         ...(input.excited ? [`found ${plural(excited.states.length, 'excited state')}`] : []),
         ...(input.magnetic ? [magnetic.g ? 'computed the g-tensor' : 'computed the magnetic shieldings'] : []),
     ];
-    const text = done.join(' and ') || (input.optimize ? 'the forces vanish already' : `converged in ${plural(iterations.length, 'iteration')}`);
+    const text = done.join(' and ') || (input.optimize ? 'the forces vanish already'
+        : input.transition ? 'this geometry is a transition state' : `converged in ${plural(iterations.length, 'iteration')}`);
     return [`${text[0].toUpperCase()}${text.slice(1)} (${seconds(performance.now() - started)}).`];
 }
 
-function setOriginal(text) {
+function setOriginal(text, label = '') {
     original = text;
     $('restore').hidden = text === null;
+    $('restore').textContent = label;
 }
 
 // ---------------------------------------------------------------- controls
 
 function load(example) {
     $('geometry').value = example.xyz;
-    $('charge').value = 0;
+    $('charge').value = example.charge ?? 0;
     $('multiplicity').value = example.multiplicity ?? 1;
     updateControls();
     start('energy', { resetView: true });
@@ -324,11 +351,13 @@ function updateControls() {
     [full.textContent, tamm.textContent] = dft ? ['Full TDDFT', 'Tamm–Dancoff (TDA)'] : ['Full TDHF', 'CIS'];
 }
 
-$('examples').append(...EXAMPLES.map(example => {
-    const button = el('button', { type: 'button', className: 'qc-chip', title: example.name, ariaLabel: example.name }, example.formula);
-    button.addEventListener('click', () => load(example));
-    return button;
-}));
+for (const [id, list] of [['examples', EXAMPLES], ['reactions', REACTIONS]]) {
+    $(id).append(...list.map(example => {
+        const button = el('button', { type: 'button', className: 'qc-chip', title: example.name, ariaLabel: example.name }, example.formula);
+        button.addEventListener('click', () => load(example));
+        return button;
+    }));
+}
 for (const [key, name] of Object.entries(BASES)) $('basis').add(new Option(name, key));
 for (const id of ['method', 'dispersion', 'basis', 'guess', 'grid']) $(id).addEventListener('change', restart);
 for (const id of ['spins', 'theory', 'count']) {
@@ -359,7 +388,24 @@ $('geometry').addEventListener('input', e => {
 });
 $('restore').addEventListener('click', () => {
     $('geometry').value = original;
-    start('energy');
+    // After looking at a point of a path, the results are still those of the geometry before
+    if (isCurrent()) {
+        setOriginal(null);
+        compare();
+    } else {
+        start('energy');
+    }
+});
+$('climb').addEventListener('click', () => {
+    const mode = view.getMode();
+    if (!isCurrent()) setStatus('The geometry has changed since these vibrations: compute them again.', true);
+    else if (mode !== undefined) start('transition', { open: 'path', along: result.vibrations.modes[mode].displacements });
+});
+$('use').addEventListener('click', () => {
+    const { atoms } = result.path.points[view.getPoint()];
+    if (isCurrent()) setOriginal($('geometry').value, 'Back to the transition state');
+    $('geometry').value = formatGeometry(atoms, DECIMALS);
+    compare();
 });
 
 // Copy the geometry in the text box as an xyz file

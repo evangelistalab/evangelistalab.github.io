@@ -12,14 +12,27 @@ const LINEAR = 0.01;
 
 const radius = symbol => COVALENT[ELEMENTS.indexOf(symbol)];
 
+// Longest distance (Å) at which two atoms count as bonded
+export const bondLimit = (a, b) => 1.25 * (radius(a.symbol) + radius(b.symbol));
+
 // Pairs of bonded atoms [i, j, distance]
 export function findBonds(atoms) {
     const bonds = [];
     atoms.forEach((a, i) => atoms.slice(i + 1).forEach((b, k) => {
         const d = norm(between(a, b));
-        if (d > 0.01 && d < 1.25 * (radius(a.symbol) + radius(b.symbol))) bonds.push([i, i + 1 + k, d]);
+        if (d > 0.01 && d < bondLimit(a, b)) bonds.push([i, i + 1 + k, d]);
     }));
     return bonds;
+}
+
+// The molecules among some atoms: lists of those held together by bonds
+export function findMolecules(atoms) {
+    const label = atoms.map((_, i) => i);
+    for (const [i, j] of findBonds(atoms)) {
+        const [from, to] = [label[j], label[i]];
+        label.forEach((l, k) => { if (l === from) label[k] = to; });
+    }
+    return [...new Set(label)].map(l => atoms.filter((_, k) => label[k] === l));
 }
 
 // Angles between bonds [i, j, k, degrees] at the atom j

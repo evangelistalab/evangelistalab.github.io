@@ -10,6 +10,7 @@ const PICTURES = {
     slope: ['M3 3C12 4 14 19 27 19', [13, 7]],
     stationary: ['M3 17H27', [15, 12.5]],
     minimum: ['M3 3C8 24 22 24 27 3', [15, 14]],
+    transition: ['M3 20C8 2 22 2 27 20', [15, 2.5]],
     saddle: ['M3 20C8 2 22 2 27 20', [15, 2.5]],
 };
 
@@ -28,6 +29,7 @@ export function describePoint(result, input) {
         slope: () => ['Not a stationary point', `Largest force ${largestForce(force)} for ${level}.`],
         stationary: () => ['Stationary point', 'The forces vanish. Vibrations tell whether it is a minimum.'],
         minimum: () => ['Minimum', `The forces vanish for ${level}, and no vibration is imaginary.`],
+        transition: () => ['Transition state', `The forces vanish for ${level}, and the energy goes down along one vibration, of ${wavenumber(imaginary[0].frequency)} cm⁻¹.`],
         saddle: () => ['Saddle point, not a minimum', `The forces vanish for ${level}, but ${plural(imaginary.length, 'vibration is', 'vibrations are')} imaginary.`],
         flat: () => ['Stationary point', `Probably a minimum: ${wavenumber(imaginary[0].frequency)} cm⁻¹ may be a numerical error.`],
     };

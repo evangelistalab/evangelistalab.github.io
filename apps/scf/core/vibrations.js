@@ -1,7 +1,7 @@
 // Normal modes, infrared intensities and thermochemistry from a Hessian, for an
 // ideal gas of rigid rotors and harmonic oscillators.
 
-import { dot, eigh, matmul } from './linalg.js';
+import { columns, dot, eigh, matmul } from './linalg.js';
 import { massOf, rigidMotions, rotorMoments, without } from './structure.js';
 import { ALPHA, CM, ROTATORY } from './units.js';
 import { inner, norm, position } from './vectors.js';
@@ -14,15 +14,19 @@ const TINY = 30;                        // cm⁻¹, imaginary frequencies that s
 
 // Is a geometry a stationary point of the energy, and of which kind? force is the
 // largest one, or null if not known, and modes those of normalModes, if known:
-// 'unknown', 'slope', 'stationary' (of an unknown kind), 'minimum', 'saddle' or 'flat',
-// if the frequencies are too small to tell.
+// 'unknown', 'slope', 'stationary' (of an unknown kind), 'minimum', 'transition' if there is
+// one way down, 'saddle' if there are more, or 'flat' if the frequencies are too small to tell.
 export function kindOfPoint(force, modes = null) {
     if (force === null) return 'unknown';
     if (force > FORCELESS) return 'slope';
     if (!modes) return 'stationary';
-    const lowest = Math.min(...modes.map(m => m.frequency));
-    return lowest < -TINY ? 'saddle' : lowest < 0 ? 'flat' : 'minimum';
+    const order = imaginary(modes).length;
+    if (order) return order === 1 ? 'transition' : 'saddle';
+    return modes.some(m => m.frequency < 0) ? 'flat' : 'minimum';
 }
+
+// The modes along which the energy surely goes down
+export const imaginary = modes => modes.filter(m => m.frequency < -TINY);
 
 // atoms in any unit; hess in Eh/bohr²; dipoles, derivatives of the dipole (3 × 3
 // atoms, in e); axial, null or the axial tensors of dichroism.js. Returns the modes by
@@ -32,30 +36,39 @@ export function kindOfPoint(force, modes = null) {
 export function normalModes(atoms, hess, dipoles, axial = null) {
     const n3 = 3 * atoms.length;
     const masses = atoms.map(a => massOf(a.symbol));
-    const rigid = rigidMotions(atoms.map(position), masses);
-    if (rigid.length >= n3) return [];
-    const weights = Float64Array.from({ length: n3 }, (_, i) => 1 / Math.sqrt(masses[Math.floor(i / 3)]));
-    const H = restoreInvariance(hess, atoms.length).map((v, k) => v * weights[Math.floor(k / n3)] * weights[k % n3]);
-    // Project out the rigid motions, and move them out of the way
-    const P = without(rigid, n3);
-    const F = matmul(P, matmul(H, P, n3, n3, n3), n3, n3, n3).map((v, k) => v + 1e4 * ((k % (n3 + 1) === 0 ? 1 : 0) - P[k]));
-    const { values, vectors } = eigh(F, n3);
-    return Array.from({ length: n3 - rigid.length }, (_, k) => {
-        const move = weights.map((w, i) => vectors[i * n3 + k] * w);
+    const { values, vectors, weights } = curvatures(restoreInvariance(hess, atoms.length), atoms.map(position), masses);
+    return Array.from(values, (value, k) => {
+        const move = weights.map((w, i) => vectors[i * values.length + k] * w);
         const along = tensors => [0, 1, 2].map(q => dot(move, tensors.subarray(q * n3, (q + 1) * n3)));
         const change = along(dipoles);
         const farthest = Math.max(...atoms.map((__, a) => norm(move.subarray(3 * a, 3 * a + 3))));
         return {
-            frequency: Math.sign(values[k]) * Math.sqrt(Math.abs(values[k])) * WAVENUMBER,
+            frequency: Math.sign(value) * Math.sqrt(Math.abs(value)) * WAVENUMBER,
             intensity: INTENSITY * norm(change) ** 2, rotation: axial && ROTATION * inner(change, along(axial)),
             displacements: Array.from(move, v => v / farthest),
         };
     });
 }
 
+// Curvatures (values, increasing) of a Hessian at some points, and their directions (vectors,
+// in columns), without the translations and rotations: all in coordinates times √mass, and
+// weights has the 1/√mass of each coordinate
+export function curvatures(hess, points, masses = points.map(() => 1)) {
+    const n3 = 3 * points.length;
+    const rigid = rigidMotions(points, masses);
+    const count = n3 - rigid.length;
+    const weights = Float64Array.from({ length: n3 }, (_, i) => 1 / Math.sqrt(masses[Math.floor(i / 3)]));
+    const H = hess.map((v, k) => v * weights[Math.floor(k / n3)] * weights[k % n3]);
+    // Project out the rigid motions, and move them out of the way
+    const P = without(rigid, n3);
+    const F = matmul(P, matmul(H, P, n3, n3, n3), n3, n3, n3).map((v, k) => v + 1e4 * ((k % (n3 + 1) === 0 ? 1 : 0) - P[k]));
+    const { values, vectors } = eigh(F, n3);
+    return { values: values.subarray(0, count), vectors: columns(vectors, n3, n3, 0, count), weights };
+}
+
 // The energy does not change when the molecule moves as a whole. The finite grid
 // breaks this a little; it is restored by the blocks of each atom with itself.
-function restoreInvariance(hess, natom) {
+export function restoreInvariance(hess, natom) {
     const n3 = 3 * natom;
     const H = hess.slice();
     for (let a = 0; a < natom; a++) {
@@ -96,4 +109,13 @@ export function thermochemistry(atoms, frequencies, multiplicity, { temperature:
     const energy = zpe + thermal / EH;
     const enthalpy = energy + kT / EH;
     return { zpe, thermal: energy, enthalpy, gibbs: enthalpy - T * S / EH, entropy: S * AVOGADRO };
+}
+
+// How fast a reaction is, in 1/s, by transition state theory: from the difference of the Gibbs
+// energies of the transition state and the start (Eh), with Wigner's estimate of tunneling from
+// the imaginary frequency
+export function rateConstant(barrier, imaginaryFrequency, T) {
+    const kT = K_B * T;
+    const quantum = Math.abs(imaginaryFrequency) / CM * EH / kT;
+    return (1 + quantum ** 2 / 24) * kT / H_PLANCK * Math.exp(-barrier * EH / kT);
 }

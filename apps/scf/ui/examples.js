@@ -46,3 +46,49 @@ H 2.3949 -0.0317 -1.3617
 H 0.9348 -0.7166 -2.1215` },
     { name: 'Benzene', formula: 'C₆H₆', xyz: benzene },
 ];
+
+// Rough geometries, which the search for a transition state improves
+export const REACTIONS = [
+    { name: 'Hydrogen isocyanide to hydrogen cyanide', formula: 'HNC → HCN', xyz: `C 0.0 0.0 0.0
+N 1.2 0.0 0.0
+H 0.3 1.2 0.0` },
+    { name: 'Substitution at methyl chloride by chloride (SN2)', formula: 'Cl⁻ + CH₃Cl', charge: -1, xyz: `C 0.0 0.0 0.0
+Cl 2.3 0.0 0.0
+Cl -2.3 0.0 0.0
+H 0.0 1.1 0.0
+H 0.0 -0.5 0.9
+H 0.0 -0.5 -0.9` },
+    { name: 'Vinyl alcohol to acetaldehyde', formula: 'Enol → aldehyde', xyz: `C 1.0 0.2 0.0
+C -0.2 -0.5 0.0
+O -1.2 0.4 0.0
+H 1.2 0.8 0.8
+H 1.9 -0.4 -0.4
+H -0.5 -1.6 0.1
+H -0.2 1.1 -0.3` },
+    { name: 'Ring opening of cyclobutene to butadiene', formula: 'Cyclobutene → butadiene', xyz: `C -1.1 -0.6 0.1
+C 1.1 -0.6 -0.1
+C -0.7 0.7 -0.1
+C 0.7 0.7 0.1
+H -0.9 -1.1 1.1
+H -1.9 -1.1 -0.4
+H 0.9 -1.1 -1.1
+H 1.9 -1.1 0.4
+H -1.3 1.6 -0.4
+H 1.3 1.6 0.4` },
+    { name: 'Diels–Alder reaction of butadiene and ethylene', formula: 'Diels–Alder', xyz: `C 0.4 1.4 0.5
+C 0.4 -1.4 0.5
+C 1.3 -0.7 -0.3
+C 1.3 0.7 -0.3
+C -1.6 0.7 -0.2
+C -1.6 -0.7 -0.2
+H 1.9 -1.2 -1.1
+H 1.9 1.2 -1.1
+H 0.4 2.5 0.4
+H 0.4 -2.5 0.4
+H 0.1 1.1 1.5
+H 0.1 -1.1 1.5
+H -1.5 1.2 -1.2
+H -1.5 -1.2 -1.2
+H -2.1 1.2 0.6
+H -2.1 -1.2 0.6` },
+];

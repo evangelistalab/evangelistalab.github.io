@@ -12,8 +12,9 @@ const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
 const isovalues = { orbital: 0.05, total: 0.05, spin: 0.02, potential: 0.002, pair: 0.04, change: 0.004 };
 const kindOf = what => (what.density ?? (what.change ? 'change' : what.state !== undefined ? 'pair' : 'orbital'));
 
-// request(message) asks the worker for a field: { what, box, id }
-export function createView(request) {
+// request(message) asks the worker for a field: { what, box, id }, and tell(what) is called
+// when something else is shown, or null
+export function createView(request, tell) {
     const viewer = createViewer($('viewer'));
     let result = null;
     let shown = null;
@@ -21,6 +22,8 @@ export function createView(request) {
     let waiting = false;            // for the worker
     let next = null;                // only the newest request waits its turn
     const swing = { playing: true, amplitude: 0.7, arrows: false };
+    let route = null;               // the path that the atoms are on
+    let traveling = true;           // along it
 
     function send() {
         waiting = true;
@@ -30,13 +33,25 @@ export function createView(request) {
 
     function show(what) {
         const moving = what.mode !== undefined;
+        const going = what.point !== undefined;
         // Picking the same mode again stops it, or lets it go on
         if (moving && shown?.mode === what.mode) return setSwing({ playing: !swing.playing });
-        if (shown?.mode !== undefined || moving) viewer.vibrate(moving ? result.vibrations.modes[what.mode].displacements : null);
+        if (going) {
+            if (shown?.mode !== undefined) viewer.vibrate(null);
+            if (route !== result.path) viewer.travel(result.path.points.map(p => p.atoms), result.atoms, arrive);
+            route = result.path;
+        } else {
+            leavePath();
+            if (shown?.mode !== undefined || moving) viewer.vibrate(moving ? result.vibrations.modes[what.mode].displacements : null);
+        }
         shown = what;
         latest++;                   // forget a field that is still on its way
         next = null;
-        if (moving) {
+        if (going) {
+            clearFields();
+            viewer.setTravel({ at: what.point });
+            setTraveling(Boolean(what.playing) && !stillness.matches);
+        } else if (moving) {
             clearFields();
             if (!stillness.matches) setSwing({ playing: true });
         } else {
@@ -48,6 +63,17 @@ export function createView(request) {
         return undefined;
     }
 
+    // The atoms went on to a point of the path
+    function arrive(point) {
+        shown = { point };
+        describe();
+    }
+
+    function leavePath() {
+        if (route) viewer.travel(null, result.atoms);
+        route = null;
+    }
+
     function clearFields() {
         viewer.clearFields();
         $('halves').hidden = true;
@@ -56,15 +82,26 @@ export function createView(request) {
 
     function describe() {
         markPicked(shown ? keyOf(shown) : null);
-        const moving = shown?.mode !== undefined;
-        $('iso').hidden = moving;
+        const [moving, going] = [shown?.mode !== undefined, shown?.point !== undefined];
+        $('iso').hidden = moving || going;
         $('motion').hidden = !moving;
+        $('travel').hidden = !going;
+        if (going) {
+            $('place').max = result.path.points.length - 1;
+            $('place').value = shown.point;
+        }
         $('pairs').hidden = shown?.state === undefined;
         $('shown').textContent = shown ? caption(shown) : '';
         if (shown?.state !== undefined) drawPairs();
+        tell(shown);
     }
 
-    function caption({ orbital, spin, density, mode, state }) {
+    function caption({ orbital, spin, density, mode, state, point }) {
+        if (point !== undefined) {
+            const { points } = result.path;
+            const where = { 0: 'Start', [points.length - 1]: 'End', [points.findIndex(p => p.s === 0)]: 'Transition state' }[point] ?? 'On the path';
+            return `${where} · ${fixed((points[point].energy - points[0].energy) * KJ, 1)} kJ/mol`;
+        }
         if (mode !== undefined) return `Mode ${mode + 1} · ${wavenumber(result.vibrations.modes[mode].frequency)} cm⁻¹`;
         if (density) return { total: 'Electron density', spin: 'Spin density (α − β)', potential: 'Electrostatic potential on a surface of constant density' }[density];
         if (state !== undefined) {
@@ -121,6 +158,14 @@ export function createView(request) {
     // Without motion, arrows tell how the atoms move
     setSwing(stillness.matches ? { playing: false, arrows: true } : {});
 
+    function setTraveling(on) {
+        traveling = on;
+        viewer.setTravel({ playing: on });
+        $('go').textContent = on ? 'Stop' : 'Play';
+    }
+    $('go').addEventListener('click', () => setTraveling(!traveling));
+    $('place').addEventListener('input', () => show({ point: Number($('place').value) }));
+
     $('labels').addEventListener('click', () => {
         const on = $('labels').getAttribute('aria-pressed') !== 'true';
         $('labels').setAttribute('aria-pressed', on);
@@ -136,6 +181,10 @@ export function createView(request) {
         highlight: viewer.highlight,
         setMolecule: viewer.setMolecule,
 
+        // What is shown of a path or the vibrations: a number, or undefined
+        getPoint: () => shown?.point,
+        getMode: () => shown?.mode,
+
         // The worker has the orbitals of a new result
         setResult(value) {
             result = value;
@@ -144,6 +193,7 @@ export function createView(request) {
 
         // Forget the result: its orbitals are gone. If the worker is too, it will not answer.
         clear({ stopped = false } = {}) {
+            leavePath();
             if (shown?.mode !== undefined) viewer.vibrate(null);
             result = null;
             shown = null;

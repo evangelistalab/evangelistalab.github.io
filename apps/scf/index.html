@@ -53,6 +53,8 @@
             <section class="qc-panel qc-input" aria-labelledby="qc-input-heading">
                 <h2 id="qc-input-heading">Molecule</h2>
                 <div id="qc-examples" class="qc-chips" role="group" aria-label="Example molecules"></div>
+                <p id="qc-reactions-label" class="qc-small">Reactions, close to the transition state:</p>
+                <div id="qc-reactions" class="qc-chips" role="group" aria-labelledby="qc-reactions-label"></div>
                 <div class="qc-panel-head">
                     <label for="qc-geometry">Geometry (symbol x y z, in Å)</label>
                     <button type="button" id="qc-copy" class="qc-icon" title="Copy as an xyz file" aria-label="Copy as an xyz file"><svg
@@ -96,6 +98,8 @@
             <section id="qc-tasks" class="qc-panel qc-tasks" aria-label="Calculate">
                 <button type="button" class="qc-task" data-task="energy" title="Energy, orbitals and forces at this geometry">Energy</button>
                 <button type="button" class="qc-task" data-task="optimize" title="Follow the forces to where they vanish">Optimize geometry</button>
+                <button type="button" class="qc-task" data-task="transition" data-open="path" title="Find the top of the barrier close to this geometry">Transition state</button>
+                <button type="button" class="qc-task" data-task="path" data-open="path" title="Find the transition state, and go down from it on both sides">Reaction path</button>
                 <button type="button" class="qc-task" data-task="excited" data-open="excited" title="Absorption of light at this geometry">Excited states</button>
                 <button type="button" class="qc-task" data-task="magnetic" data-open="magnetic"></button>
                 <button type="button" class="qc-task" data-task="vibrations" data-open="vibrations" title="Normal modes, infrared spectrum and thermochemistry at this geometry">Vibrations</button>
@@ -126,6 +130,12 @@
                     <input type="range" id="qc-isovalue" min="-3" max="-0.7" step="0.05">
                     <span id="qc-isovalue-value"></span>
                 </div>
+                <div id="qc-travel" class="qc-slider" hidden>
+                    <button type="button" id="qc-go" class="qc-chip">Stop</button>
+                    <label for="qc-place">Path</label>
+                    <input type="range" id="qc-place" min="0" step="1">
+                    <button type="button" id="qc-use" class="qc-chip" title="Put this geometry in the box for the next calculation">Use geometry</button>
+                </div>
                 <div id="qc-motion" class="qc-slider" hidden>
                     <button type="button" id="qc-play" class="qc-chip">Stop</button>
                     <label for="qc-amplitude">Amplitude</label>
@@ -146,6 +156,7 @@
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-excited" data-tab="excited" aria-controls="qc-pane-excited">Excited states</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-vibrations" data-tab="vibrations" aria-controls="qc-pane-vibrations">Vibrations</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-thermo" data-tab="thermo" aria-controls="qc-pane-thermo">Thermochemistry</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-path" data-tab="path" aria-controls="qc-pane-path">Reaction</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-convergence" data-tab="convergence" aria-controls="qc-pane-convergence">Convergence</button>
                 </div>
                 <div role="tabpanel" id="qc-pane-summary" aria-labelledby="qc-tab-summary" class="qc-pane" hidden>
@@ -357,6 +368,7 @@
                                 </div>
                                 <p class="qc-small">Select a mode to animate it in the 3D view, and again to stop it.
                                     Harmonic frequencies are usually a few percent higher than measured ones.</p>
+                                <button type="button" id="qc-climb" class="qc-chip" title="Go uphill along this vibration, to a barrier" hidden></button>
                             </div>
                         </div>
                     </div>
@@ -376,6 +388,42 @@
                         <table class="qc-table qc-narrow"><tbody id="qc-thermo"></tbody></table>
                         <p class="qc-small">Ideal gas of rigid rotors and harmonic oscillators. The symmetry number, of
                             rotations that leave the molecule unchanged, is found from the geometry.</p>
+                    </div>
+                </div>
+                <div role="tabpanel" id="qc-pane-path" aria-labelledby="qc-tab-path" class="qc-pane" hidden>
+                    <div data-without="path">
+                        <p id="qc-top" hidden></p>
+                        <div id="qc-no-top">
+                            <p>The easiest way from one minimum of the energy to another goes over a transition state, the
+                                highest point on the way. The program finds it from a geometry close to it, such as those of
+                                the example reactions. Or start from a minimum: compute its vibrations, select the one that
+                                goes in the direction of the reaction, and go uphill along it.</p>
+                            <button type="button" class="qc-chip" data-task="transition" data-open="path">Find the transition state</button>
+                        </div>
+                        <p class="qc-small qc-error" data-error="path"></p>
+                        <button type="button" class="qc-chip" data-task="path" data-open="path">Follow the reaction path</button>
+                    </div>
+                    <div class="qc-split qc-even">
+                        <div id="qc-path-plot" hidden>
+                            <svg id="qc-profile" class="qc-plot" role="img" aria-label="Energy along the reaction path"></svg>
+                            <p class="qc-small" data-with="path">Select a point to see it in the 3D view, or play the reaction there.
+                                <button type="button" id="qc-turn" class="qc-chip">Reverse direction</button></p>
+                        </div>
+                        <div data-with="path">
+                            <h3>Energies (kJ/mol)</h3>
+                            <table class="qc-table">
+                                <thead><tr><th></th><th scope="col">Barrier</th><th scope="col">Back</th><th scope="col">Reaction</th></tr></thead>
+                                <tbody id="qc-barriers"></tbody></table>
+                            <h3>Speed</h3>
+                            <table class="qc-table">
+                                <thead><tr><th></th><th scope="col">Forward</th><th scope="col">Back</th></tr></thead>
+                                <tbody id="qc-rates"></tbody></table>
+                            <h3>Bonds that change (Å)</h3>
+                            <table class="qc-table">
+                                <thead><tr><th></th><th scope="col">Start</th><th scope="col">Top</th><th scope="col">End</th></tr></thead>
+                                <tbody id="qc-changes"></tbody></table>
+                            <p class="qc-small"><span id="qc-barriers-note"></span> <span id="qc-path-note"></span></p>
+                        </div>
                     </div>
                 </div>
                 <div role="tabpanel" id="qc-pane-convergence" aria-labelledby="qc-tab-convergence" class="qc-pane" hidden>
@@ -460,7 +508,16 @@
                 infrared light they absorb, and from them the zero-point energy, enthalpy and entropy. They are
                 computed analytically, which needs the response of the orbitals to moving every nucleus. An
                 imaginary frequency, written with an i, means that the energy goes down along that mode: the
-                geometry is not a minimum but a saddle point, such as the transition state of a reaction.</p>
+                geometry is not a minimum but a saddle point.</p>
+            <p>A saddle point with a single such mode is a transition state, the top of the easiest way between two
+                minima. The search for it goes uphill in one direction, that of the lowest curvature or of the vibration
+                you chose, and downhill in all others. It finds a transition state near the start, but this may
+                belong to another reaction than you had in mind. To see, follow the path: it goes down
+                on both sides, to the two minima that the transition state connects. Transition state theory turns the Gibbs energy
+                of the barrier into a rate constant, with a simple estimate of how much tunneling adds. At room temperature,
+                an error of 6 kJ/mol in the barrier changes the rate by a factor of ten. Hartree–Fock makes most barriers too high and GGAs
+                make them too low, with hybrids in between. No method here can describe a closed shell
+                that comes apart into two radicals, or a double bond twisted by 90°.</p>
             <p>Excited states come from the response of the density to light: at some frequencies even a weak field
                 changes it strongly, and these are the energies of the excitations. This is linear-response
                 time-dependent DFT (TDDFT), or TDHF for Hartree–Fock. The oscillator strength <i>f</i> tells how much
@@ -499,7 +556,12 @@
                 which is also used in place of SAP when there are core potentials; DIIS convergence, or a trust-region
                 second-order method after 30 iterations;
                 Becke partitioning with Lebedev angular grids; analytic gradients, with the fitted two-electron density contracted directly with the derivative
-                integrals and without the small contribution of the moving grid; BFGS optimization from Lindh's model Hessian; a smaller grid for the response of the orbitals; rotatory strengths of excited states in the velocity form, and those of vibrations by <a href="https://doi.org/10.1021/j100251a006">Stephens' theory</a> with <a href="https://doi.org/10.1016/0009-2614(96)00154-6">GIAOs</a>, neither of which depends on the origin; Hirshfeld charges with spherical Hartree–Fock atoms, and ESP charges
+                integrals and without the small contribution of the moving grid; BFGS optimization from Lindh's model Hessian; transition states by
+                <a href="https://doi.org/10.1016/0009-2614(91)90115-p">trust-region image minimization</a> with analytic second
+                derivatives, which <a href="https://doi.org/10.1002/jcc.540150102">Bofill's formula</a> updates in between; reaction
+                paths in mass-weighted coordinates by the method of <a href="https://doi.org/10.1063/1.454172">Page and McIver</a>; rates from
+                <a href="https://doi.org/10.1063/1.1749604">Eyring's equation</a> with
+                <a href="https://doi.org/10.1515/zpch-1932-1920">Wigner's correction</a>; a smaller grid for the response of the orbitals; rotatory strengths of excited states in the velocity form, and those of vibrations by <a href="https://doi.org/10.1021/j100251a006">Stephens' theory</a> with <a href="https://doi.org/10.1016/0009-2614(96)00154-6">GIAOs</a>, neither of which depends on the origin; Hirshfeld charges with spherical Hartree–Fock atoms, and ESP charges
                 fitted on four shells around the molecule (Merz–Singh–Kollman); g-tensors with the effective nuclear charges of
                 <a href="https://doi.org/10.1021/j100205a033">Koseki, Schmidt and Gordon</a>, for H to Ar; nuclear moments from
                 N. J. Stone's tables for the IAEA. The integrals and matrix products run in

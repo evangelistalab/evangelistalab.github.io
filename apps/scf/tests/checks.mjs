@@ -7,9 +7,10 @@ if (process.argv[2] === 'plain') WebAssembly.validate = () => false;
 
 const [
     { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors },
+    { findStationaryPoint }, { reactionPath },
     { METHODS }, { makeAtoms }, { loadKernels }, magnetic, structure, vibration, units,
 ] = await Promise.all([
-    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism',
+    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'stationary', 'path',
     'functionals', 'basis', 'native', 'magnetic', 'structure', 'vibrations', 'units',
 ].map(name => import(`../core/${name}.js`)));
 const read = name => JSON.parse(readFileSync(new URL(name, import.meta.url)));
@@ -25,16 +26,21 @@ function atomsOf(name) {
 }
 
 // key: 'molecule basis method', or 'method-d3' with the dispersion correction
-async function calculate(key, tolerance = 1e-6) {
+function inputOf(key) {
     const [name, basis, label] = key.split(' ');
     const method = label.replace('-d3', '');
     const { charge = 0, multiplicity = 1 } = molecules[name];
-    const result = await runSCF({
+    return {
         atoms: atomsOf(name), charge, multiplicity, method, dispersion: label !== method, basis: basis === 'high-l' ? '../tests/high-l' : basis,
         grid: 'fine', responseGrid: 'fine',
-    }, () => {}, { tolerance });
+    };
+}
+
+async function calculate(key, tolerance = 1e-6) {
+    const input = inputOf(key);
+    const result = await runSCF(input, () => {}, { tolerance });
     if (!result.converged) throw new Error('not converged');
-    return { ...result, multiplicity, atoms: atomsOf(name) };
+    return { ...result, multiplicity: input.multiplicity, atoms: input.atoms };
 }
 
 // Largest difference between two numbers or nested lists of them; null equals only null
@@ -158,6 +164,30 @@ const kinds = {
         return [['tensors', await axialTensors(calc, vectors), expected.tensors, looser(key) * 5e-5]];
     },
 
+    // The search stops at forces of 3e-4 Eh/bohr, and that is most of these differences. With 1e-6,
+    // and steps of 0.05 along the path, its energies are within 3e-5 of the expected ones.
+    async reaction(key, expected) {
+        const input = inputOf(key);
+        const found = await findStationaryPoint(input, 1, () => {});
+        const distances = atoms => atoms.map(a => atoms.map(b => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) / units.BOHR));
+        const errors = [
+            ['energy', found.energy.total, expected.energy, 2e-6],
+            ['distances', distances(found.atoms), expected.distances, 4e-3],
+            ...(expected.frequency ? [['frequency', found.modes[0].frequency, expected.frequency, 10]] : []),
+        ];
+        if (!expected.sides) return errors;
+        const { points, ends } = await reactionPath(input, found, () => {});
+        expected.sides.forEach((side, k) => {
+            const mine = points.filter(p => (k ? p.s >= 0 : p.s <= 0)).map(p => [Math.abs(p.s), p.energy]).sort((a, b) => a[0] - b[0]);
+            errors.push(
+                ['minima', ends[k].energy, side.end, 2e-6],
+                ['distances', distances(ends[k].atoms), side.distances, 4e-3],
+                ['path', side.path.map(([s]) => interpolate(mine, s)), side.path.map(p => p[1]), 5e-4],
+            );
+        });
+        return errors;
+    },
+
     async gshift(key, expected) {
         const { calc } = await calculate(key);
         const { g } = await magnetic.magneticProperties(calc);
@@ -184,9 +214,18 @@ const kinds = {
             ['rings', structure.findRings(hexagon, structure.findBonds(hexagon)), [[0, 1, 2, 3, 4, 5]], 0],
             ['rotations', ['h2o2', 'ch3cl', 'nh4+', 'o2'].map(name => structure.symmetryNumber(atomsOf(name))), [2, 3, 12, 2], 0],
             ['chiral', ['h2o2', 'ch3cl', 'nh4+', 'o2', 'ch4-dimer'].map(name => Number(structure.isChiral(atomsOf(name)))), [1, 0, 0, 0, 0], 0],
+            ['molecules', ['h2o2', 'ch4-dimer'].map(name => structure.findMolecules(atomsOf(name)).map(atoms => atoms.length)), [[4], [5, 5]], 0],
+            // For 80 kJ/mol and 1000i cm⁻¹ at 298.15 K
+            ['logarithm of the rate', Math.log(vibration.rateConstant(80 / units.KJ, -1000, 298.15)), Math.log(0.1181410420), 1e-7],
         ];
     },
 };
+
+// Value at x of the cubic through the four closest of some points [x, y]
+function interpolate(points, x) {
+    const near = [...points].sort((a, b) => Math.abs(a[0] - x) - Math.abs(b[0] - x)).slice(0, 4);
+    return near.reduce((sum, [a, y]) => sum + near.reduce((product, [b]) => (a === b ? product : product * (x - b) / (a - b)), y), 0);
+}
 
 // Oscillator strengths, added up for states of the same energy, whose own ones are not
 // defined. The last energy is left out, because more states may follow.

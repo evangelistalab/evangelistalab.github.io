@@ -553,6 +553,64 @@ def axial(key, step=1e-3):
     return {'tensors': out + nuclei.reshape(3, -1)}
 
 
+def between(X):
+    return np.linalg.norm(X[:, None] - X[None], axis=2)
+
+
+# The transition state close to a geometry, by Newton's method; and for the first case, energies
+# along the path down from there, [[length, energy], ...] on each side with that of the minimum at
+# its end. The path is a solution of dq/ds = −g/|g|, by the method of Runge and Kutta in small steps.
+def reaction(key, step=0.05, count=40):
+    from pyscf.data import elements
+    from scipy.optimize import minimize
+    mf = converged(key)
+    X = mf.mol.atom_coords()
+    for _ in range(20):
+        g = forces(mf).ravel()
+        hessian = mf.Hessian()
+        hessian.auxbasis_response = 2
+        hess = hessian.kernel().transpose(0, 2, 1, 3).reshape(g.size, g.size)
+        if abs(g).max() < 1e-6:
+            break
+        values, vectors = np.linalg.eigh(hess)
+        far = abs(values) > 0.01                # from the zeros of translations and rotations
+        X = X - (vectors[:, far] @ ((g @ vectors[:, far]) / values[far])).reshape(X.shape)
+        mf = converged(key, geometry=X, start=mf.make_rdm1())
+    masses = np.repeat([elements.COMMON_ISOTOPE_MASSES[z] for z in mf.mol.atom_charges()], 3)
+    values, vectors = np.linalg.eigh(hess / np.sqrt(np.outer(masses, masses)))
+    out = {'energy': mf.e_tot, 'distances': between(X), 'frequency': -np.sqrt(-values[0]) * 5140.4871}
+    if key.split()[0] != 'hcn-ts':
+        return out
+
+    def slope(q, start):
+        near = converged(key, geometry=(q / np.sqrt(masses)).reshape(X.shape), start=start)
+        g = forces(near).ravel() / np.sqrt(masses)
+        return -g / np.linalg.norm(g), near
+
+    out['sides'] = []
+    for sign in (1, -1):
+        q = X.ravel() * np.sqrt(masses) + sign * step * vectors[:, 0]
+        points, D = [], mf.make_rdm1()
+        for k in range(1, count + 1):
+            a, near = slope(q, D)
+            D = near.make_rdm1()
+            if k % 8 == 0:
+                points.append([k * step, near.e_tot])
+            b = slope(q + step / 2 * a, D)[0]
+            c = slope(q + step / 2 * b, D)[0]
+            d = slope(q + step * c, D)[0]
+            q = q + step / 6 * (a + 2 * b + 2 * c + d)
+
+        def surface(x):
+            near = converged(key, geometry=x.reshape(X.shape), start=D)
+            return near.e_tot, forces(near).ravel()
+
+        end = minimize(surface, q / np.sqrt(masses), jac=True, method='BFGS', options={'gtol': 1e-6})
+        out['sides'].append({'path': points, 'end': end.fun, 'distances': between(end.x.reshape(X.shape))})
+    out['sides'].sort(key=lambda side: -side['end'])
+    return out
+
+
 CASES = {
     energy: [f'{m} {b} {f}' for m in ['h', 'h2o', 'oh', 'o2', 'nh4+', 'ch2o', 'ch3cl'] for b in ['sto-3g', 'def2-svp'] for f in ['hf', *FUNCTIONALS]]
     + ['hi def2-tzvp pbe', 'n2 cc-pvtz b3lyp', 'h2o pcseg-2 pbe0', 'ch2o def2-tzvpp hf', 'ch2o def2-svpd blyp', 'hi def2-tzvp wb97x-v'],
@@ -570,6 +628,7 @@ CASES = {
                  'ch3cl def2-svp pbe0', 'n2 cc-pvtz hf', 'hi def2-svp hf', 'h2o high-l hf',
                  'h2o def2-svp r2scan', 'h2o def2-svp cam-b3lyp', 'ch2o def2-svp cam-b3lyp', 'h2o def2-svp wb97x-v'],
     axial: ['h2o def2-svp hf', 'h2o def2-svp b3lyp', 'h2o def2-svp r2scan', 'h2o+ def2-svp hf', 'hi def2-svp hf', 'h2o2 def2-svp cam-b3lyp'],
+    reaction: ['hcn-ts def2-svp hf', 'h3-ts def2-svp hf'],
     gshift: ['no2 def2-svp hf', 'no2 def2-svp pbe0', 'h2o+ def2-svp b3lyp', 'cn def2-svp pbe', 'o2 def2-svp hf', 'h2o+ def2-svp cam-b3lyp'],
 }
 

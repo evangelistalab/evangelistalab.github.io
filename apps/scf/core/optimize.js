@@ -2,76 +2,48 @@
 // Hessian of Lindh et al. (1995), which knows which atoms are bonded and so
 // makes Cartesian coordinates converge about as fast as internal ones.
 
-import { Clock, addTimes } from './clock.js';
-import { nuclearGradient } from './gradient.js';
-import { axpy, dot, eigh, largest, matmul } from './linalg.js';
-import { runSCF, summary } from './scf.js';
-import { examine } from './second-order.js';
-import { rigidMotions, without } from './structure.js';
-import { BOHR } from './units.js';
-import { cross, inner, minus, norm, normalTo, plus, position, times, unit } from './vectors.js';
+import { axpy, dot, matmul } from './linalg.js';
+import { Surface, point, pointsOf, positionsOf } from './surface.js';
+import { cross, inner, minus, norm, normalTo, plus, times, unit } from './vectors.js';
+import { curvatures } from './vibrations.js';
 
 const MAX_STEPS = 60;
-const MAX_FORCE = 3e-4;         // convergence, Eh/bohr, safely a stationary point (vibrations.js)
+export const MAX_FORCE = 3e-4;  // convergence, Eh/bohr, safely a stationary point (vibrations.js)
 const MAX_CHANGE = 2e-6;        // convergence, Eh
 const UPHILL = 1e-5;            // Eh, rise of the energy that rejects a step
 
-// Like runSCF, for the nearest minimum of the energy. Also reports 'step', before
-// each one, and 'geometry' ({ step, atoms, energy, change, force }) after it. The
-// result is that of runSCF at the last geometry, with its atoms and the steps.
+// Like runSCF, for the nearest minimum of the energy. Reports as a Surface does, and
+// returns the result of runSCF at the last geometry, with its atoms and the steps.
 // options as in runSCF, but for tolerance and check.
-export async function optimizeGeometry(input, report = () => {}, options = {}) {
-    const toAtoms = x => input.atoms.map(({ symbol }, i) => {
-        const [a, b, c] = times(point(x, i), BOHR);
-        return { symbol, x: a, y: b, z: c };
-    });
-    let x = Float64Array.from(input.atoms.flatMap(position), v => v / BOHR);
-    const steps = [];
-    const time = {};
+export async function optimizeGeometry(input, report = () => {}, { start = null, ...options } = {}) {
+    const surface = new Surface(input, report, options);
+    let x = positionsOf(input.atoms);
     let H = null;
-    let best = null;                                    // lowest point so far: { x, g, energy, start }
-    let { start = null } = options;                     // orbitals for the first point
+    let best = null;                                    // lowest point so far
+    let orbitals = start;                               // for the first point
     let check = false;                                  // go on to a minimum in the orbitals
     let left = false;                                   // was that done?
     let trust = 0.4;
-    for (let k = 1; ; k++) {
-        report('step', k);
+    for (;;) {
         // No need to converge the orbitals much further than the forces
-        const tolerance = Math.min(1e-4, Math.max(1e-5, 0.01 * (steps.at(-1)?.force ?? 1)));
-        const result = await runSCF({ ...input, atoms: toAtoms(x) }, report, { ...options, start: best?.start ?? start, tolerance, check });
+        const tolerance = Math.min(1e-4, Math.max(1e-5, 0.01 * (surface.steps.at(-1)?.force ?? 1)));
+        const here = await surface.visit(x, { start: best?.result.calc.orbitals ?? orbitals, tolerance, check });
         check = false;
-        if (!result.converged) throw new Error(`The SCF did not converge at step ${k} of the optimization.`);
-        const clock = new Clock();
-        report('stage', 'Forces');
-        const g = await nuclearGradient(result.calc);
-        clock.lap('gradient');
-        addTimes(time, result.time);
-        addTimes(time, clock.time);
-
-        const energy = result.energy.total;
-        const force = largest(g);
-        const change = steps.length ? energy - steps.at(-1).energy : null;
-        steps.push({ step: k, energy, change, force });
-        report('geometry', { ...steps.at(-1), atoms: toAtoms(x) });
+        const { energy, g, force, result: { calc } } = here;
+        const { step: k, change } = surface.steps.at(-1);
         const converged = input.atoms.length === 1
             || (force < MAX_FORCE && (change === null || Math.abs(change) < MAX_CHANGE || force < MAX_FORCE / 10));
         if (converged || k === MAX_STEPS) {
             // Are the orbitals a minimum too? Otherwise go on with those of one
-            report('stage', 'Is this solution a minimum?');
-            const test = new Clock();
-            const stability = await examine(result.calc);
-            test.lap('stability');
-            addTimes(time, test.time);
-            if (!stability?.own.downhill || left || k === MAX_STEPS) {
-                return { ...result, time, atoms: toAtoms(x), stability: stability && summary(stability), optimization: { steps, converged } };
-            }
+            const stability = await surface.examine(here);
+            if (!stability?.own.downhill || left || k === MAX_STEPS) return surface.finish(here, stability, converged);
             left = true;
             check = true;
-            [start, best, H] = [result.calc.orbitals, null, null];
+            [orbitals, best, H] = [calc.orbitals, null, null];
             continue;
         }
 
-        H ??= modelHessian(x, result.calc.atoms.map(a => a.Z));
+        H ??= modelHessian(x, calc.atoms.map(a => a.Z));
         if (best) {
             const step = x.map((v, i) => v - best.x[i]);
             updateBFGS(H, step, g.map((v, i) => v - best.g[i]));
@@ -80,24 +52,17 @@ export async function optimizeGeometry(input, report = () => {}, options = {}) {
             else if (length > 0.9 * trust) trust = Math.min(2 * trust, 0.8);
         }
         // After a step uphill, try again from the best point
-        if (!best || energy <= best.energy + UPHILL) best = { x, g, energy, start: result.calc.orbitals };
-        x = quasiNewton(H, best.g, best.x, trust).map((v, i) => best.x[i] + v);
+        if (!best || energy <= best.energy + UPHILL) best = here;
+        x = quasiNewton(H, best, trust).map((v, i) => best.x[i] + v);
     }
 }
 
-// Position of atom i in [x1, y1, z1, x2, ...]
-const point = (x, i) => [x[3 * i], x[3 * i + 1], x[3 * i + 2]];
-
 // Step to the minimum of the quadratic model, no longer than trust
-function quasiNewton(H, g, x, trust) {
-    const n = g.length;
-    const points = Array.from({ length: n / 3 }, (_, i) => point(x, i));
-    const P = without(rigidMotions(points, points.map(() => 1)), n);
-    const { values, vectors } = eigh(matmul(P, matmul(H, P, n, n, n), n, n, n), n);
-    const c = matmul(g, matmul(P, vectors, n, n, n), 1, n, n);
-    // None along the translations and rotations
-    const along = c.map((v, k) => (Math.abs(values[k]) < 1e-8 ? 0 : -v / Math.max(Math.abs(values[k]), 5e-3)));
-    const step = matmul(vectors, along, n, n, 1);
+function quasiNewton(H, { x, g }, trust) {
+    const { values, vectors } = curvatures(H, pointsOf(x));
+    const [n, m] = [g.length, values.length];
+    const along = matmul(g, vectors, 1, n, m).map((c, k) => -c / Math.max(Math.abs(values[k]), 5e-3));
+    const step = matmul(vectors, along, n, m, 1);
     const length = Math.sqrt(dot(step, step));
     return length > trust ? step.map(s => s * trust / length) : step;
 }

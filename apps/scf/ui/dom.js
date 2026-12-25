@@ -61,6 +61,17 @@ export const fixed = (x, d) => (Math.abs(x) < 0.5 * 10 ** -d ? 0 : x).toFixed(d)
 export const signed = (x, d) => `${x >= 0.5 * 10 ** -d ? '+' : ''}${fixed(x, d)}`;
 export const plural = (k, what, many = `${what}s`) => `${k.toLocaleString('en-US')} ${k === 1 ? what : many}`;
 export const seconds = ms => (ms < 950 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
+// Such as 3.2 × 10⁻⁵
+export function scientific(x) {
+    if (x === 0 || (x >= 0.1 && x < 1000)) return fixed(x, x < 10 ? 2 : 0);
+    const power = Math.floor(Math.log10(x) + 1e-9);
+    return `${(x / 10 ** power).toFixed(1)} × 10${superscript(power)}`;
+}
+const TIMES = [['fs', 1e-15], ['ps', 1e-12], ['ns', 1e-9], ['µs', 1e-6], ['ms', 1e-3], ['s', 1], ['min', 60], ['h', 3600], ['days', 86400], ['years', 31557600]];
+export function duration(s) {
+    const [unit, size] = TIMES.findLast(t => s >= t[1]) ?? TIMES[0];
+    return `${scientific(s / size)} ${unit}`;
+}
 export const wavenumber = f => (f < 0 ? `${fixed(-f, 1)}i` : fixed(f, 1));
 export const percent = x => `${Math.round(100 * x)}%`;
 export const subscript = k => String(k).replace(/\d/g, d => '₀₁₂₃₄₅₆₇₈₉'[d]);

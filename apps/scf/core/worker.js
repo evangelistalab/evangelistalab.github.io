@@ -12,27 +12,29 @@ import { largest } from './linalg.js';
 import { magneticProperties } from './magnetic.js';
 import { describe } from './native.js';
 import { optimizeGeometry } from './optimize.js';
+import { reactionPath } from './path.js';
 import { potentialGrid } from './potential.js';
 import { principal, properties } from './properties.js';
 import { runSCF } from './scf.js';
+import { TIGHT, findStationaryPoint } from './stationary.js';
 import { isChiral } from './structure.js';
 import { kindOfPoint, normalModes } from './vibrations.js';
-
-const TIGHT = { tolerance: 1e-6 };      // for what depends on the response of the orbitals
 
 // The last result, for plots and for calculations that go on from it: { key, tight,
 // result, natural }, with the input it belongs to, whether the orbitals are converged
 // for the response, and the natural transition orbitals
 let last = null;
 
-const keyOf = ({ charge, multiplicity, method, basis, grid, guess }, atoms) => JSON.stringify([atoms, charge, multiplicity, method, basis, grid, guess]);
+const keyOf = ({ charge, multiplicity, method, dispersion, basis, grid, guess }, atoms) =>
+    JSON.stringify([atoms, charge, multiplicity, method, dispersion, basis, grid, guess]);
 
 // input: as in runSCF, with optimize, to move the atoms unless the forces vanish
-// already; vibrations and magnetic, true or false; and excited, null or the options of
-// excitedStates. Goes on from the last result if it is for the same molecule and
-// method. Returns the result of runSCF with its atoms, properties and largest force,
-// and, now or from before, optimization, vibrations, excited and magnetic; the last three
-// are { error } if they failed.
+// already, or transition, to move them to a transition state unless they are at one, uphill
+// along a direction or null; vibrations, magnetic and path, true or false; and excited, null
+// or the options of excitedStates. path needs transition, and that needs vibrations. Goes on
+// from the last result if it is for the same molecule and method. Returns the result of runSCF
+// with its atoms, properties and largest force, and, now or from before, optimization,
+// vibrations, excited, magnetic and path; the last four are { error } if they failed.
 async function calculate(input, report) {
     const response = Boolean(input.vibrations || input.excited || input.magnetic);
     const more = input.optimize || response;
@@ -43,6 +45,16 @@ async function calculate(input, report) {
         result = await optimizeGeometry(input, report, { start: result?.calc.orbitals });
         result.force = result.optimization.steps.at(-1).force;
         tight = false;
+    }
+    if (input.transition && (!result || kindOfPoint(result.force, result.vibrations?.modes) !== 'transition')) {
+        if (input.atoms.length < 3) throw new Error('A transition state needs at least three atoms.');
+        result = await findStationaryPoint(input, 1, report, { start: result?.calc.orbitals, along: input.along });
+        if (!result.optimization.converged) {
+            const { length } = result.optimization.steps;
+            throw new Error(`No transition state found in ${length} steps. Start closer to it, or from a minimum along one of its vibrations.`);
+        }
+        result.force = result.optimization.steps.at(-1).force;
+        tight = true;
     }
     if (!result) {
         result = { ...await runSCF(input, report, { ...(response ? TIGHT : {}), check: true }), atoms: input.atoms };
@@ -85,7 +97,8 @@ async function calculate(input, report) {
     const unready = { error: 'This needs a converged calculation.' };
     if (input.vibrations) {
         result.vibrations = !ready ? unready : await attempt('hessian', async calc => {
-            const { hess, dipoles, polarizability, vectors } = await nuclearHessian(calc, report);
+            result.second ??= await nuclearHessian(calc, report);
+            const { hess, dipoles, polarizability, vectors } = result.second;
             const axial = isChiral(result.atoms) ? await axialTensors(calc, vectors, report) : null;
             return { modes: normalModes(result.atoms, hess, dipoles, axial), polarizability: { tensor: polarizability, principal: principal(polarizability) } };
         });
@@ -98,6 +111,12 @@ async function calculate(input, report) {
         result.excited = { ...excited, tamm: input.excited.tamm, pairs: pairs?.map(some => some.map(({ spin, weight }) => ({ spin, weight }))) };
     }
     if (input.magnetic) result.magnetic = !ready ? unready : await attempt('magnetic', calc => magneticProperties(calc, report));
+    if (input.path) {
+        result.path = await attempt('path', () => reactionPath(input, result, report));
+        // The kernels are at the end of the path: bring them back
+        const { calc } = await runSCF({ ...input, atoms: result.atoms }, () => {}, { ...TIGHT, start: result.calc.orbitals });
+        result.calc = calc;
+    }
     return { key: keyOf(input, result.atoms), tight, result, natural };
 }
 
@@ -111,7 +130,7 @@ self.onmessage = async ({ data: { type, id, input, what, box } }) => {
     try {
         if (type === 'run') {
             last = await calculate(input, (kind, value) => self.postMessage({ type: kind, id, value }));
-            const { calc, ...result } = last.result;
+            const { calc, second, modes, ...result } = last.result;
             self.postMessage({ type: 'result', id, result });
         } else if (type === 'field' && last) {
             const { result: { calc }, natural } = last;

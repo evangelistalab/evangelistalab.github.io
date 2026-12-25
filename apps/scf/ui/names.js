@@ -6,11 +6,12 @@ import { METHODS } from '../core/functionals.js';
 import { CM, EV } from '../core/units.js';
 
 // Something to show is { orbital, spin }, { density: 'total', 'spin' or 'potential' },
-// { mode }, { state, pair } or { state, change: true }. The key marks the buttons and
-// lines that stand for it; all views of a state have the same.
+// { mode }, { state, pair }, { state, change: true } or { point } of a reaction path. The key
+// marks the buttons and lines that stand for it; all views of a state have the same.
 export function keyOf(what) {
     if (what.orbital !== undefined) return `orbital-${what.spin}-${what.orbital}`;
     if (what.density) return `density-${what.density}`;
+    if (what.point !== undefined) return `point-${what.point}`;
     return what.mode !== undefined ? `mode-${what.mode}` : `state-${what.state}`;
 }
 

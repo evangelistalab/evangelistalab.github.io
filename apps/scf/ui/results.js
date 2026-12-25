@@ -1,16 +1,17 @@
 // The results panel: a tab for each kind of result, and the list of orbitals.
 
-import { $, all, center, el, fixed, percent, pickList, plural, seconds, signed, superscript, wavenumber } from './dom.js';
-import { drawConvergence, drawDerivative, drawElectronic, drawInfrared, drawResonances } from './charts.js';
+import { $, all, center, duration, el, fixed, percent, pickList, plural, scientific, seconds, signed, superscript, wavenumber } from './dom.js';
+import { drawConvergence, drawDerivative, drawElectronic, drawInfrared, drawPath, drawResonances } from './charts.js';
 import { electronvolts, formulaOf, keyOf, nanometers, orbitalName, stateName, transitionNames } from './names.js';
 import { describePoint } from './point.js';
 import { METHODS } from '../core/functionals.js';
 import { ISOTOPES } from '../core/isotopes.js';
 import { REFERENCES } from '../core/references.js';
 import { averaged, chemicalShift, hyperfineLines, rotors, signals } from '../core/spectra.js';
-import { findAngles, findBonds, findDihedrals, isChiral, massOf, momentsOfInertia, rotationalConstants, symmetryNumber } from '../core/structure.js';
+import { findAngles, findBonds, findDihedrals, findMolecules, isChiral, massOf, momentsOfInertia, rotationalConstants, symmetryNumber } from '../core/structure.js';
 import { EV, G_ELECTRON, KJ, ROTATORY } from '../core/units.js';
-import { thermochemistry, zeroPointEnergy } from '../core/vibrations.js';
+import { between, norm } from '../core/vectors.js';
+import { rateConstant, thermochemistry, zeroPointEnergy } from '../core/vibrations.js';
 
 const ATM = 101325;             // Pa
 const FINGERPRINT = [600, 1800]; // cm⁻¹, where most vibrations are of many atoms
@@ -19,13 +20,15 @@ const FINGERPRINT = [600, 1800]; // cm⁻¹, where most vibrations are of many a
 const PARTS = {
     guess: 'starting guess', integrals: 'integrals', grid: 'grid', jk: 'Coulomb and exchange', xc: 'exchange–correlation', nonlocal: 'nonlocal correlation',
     algebra: 'linear algebra', stability: 'test of the solution', gradient: 'forces', hessian: 'second derivatives', excited: 'excited states', properties: 'properties', magnetic: 'magnetic properties',
+    path: 'reaction path',
 };
 
 // How much exact exchange there is, at short and at long distances if that differs
 const share = ({ exx, long }) => (long ? `${Math.round(100 * exx)}–${percent(exx + long)}` : percent(exx));
 
-// show(what) puts something in the 3D view, and highlight(atoms) marks some atoms there
-export function createResults({ show, highlight }) {
+// show(what) puts something in the 3D view, getPoint() tells which point of a path is there,
+// and highlight(atoms) marks some atoms
+export function createResults({ show, getPoint, highlight }) {
     let result = null;
     let input = null;
     let atoms = null;           // of the result
@@ -307,7 +310,7 @@ export function createResults({ show, highlight }) {
         const imaginary = modes.filter(m => m.frequency < 0).length;
         const { kind } = describePoint(result, input);
         $('modes-warning').textContent = kind === 'slope' ? 'The forces do not vanish at this geometry. Optimize it first for meaningful frequencies.'
-            : kind === 'saddle' ? `${plural(imaginary, 'imaginary frequency', 'imaginary frequencies')}: the energy can still go down along ${imaginary === 1 ? 'that mode' : 'those modes'}.` : '';
+            : kind === 'saddle' ? `${plural(imaginary, 'imaginary frequency', 'imaginary frequencies')}: the energy can still go down along those modes.` : '';
         $('mode-strength').textContent = dichroism ? 'R' : 'IR, km/mol';
         $('mode-strength').title = dichroism ? 'Rotatory strength (10⁻⁴⁴ esu² cm²)' : 'Intensity of the infrared absorption';
         $('modes').replaceChildren(...pickList(modes.map((mode, k) => ({
@@ -346,9 +349,15 @@ export function createResults({ show, highlight }) {
         if (!result?.vibrations?.modes) return;
         const [temperature, pressure, symmetry] = ['temperature', 'pressure', 'symmetry'].map(id => Number($(id).value));
         if (!(temperature > 0 && pressure > 0 && symmetry >= 1)) return;
-        const t = thermochemistry(atoms, result.vibrations.modes.map(m => m.frequency), Math.round(result.nAlpha - result.nBeta) + 1,
-            { temperature, pressure: pressure * ATM, symmetry });
+        const contributions = (molecule, modes, rotations) => thermochemistry(molecule, modes.map(m => m.frequency), Math.round(result.nAlpha - result.nBeta) + 1,
+            { temperature, pressure: pressure * ATM, symmetry: rotations });
+        const t = contributions(atoms, result.vibrations.modes, symmetry);
         const E = result.energy.total;
+        if (result.path?.points) {
+            // The modes at an end are not known if the search did not get there
+            const [start, end] = result.path.ends.map(e => ({ energy: e.energy, ...(e.modes && contributions(e.atoms, e.modes, symmetryNumber(e.atoms))) }));
+            showBarriers(temperature, pressure, [start, { energy: E, ...t }, end]);
+        }
         fillTable('thermo', [
             ['Zero-point energy', `${fixed(t.zpe * KJ, 2)} kJ/mol`],
             ['Electronic + zero-point energy', `${fixed(E + t.zpe, 6)} Eh`],
@@ -359,6 +368,72 @@ export function createResults({ show, highlight }) {
         ]);
     }
     for (const id of ['temperature', 'pressure', 'symmetry']) $(id).addEventListener('input', showThermochemistry);
+
+    // ------------------------------------------------------------ reaction path
+
+    // While the program goes along a path: [{ side, s, energy, atoms }], from the top on
+    function drawProfile(points) {
+        const [top] = points;
+        const sorted = points.map(p => ({ s: p.side ? p.s : -p.s, energy: (p.energy - top.energy) * KJ })).sort((a, b) => a.s - b.s);
+        for (const node of all('[data-without="path"]')) node.hidden = true;
+        $('path-plot').hidden = false;
+        $('pane-path').classList.add('qc-live');
+        drawPath($('profile'), sorted, { [sorted.findIndex(p => p.s === 0)]: 'Transition state' }, () => {});
+    }
+
+    function showPath() {
+        const { points, ends } = result.path;
+        const labels = ends.map(end => findMolecules(end.atoms).map(formulaOf).join(' + '));
+        const [start, end] = labels[0] === labels[1] ? ['Start', 'End'] : labels;
+        const top = points.findIndex(p => p.s === 0);
+        drawPath($('profile'), points.map(p => ({ s: p.s, energy: (p.energy - points[0].energy) * KJ })),
+            { 0: start, [top]: 'Transition state', [points.length - 1]: end }, key => result && show({ point: Number(key.split('-')[1]) }));
+
+        // Bonds that are not the same at both ends
+        const three = [points[0], points[top], points.at(-1)].map(p => p.atoms);
+        const [before, after] = [three[0], three[2]].map(list => new Map(findBonds(list).map(([i, j]) => [`${i} ${j}`, [i, j]])));
+        const changes = [...[...before].filter(([key]) => !after.has(key)), ...[...after].filter(([key]) => !before.has(key))];
+        const lengthsOf = pair => three.map(list => fixed(norm(between(...pair.map(i => list[i]))), 2));
+        fillTable('changes', changes.map(([key, pair]) => [`${names(pair)} ${before.has(key) ? 'breaks' : 'forms'}`, lengthsOf(pair), { atoms: pair }]), 'None');
+
+        const lost = ends.flatMap((e, k) => (e.converged ? [] : [['start', 'end'][k]]));
+        $('path-note').textContent = [
+            ...(lost.length ? [`The search for a minimum at the ${lost.join(' and the ')} did not finish, so the numbers for it are not final.`] : []),
+            ...(labels.some(label => label.includes('+')) ? ['Molecules next to each other still attract: far apart, their energy is higher.'] : []),
+        ].join(' ');
+    }
+
+    // Differences between the start, the transition state and the end, given their energies and
+    // what thermochemistry returns for each
+    function showBarriers(temperature, pressure, [start, top, end]) {
+        const row = (label, value, options) => [label, [[start, top], [end, top], [start, end]].map(([a, b]) => {
+            const difference = (value(b) - value(a)) * KJ;
+            return Number.isFinite(difference) ? fixed(difference, 1) : '–';
+        }), options];
+        const rates = [start, end].map(from => rateConstant(top.energy + top.gibbs - from.energy - from.gibbs, result.vibrations.modes[0].frequency, temperature));
+        fillTable('barriers', [
+            row('Energy', p => p.energy, { strong: true }),
+            row('With zero-point energy', p => p.energy + p.zpe),
+            row('Enthalpy', p => p.energy + p.enthalpy),
+            row('Gibbs energy', p => p.energy + p.gibbs, { strong: true }),
+        ]);
+        fillTable('rates', [
+            ['Rate constant (1/s)', rates.map(k => (Number.isFinite(k) ? scientific(k) : '–'))],
+            ['Half-life', rates.map(k => (Number.isFinite(k) ? duration(Math.LN2 / k) : '–'))],
+        ]);
+        $('barriers-note').textContent = `At ${temperature} K and ${pressure} atm, as set in the Thermochemistry tab.`;
+    }
+
+    // The same path in the other direction
+    $('turn').addEventListener('click', () => {
+        if (!result?.path?.points) return;
+        const { points, ends } = result.path;
+        const point = getPoint();
+        result.path = { points: points.map(p => ({ ...p, s: -p.s || 0 })).reverse(), ends: [...ends].reverse() };
+        showPath();
+        showThermochemistry();
+        if (point !== undefined) show({ point: points.length - 1 - point });
+    });
 
     // ------------------------------------------------------------ summary
 
@@ -421,6 +496,7 @@ export function createResults({ show, highlight }) {
         }
         if (vibrations?.modes?.length) {
             const frequencies = vibrations.modes.map(m => m.frequency);
+            if (result.path?.points) tiles.push(['path', 'Barrier', `${fixed((energy.total - result.path.ends[0].energy) * KJ, 1)} kJ/mol`]);
             tiles.push(['vibrations', 'Lowest vibration', `${wavenumber(frequencies[0])} cm⁻¹`], ['thermo', 'Zero-point energy', `${fixed(zeroPointEnergy(frequencies) * KJ, 1)} kJ/mol`]);
         } else if (atoms.length > 1) {
             tiles.push(['vibrations', 'Vibrations', 'Not computed']);
@@ -462,11 +538,20 @@ export function createResults({ show, highlight }) {
 
     // Parts of the page that need some results, or that offer to compute them
     function updateNeeds() {
-        for (const name of ['vibrations', 'excited', 'magnetic']) {
+        for (const name of ['vibrations', 'excited', 'magnetic', 'path']) {
             const value = result?.[name];
             for (const node of all(`[data-with="${name}"]`)) node.hidden = !value || Boolean(value.error);
             for (const node of all(`[data-without="${name}"]`)) node.hidden = Boolean(value) && !value.error;
             for (const node of all(`[data-error="${name}"]`)) node.textContent = value?.error ?? '';
+        }
+        $('path-plot').hidden = !result?.path?.points;
+        $('pane-path').classList.remove('qc-live');
+        const [mode] = result && describePoint(result, input).kind === 'transition' ? result.vibrations.modes : [];
+        $('no-top').hidden = Boolean(mode);
+        $('top').hidden = !mode;
+        if (mode) {
+            $('top').textContent = `This geometry is a transition state. The energy goes down on both sides along its vibration of ${wavenumber(mode.frequency)} cm⁻¹: `
+                + 'the path from there leads to the two minima that the reaction connects.';
         }
     }
 
@@ -486,6 +571,7 @@ export function createResults({ show, highlight }) {
             showNuclei();
             showMagnetic(bonds);
             if (result.excited?.states) showExcited();
+            if (result.path?.points) showPath();
             if (result.vibrations?.modes) showVibrations();
             showSummary();
             showSolution();
@@ -497,6 +583,15 @@ export function createResults({ show, highlight }) {
         clear() {
             result = null;
             $('levels').replaceChildren();
+        },
+
+        drawProfile,
+
+        // The mode in the 3D view, or undefined: offer to go uphill along it
+        setMode(mode) {
+            const { modes = [] } = result?.vibrations ?? {};
+            $('climb').hidden = mode === undefined || modes.length < 3 || describePoint(result, input).kind === 'transition';
+            $('climb').textContent = `Find a transition state along mode ${mode + 1}`;
         },
 
         // SCF iterations, and steps of a geometry optimization

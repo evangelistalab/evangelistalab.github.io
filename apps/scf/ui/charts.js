@@ -42,7 +42,15 @@ function frame({ width, height }, [left, right, top, bottom], xs, ys) {
             for (const [type, act] of Object.entries(events)) group.addEventListener(type, act);
             parts.push(group);
         },
-        // The same for one that stands for something to show: a click picks its key
+        // A point of a curve that stands for something to show: a click picks its key
+        stop(at, value, key, title, pick, large) {
+            const center = { cx: x(at), cy: y(value) };
+            const group = svg('g', { class: `qc-stop${isPicked(key) ? ' qc-picked' : ''}`, 'data-key': key }, svg('title', {}, title),
+                svg('circle', { ...center, r: 9, class: 'qc-near' }), svg('circle', { ...center, r: large ? 5 : 3 }));
+            group.addEventListener('click', () => pick(key));
+            parts.push(group);
+        },
+        // The same for a line of a spectrum
         choice(at, to, key, title, pick) {
             this.stick(at, to, title, { click: () => pick(key) }, { class: `qc-stick${isPicked(key) ? ' qc-picked' : ''}`, 'data-key': key });
         },
@@ -116,6 +124,34 @@ export function drawInfrared(node, lines, { width, range, dichroism }, pick) {
         f.labelX('Wavenumber (cm⁻¹)');
         f.curve(curve, 'qc-absorption');
         for (const l of shown) f.choice(l.at, visible(l.height, values), l.key, l.title, pick);
+        return f.parts;
+    });
+}
+
+// The energy along a reaction path. points: [{ s, energy }] by increasing s, with the energies
+// in kJ/mol; marks: { number of a point: its name }
+export function drawPath(node, points, marks, pick) {
+    const [low, high] = [Math.min(...points.map(p => p.energy)), Math.max(...points.map(p => p.energy))];
+    const size = Math.max(high - low, 1);
+    const range = [low - 0.14 * size, high + 0.06 * size];        // with room for the names
+    const xs = [points[0].s, Math.max(points.at(-1).s, points[0].s + 0.1)];
+    draw(node, area => {
+        const f = frame(area, [52, 16, 34, 40], xs, range);
+        for (const v of ticks(range, 5)) f.tickY(v, (v || 0).toLocaleString('en-US').replace('-', '−'));
+        for (const v of ticks(xs, area.width / 80)) f.tickX(v, fixed(v, Number.isInteger(v) ? 0 : 1), { line: false });
+        f.labelX('Length of the path (bohr √u)');
+        f.add('text', { x: 2, y: 13, class: 'qc-axis-label' }, 'Energy (kJ/mol)');
+        f.curve(points.map(p => [p.s, p.energy]), 'qc-absorption');
+        points.forEach((p, k) => f.stop(p.s, p.energy, `point-${k}`, `${marks[k] ? `${marks[k]}: ` : ''}${fixed(p.energy, 1)} kJ/mol`, pick, Boolean(marks[k])));
+        for (const [k, name] of Object.entries(marks)) {
+            const p = points[k];
+            const [first, last] = [Number(k) === 0, Number(k) === points.length - 1];
+            const under = first || last;                // the ends are in valleys
+            f.add('text', {
+                x: f.x(p.s) + (first ? -4 : last ? 4 : 0), y: f.y(p.energy) + (under ? 21 : -10),
+                'text-anchor': first ? 'start' : last ? 'end' : 'middle', class: 'qc-mark',
+            }, name);
+        }
         return f.parts;
     });
 }

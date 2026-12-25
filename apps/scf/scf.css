@@ -63,7 +63,7 @@
     container-type: inline-size;
 }
 
-.qc-results.qc-stale .qc-pane:not(#qc-pane-convergence) {
+.qc-results.qc-stale .qc-pane:not(#qc-pane-convergence, .qc-live) {
     opacity: 0.45;
 }
 
@@ -589,7 +589,7 @@
     margin: 0;
 }
 
-#qc-play {
+:is(#qc-play, #qc-go) {
     width: 5em;                 /* the same for Play and Stop */
 }
 
@@ -825,8 +825,17 @@ button.qc-row[aria-pressed="true"] {
     align-items: start;
 }
 
+.qc-split.qc-even {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.qc-table + h3 {
+    margin-top: 12px;
+}
+
 @container (max-width: 660px) {
-    .qc-split {
+    .qc-split,
+    .qc-split.qc-even {
         grid-template-columns: minmax(0, 1fr);
     }
 
@@ -959,6 +968,31 @@ button.qc-row[aria-pressed="true"] {
 .qc-stick .qc-near {
     stroke: transparent;
     stroke-width: 10;
+}
+
+/* Points of a reaction path */
+.qc-stop {
+    fill: var(--blue);
+    cursor: pointer;
+}
+
+.qc-stop:hover,
+.qc-stop.qc-picked {
+    fill: var(--red);
+}
+
+.qc-stop.qc-picked circle:last-child {
+    r: 6px;
+}
+
+.qc-stop .qc-near {
+    fill: transparent;
+}
+
+.qc-mark {
+    font-size: 13px;
+    font-weight: 600;
+    fill: var(--navy);
 }
 
 .qc-beyond {
