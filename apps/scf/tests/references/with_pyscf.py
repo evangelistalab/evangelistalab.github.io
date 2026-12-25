@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from common import BOHR, DEBYE, EV, FITTING, MOLECULES, NUCLEI, ROTATORY, basis_set, principal, quadrupole_coupling, traceless, write
+from common import BOHR, DEBYE, EV, FITTING, MOLECULES, NUCLEI, ROTATORY, basis_set, core_orbitals, core_states, principal, quadrupole_coupling, traceless, write
 
 FUNCTIONALS = {
     'pbe': 'pbe,pbe', 'blyp': 'b88,lyp', 'r2scan': 'r2scan', 'pbe0': '.25*HF+.75*pbe,pbe',
@@ -261,6 +261,37 @@ def excited(key):
         states = excitations(mf, key, spin)
         strengths = states.oscillator_strength() if spin != 'triplet' else np.zeros(len(states.e))
         out[spin] = [[e * EV, f] for e, f in zip(states.e, strengths) if e * EV > 0.05][:7]
+    return out
+
+
+# States with a hole in the 1s orbitals of the element in the last word of the key
+def edge(key):
+    from pyscf import tdscf
+    mf = converged(key)
+    mol = mf.mol
+    theory, symbol = key.split()[3:]
+    functions = [i for i, (_, atom, shell, _) in enumerate(mol.ao_labels(fmt=False)) if atom == symbol and shell == '1s']
+    closed = not mol.spin
+    Cs, occupations = (mf.mo_coeff[None], mf.mo_occ[None]) if closed else (mf.mo_coeff, mf.mo_occ)
+    r = mol.intor('int1e_r')
+    chosen, dipoles, at = [], [], 0
+    for C, occupation in zip(Cs, occupations):
+        no, nv = np.count_nonzero(occupation), np.count_nonzero(occupation == 0)
+        core = core_orbitals(C[:, :no], mf.get_ovlp(), functions)
+        chosen += [at + i * nv + a for i in core for a in range(nv)]
+        dipoles.append(np.einsum('xpq,pi,qa->xia', r, C[:, core], C[:, no:]).reshape(3, -1))
+        at += no * nv
+    dipoles = np.sqrt(2 if closed else 1) * np.hstack(dipoles)
+    out = {}
+    for spin in ['singlet', 'triplet'] if closed else ['both']:
+        states = (tdscf.rhf if closed else tdscf.uhf).TDHF(mf)
+        states.exclude_nlc = False
+        if closed:
+            states.singlet = spin == 'singlet'
+        products = states.gen_vind(mf)[0]
+        units = np.eye(2 * at)          # of X, and then of Y
+        A, B = [products(units[[start + k for k in chosen]])[:, chosen].T for start in (0, at)]
+        out[spin] = core_states(A, B, None if spin == 'triplet' else dipoles, theory == 'tda')
     return out
 
 
@@ -691,6 +722,9 @@ CASES = {
     + [f'ch2o def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']]
     + [f'o2 def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']] + ['oh def2-svp b3lyp full', 'hi def2-svp hf full']
     + ['ch2o def2-svp cam-b3lyp full', 'o2 def2-svp cam-b3lyp full', 'h2o def2-svp wb97x-v full', 'o2 def2-svp wb97x-v full'],
+    edge: ['h2o def2-svp hf tda O', 'h2o def2-svp hf full O', 'ch2o def2-svp hf full C', 'ch2o def2-svp b3lyp full C', 'ch2o def2-svp b3lyp tda O',
+           'ch2o def2-tzvp pbe0 full C', 'ch3cl def2-svp pbe full Cl', 'h2o def2-svp r2scan full O', 'o2 def2-svp b3lyp full O',
+           'cn def2-svp cam-b3lyp full N', 'h2o2 def2-svp hf full O', 'o2 def2-svp wb97x-v full O'],
     dichroism: [f'h2o2 def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']] + ['h2o2 def2-svp cam-b3lyp full', 'h2o2+ def2-svp b3lyp full'],
     properties: ['h2o def2-svp hf', 'hi def2-svp b3lyp', 'oh def2-svp pbe0', 'ch2o def2-tzvp pbe', 'o2 def2-tzvp hf', 'ch3cl def2-svp blyp'],
     shieldings: ['h2o sto-3g hf', 'h2o def2-svp hf', 'h2o def2-svp pbe', 'h2o def2-svp b3lyp', 'ch2o def2-svp hf', 'ch2o def2-svp blyp',

@@ -126,6 +126,20 @@ const kinds = {
         });
     },
 
+    async edge(key, expected, program) {
+        const { calc } = await calculate(key);
+        const [theory, edge] = key.split(' ').slice(3);
+        const { states } = await excitedStates(calc, { count: 8, spins: 'both', tamm: theory === 'tda', edge });
+        const more = looser(key, program);
+        return Object.entries(expected).flatMap(([spin, known]) => {
+            const found = states.filter(s => (s.spin ?? 'both') === spin).slice(0, known.length).map(s => [s.energy * units.EV, s.strength]);
+            return [
+                ['energies', found.map(s => s[0]), known.map(s => s[0]), more * 1e-3],
+                ['strengths', strengths(found), strengths(known), 1e-4],
+            ];
+        });
+    },
+
     async dichroism(key, expected) {
         const { calc } = await calculate(key);
         const { states } = await excitedStates(calc, { count: 8, tamm: key.endsWith('tda') });

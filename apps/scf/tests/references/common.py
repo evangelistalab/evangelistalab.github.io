@@ -37,6 +37,29 @@ def principal(tensor):
     return values[np.argsort(abs(values))]
 
 
+# States with transitions from the 1s orbitals of an element only, from the matrices A and B of
+# the response equations among them, energy differences included: [energy in eV, oscillator
+# strength] of the lowest ones, without dipoles of the transitions for triplets
+def core_states(A, B, dipoles, tamm, count=8):
+    if tamm:
+        energies, vectors = np.linalg.eigh(A)
+    else:                               # (A − B)^½ (A + B) (A − B)^½ T = ω² T, X + Y = (A − B)^½ T / √ω
+        values, U = np.linalg.eigh(A - B)
+        root = (U * np.sqrt(values)) @ U.T
+        squares, T = np.linalg.eigh(root @ (A + B) @ root)
+        energies = np.sqrt(squares)
+        vectors = root @ T / np.sqrt(energies)
+    strengths = np.zeros(len(energies)) if dipoles is None else 2 / 3 * energies * ((dipoles @ vectors)**2).sum(0)
+    return [[e * EV, f] for e, f in zip(energies, strengths)][:count]
+
+
+# Numbers of the 1s orbitals of an element, from the overlaps of the orbitals C with the basis
+# functions 1s
+def core_orbitals(C, S, functions):
+    shares = ((S[functions] @ C)**2).sum(0)
+    return np.sort(np.argsort(-shares)[:len(functions)])
+
+
 def traceless(tensor):
     return tensor - np.eye(3) * np.trace(tensor) / 3
 

@@ -20,9 +20,10 @@ function gather(parts) {
 
 // Energy, and half of a potential matrix to add to its transpose, the same for each spin, for
 // occupied orbitals Os. The engines keep what they need for the derivatives, and with second,
-// for the changes below.
-export async function nonlocalPotential(pool, Os, { second = false } = {}) {
-    const all = gather(await pool.run('nonlocalPoints', () => ({ Os })));
+// for the changes below, of the orbitals changing if these are not all.
+export async function nonlocalPotential(pool, Os, { second = false, changing = Os } = {}) {
+    const some = changing.map(({ O, no }) => ({ O, no }));
+    const all = gather(await pool.run('nonlocalPoints', () => ({ Os, changing: some })));
     const parts = await pool.run('nonlocalPotential', () => ({ ...all, second }));
     return { energy: parts.reduce((sum, p) => sum + p.energy, 0), V: total(parts.map(p => p.V)) };
 }

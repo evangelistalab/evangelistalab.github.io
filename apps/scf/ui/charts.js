@@ -1,6 +1,6 @@
 // Plots, drawn into an <svg> of the page at the size it has there.
 
-import { fixed, isPicked, superscript, svg } from './dom.js';
+import { fixed, isPicked, signed, superscript, svg } from './dom.js';
 import { CM, EV } from '../core/units.js';
 
 // Each svg, with the function that draws it for a { width, height }
@@ -172,15 +172,17 @@ function colorOf(nm) {
 // Δε between left and right circularly polarized light. That is the same with four times the
 // rotatory strength in place of the dipole strength, so with 8/3 ω R for f. Each line is a
 // Gaussian in the energy. width: full width at half maximum in eV; unit: 'nm' or 'eV'; end:
-// energy of the highest state computed, beyond which the spectrum is not complete
-export function drawElectronic(node, lines, { width, unit, end, dichroism }, pick) {
+// energy of the highest state computed, beyond which the spectrum is not complete; edge: is it
+// one of X-rays, which starts at the first line? shift: what to add to the energies, in eV
+export function drawElectronic(node, lines, { width, unit, end, dichroism, edge = false, shift = 0 }, pick) {
     const sigma = width / (2 * Math.sqrt(Math.LN2)) * CM / EV;              // half width at 1/e, in cm⁻¹
     const convert = v => (unit === 'nm' ? NM_EV / v : v);                   // either way
-    const sticks = lines.map(l => ({ ...l, at: l.energy * EV, height: 1.3062974e8 * l.strength / sigma }));
-    const last = end * EV;
+    const sticks = lines.map(l => ({ ...l, at: l.energy * EV + shift, height: 1.3062974e8 * l.strength / sigma }));
+    const last = end * EV + shift;
     const high = last + Math.max(0.5, 0.8 * width);
+    const first = Math.min(...sticks.map(l => l.at));
     // Wavelengths have no end as the energy goes to zero
-    const low = Math.max(0.8 * Math.min(...sticks.map(l => l.at)), unit === 'nm' ? 0.1 * high : 0);
+    const low = edge ? first - Math.max(1.5, 2 * width) : Math.max(0.8 * first, unit === 'nm' ? 0.1 * high : 0);
     const range = [low, high].map(convert).sort((a, b) => a - b);
     const curve = sample(range, v => sticks.reduce((s, l) => s + l.height * Math.exp(-(((convert(v) - l.at) * CM / EV / sigma) ** 2)), 0));
     // Lines with opposite signs can cancel, and be higher than the curve
@@ -196,7 +198,7 @@ export function drawElectronic(node, lines, { width, unit, end, dichroism }, pic
         strip(last, high, top, bottom - top, { class: 'qc-beyond' }, svg('title', {}, 'Beyond the highest state computed'));
         addValues(f, values, `${dichroism ? 'Δε' : 'ε'} (L mol⁻¹ cm⁻¹)`);
         for (const v of ticks(range, size.width / 70)) f.tickX(v, +v.toFixed(3));
-        f.labelX(unit === 'nm' ? 'Wavelength (nm)' : 'Energy (eV)');
+        f.labelX(unit === 'nm' ? 'Wavelength (nm)' : `Energy (eV)${shift ? `, shifted by ${signed(shift, 1)}` : ''}`);
         for (let nm = 380; nm < 750; nm += 5) {
             const [from, to] = [NM_EV / (nm + 5), NM_EV / nm];
             if (from >= low && to <= high) strip(from, to, bottom, 5, { fill: colorOf(nm + 2.5), stroke: colorOf(nm + 2.5) });

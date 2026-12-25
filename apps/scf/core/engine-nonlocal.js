@@ -28,8 +28,9 @@ export class NonlocalEngine extends Engine {
         return total;
     }
 
-    // Set the density, and return x, y, z, ω, κ and a of the points where there is some
-    nonlocalPoints({ Os }) {
+    // Set the density, and return x, y, z, ω, κ and a of the points where there is some.
+    // changing: the orbitals that the changes below are of
+    nonlocalPoints({ Os, changing }) {
         const { grid, b, C } = this.nonlocal;
         const pieces = [];
         let count = 0;
@@ -45,7 +46,7 @@ export class NonlocalEngine extends Engine {
         }, { grid });
         const points = new Float32Array(6 * count);
         pieces.reduce((at, piece) => (points.set(piece, at), at + piece.length), 0);
-        Object.assign(this.nonlocal, { Os, count });
+        Object.assign(this.nonlocal, { Os: changing, count });
         return points;
     }
 
@@ -75,7 +76,7 @@ export class NonlocalEngine extends Engine {
         });
     }
 
-    // Values and gradients of the occupied orbitals of each spin at a block
+    // Values and gradients of the orbitals that change, of each spin, at a block
     nonlocalOrbitals({ index, n: np }, phi) {
         return this.nonlocal.Os.map(orbitals => this.orbitalValues(index.length, np, orbitals.no, rowsOf(orbitals, index), phi));
     }

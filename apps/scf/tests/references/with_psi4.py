@@ -2,9 +2,10 @@
 
 import numpy as np
 import psi4
+from psi4.driver.procrouting.response.scf_products import TDRSCFEngine
 from psi4.driver.procrouting.response.scf_response import tdscf_excitations
 
-from common import BOHR, DEBYE, EV, FITTING, MOLECULES, NUCLEI, ROTATORY, basis_set, principal, quadrupole_coupling, traceless, write
+from common import BOHR, DEBYE, EV, FITTING, MOLECULES, NUCLEI, ROTATORY, basis_set, core_orbitals, core_states, principal, quadrupole_coupling, traceless, write
 
 ALPHA = 7.2973525643e-3
 MHZ = 6.579683920502e9
@@ -128,6 +129,28 @@ def excited(key):
     return out
 
 
+# States with a hole in the 1s orbitals of the element in the last word of the key, for closed shells
+def edge(key):
+    mol, wfn = converged(key)
+    theory, symbol = key.split()[3:]
+    basis = wfn.basisset()
+    first = [basis.shell_to_basis_function(basis.shell_on_center(i, 0)) for i in range(mol.natom()) if mol.symbol(i).upper() == symbol.upper()]
+    O, V = [wfn.Ca_subset('SO', name).np for name in ('OCC', 'VIR')]
+    core = core_orbitals(O, wfn.S().np, first)
+    dipoles = np.sqrt(2) * np.array([O[:, core].T @ M.np @ V for M in psi4.core.MintsHelper(basis).ao_dipole()]).reshape(3, -1)
+    out = {}
+    for spin in ('singlet', 'triplet'):
+        engine = TDRSCFEngine(wfn, ptype='rpa', triplet=spin == 'triplet')
+        units = []
+        for i in core:
+            for a in range(V.shape[1]):
+                units.append(engine.new_vector())
+                units[-1].np[i, a] = 1
+        plus, minus = [np.array([M.np[core].ravel() for M in found]) for found in engine.compute_products(units)[:2]]
+        out[spin] = core_states((plus + minus) / 2, (plus - minus) / 2, None if spin == 'triplet' else dipoles, theory == 'tda')
+    return out
+
+
 # Energies and rotatory strengths
 def dichroism(key):
     _, wfn = converged(key)
@@ -212,6 +235,7 @@ CASES = {
     vibrations: ['h2o def2-svp hf', 'h2o def2-svp hf-d3', 'h2o+ def2-svp hf', 'ch2o def2-svp hf', 'hi def2-svp hf', 'ch3cl def2-svp hf'],
     excited: [f'{m} def2-svp {f} {t}' for m in ['h2o', 'ch2o', 'o2'] for f in ['hf', 'b3lyp'] for t in ['tda', 'full']]
     + ['h2o def2-svp cam-b3lyp tda', 'h2o def2-svp cam-b3lyp full'],
+    edge: ['h2o def2-svp hf full O', 'ch2o def2-svp hf tda C', 'ch2o def2-svp b3lyp full C', 'ch2o def2-tzvp pbe0 full O'],
     dichroism: [f'h2o2 def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']] + ['h2o2 def2-svp cam-b3lyp full', 'h2o2+ def2-svp b3lyp full'],
     properties: ['h2o def2-svp hf', 'hi def2-svp b3lyp', 'ch2o def2-tzvp pbe', 'o2 def2-tzvp hf', 'ch3cl def2-svp blyp'],
     reaction: ['hcn-ts def2-svp hf', 'h3-ts def2-svp hf'],

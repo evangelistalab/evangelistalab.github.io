@@ -2,6 +2,9 @@
 // Fock matrices when the orbitals change: what the equations for vibrations
 // (hessian.js) and for excited states (excited.js) have in common.
 //
+// For core excitations, it can have only some of the occupied orbitals: the others keep
+// still.
+//
 // Two kinds of arrays hold several changes, one after the other:
 //   vectors, with an element for each virtual (row) and occupied orbital, first of one
 //     spin and then of the other;
@@ -22,21 +25,26 @@ const ROUGH = 1e-2;                     // the same relative to the right-hand s
 
 export class OrbitalSpace {
     // calc: from the result of runSCF. fast: does a solvent only have the time for its electrons
-    // to follow?
-    constructor({ basis: { n }, naux, orbitals, Os, pool, exact, nonlocal, responseGrid, solvent }, { fast = false } = {}) {
+    // to follow? among: lists of the occupied orbitals of each spin that can change, or null for
+    // all of them
+    constructor({ basis: { n }, naux, orbitals, Os, pool, exact, nonlocal, responseGrid, solvent }, { fast = false, among = null } = {}) {
         Object.assign(this, { n, naux, pool, exact, solvent, fast, nonlocal: nonlocal && Boolean(responseGrid), responseGrid, closed: Os.length === 1, size: 0 });
-        // O and V, coefficients of the no occupied and nv virtual orbitals of each spin,
-        // and where its part of a vector starts
+        // O and V, coefficients of the no occupied and nv virtual orbitals of each spin, where
+        // its part of a vector starts, and the numbers of these orbitals among all
         this.states = orbitals.map(({ C, eps, m }, s) => {
-            const { no } = Os[s];
-            const nv = m - no;
+            const filled = Os[s].no;
+            const occupied = among?.[s] ?? Array.from({ length: filled }, (_, k) => k);
+            const [no, nv] = [occupied.length, m - filled];
             const start = this.size;
             this.size += no * nv;
-            return { O: columns(C, n, m, 0, no), V: columns(C, n, m, no, m), no, nv, eps, start };
+            const O = Float64Array.from({ length: n * no }, (_, k) => C[Math.floor(k / no) * m + occupied[k % no]]);
+            return { O, V: columns(C, n, m, filled, m), no, nv, eps, start, occupied, virtual: Array.from({ length: nv }, (_, a) => filled + a) };
         });
-        this.Os = this.states.map(({ O, no }) => ({ O, no }));
+        // All occupied orbitals, for the density
+        this.Os = among ? Os : this.states.map(({ O, no }) => ({ O, no }));
         // Energy differences ε_a − ε_i
-        this.gaps = stack(this.states.map(({ no, nv, eps }) => Float64Array.from({ length: nv * no }, (_, k) => eps[no + Math.floor(k / no)] - eps[k % no])));
+        this.gaps = stack(this.states.map(({ no, nv, eps, occupied, virtual }) => Float64Array.from({ length: nv * no },
+            (_, k) => eps[virtual[Math.floor(k / no)]] - eps[occupied[k % no]])));
     }
 
     // Has to come before the response. For many vectors, matrices can be how many to
@@ -44,11 +52,12 @@ export class OrbitalSpace {
     // A − B as well
     async prepare({ matrices = 0 } = {}) {
         const { exact, pool, states } = this;
-        const start = stored => pool.run('prepareResponse', () => ({ orbitals: states, exact, level: this.responseGrid, stored }));
+        const orbitals = states.map(({ O, V, no, nv }) => ({ O, V, no, nv }));
+        const start = stored => pool.run('prepareResponse', () => ({ orbitals, Os: this.Os, exact, level: this.responseGrid, stored }));
         const bytes = states.reduce((sum, { no, nv }) => sum + 4 * matrices * no * no * nv * (nv + 1) / 2, 0);
         this.stored = false;
         // For the changes of the nonlocal correlation
-        if (this.nonlocal) await nonlocalPotential(pool, this.Os, { second: true });
+        if (this.nonlocal) await nonlocalPotential(pool, this.Os, { second: true, changing: states });
         if (exact && bytes > 0 && bytes < MAX_STORED) {
             try {
                 await start(matrices);

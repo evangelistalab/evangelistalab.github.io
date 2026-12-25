@@ -105,10 +105,9 @@ export function createView(request, tell) {
         if (mode !== undefined) return `Mode ${mode + 1} · ${wavenumber(result.vibrations.modes[mode].frequency)} cm⁻¹`;
         if (density) return { total: 'Electron density', spin: 'Spin density (α − β)', potential: 'Electrostatic potential on a surface of constant density' }[density];
         if (state !== undefined) {
-            const { states } = result.excited;
-            const { energy, strength, spin: kind } = states[state];
-            return `State ${stateName(states, state)} · ${electronvolts(energy)} eV · ${fixed(nanometers(energy), 0)} nm`
-                + (kind === 'triplet' ? '' : ` · f = ${fixed(strength, 3)}`);
+            const { energy, strength, spin: kind } = result.excited.states[state];
+            return `State ${stateName(result.excited, state)} · ${electronvolts(energy)} eV · ${nanometers(energy)} nm`
+                + (kind === 'triplet' ? '' : ` · f = ${fixed(strength, result.excited.edge ? 4 : 3)}`);
         }
         const { eps, no } = result.orbitals[spin];
         return `Orbital ${orbital + 1}${spinName(spin, result.restricted)} · ${orbitalName(orbital, no)} · ${fixed(eps[orbital], 4)} Eh`;

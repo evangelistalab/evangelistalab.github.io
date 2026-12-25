@@ -24,9 +24,11 @@ export function orbitalName(k, no) {
 
 export const spinName = (spin, restricted) => (restricted ? '' : spin === 0 ? ' α' : ' β');
 
-// S₁, T₁, ..., or just a number for open shells
-export function stateName(states, k) {
+// S₁, T₁, ... of the excited states, or just a number for open shells and an edge, where the
+// first states are not the lowest ones of the molecule
+export function stateName({ states, edge }, k) {
     const { spin } = states[k];
+    if (edge) return `${k + 1}${spin === 'triplet' ? ' T' : ''}`;
     if (!spin) return String(k + 1);
     return (spin === 'singlet' ? 'S' : 'T') + subscript(states.slice(0, k + 1).filter(s => s.spin === spin).length);
 }
@@ -47,11 +49,22 @@ export function formulaOf(atoms) {
     return [...first, ...rest].map(s => s + (counts.get(s) > 1 ? subscript(counts.get(s)) : '')).join('');
 }
 
-export const nanometers = energy => 1e7 / (energy * CM);
+// Wavelength in nm of light, or of X-rays
+export function nanometers(energy) {
+    const nm = 1e7 / (energy * CM);
+    return fixed(nm, nm < 10 ? 2 : 0);
+}
 export const electronvolts = energy => fixed(energy * EV, 2);
 
-// The main changes of orbitals in a state, such as HOMO → LUMO
-export const transitionNames = ({ transitions }, { orbitals, restricted }) => transitions.map(({ spin, from, to, weight }) => {
-    const [a, b] = [from, to].map(k => orbitalName(k, orbitals[spin].no) + spinName(spin, restricted));
-    return { name: `${a} → ${b}`, weight };
-});
+// The main changes of orbitals in a state, such as HOMO → LUMO, or C1 1s → LUMO at an edge. There,
+// atoms that share their orbitals have the same name.
+export function transitionNames({ transitions }, { atoms, excited: { edge }, orbitals, restricted }) {
+    const weights = new Map();
+    for (const { spin, from, to, weight, atoms: on } of transitions) {
+        const [hole, electron] = [from, to].map(k => orbitalName(k, orbitals[spin].no) + spinName(spin, restricted));
+        const start = !edge ? hole : `${on.length === 1 ? `${atoms[on[0]].symbol}${on[0] + 1}` : edge} 1s`;
+        const name = `${start} → ${electron}`;
+        weights.set(name, (weights.get(name) ?? 0) + weight);
+    }
+    return [...weights].map(([name, weight]) => ({ name, weight })).sort((a, b) => b.weight - a.weight);
+}

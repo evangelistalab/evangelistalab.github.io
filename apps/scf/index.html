@@ -109,7 +109,7 @@
                 <button type="button" class="qc-task" data-task="optimize" title="Follow the forces to where they vanish">Optimize geometry</button>
                 <button type="button" class="qc-task" data-task="transition" data-open="path" title="Find the top of the barrier close to this geometry">Transition state</button>
                 <button type="button" class="qc-task" data-task="path" data-open="path" title="Find the transition state, and go down from it on both sides">Reaction path</button>
-                <button type="button" class="qc-task" data-task="excited" data-open="excited" title="Absorption of light at this geometry">Excited states</button>
+                <button type="button" class="qc-task" data-task="excited" data-open="excited" title="Absorption of light or X-rays at this geometry">Excited states</button>
                 <button type="button" class="qc-task" data-task="magnetic" data-open="magnetic"></button>
                 <button type="button" class="qc-task" data-task="vibrations" data-open="vibrations" title="Normal modes, infrared spectrum and thermochemistry at this geometry">Vibrations</button>
                 <p id="qc-status" class="qc-small" role="status"></p>
@@ -286,7 +286,8 @@
                 </div>
                 <div role="tabpanel" id="qc-pane-excited" aria-labelledby="qc-tab-excited" class="qc-pane" hidden>
                     <div class="qc-conditions">
-                        <label>States <input type="number" id="qc-count" value="10" min="1" max="50" step="1"></label>
+                        <label>Electrons from <select id="qc-edge"><option value="">Valence orbitals</option></select></label>
+                        <label>States <input type="number" id="qc-count" value="10" min="1" max="100" step="1"></label>
                         <label>Spin <select id="qc-spins">
                                 <option value="singlet">Singlets</option>
                                 <option value="triplet">Triplets</option>
@@ -298,7 +299,8 @@
                             </select></label>
                     </div>
                     <div data-without="excited">
-                        <p>Which light does the molecule absorb, and which electrons move when it does?</p>
+                        <p>Which light does the molecule absorb, and which electrons move when it does? Visible and
+                            ultraviolet light excite the valence electrons, and X-rays the 1s electrons of an element.</p>
                         <p class="qc-small qc-error" data-error="excited"></p>
                         <button type="button" class="qc-chip" data-task="excited">Compute excited states</button>
                     </div>
@@ -310,7 +312,7 @@
                                 <div id="qc-states" role="group" aria-label="Excited states: select one to see where its electron goes"></div>
                             </div>
                             <div id="qc-spectrum-panel">
-                                <div role="group" aria-label="Spectrum" class="qc-chips">
+                                <div id="qc-spectrum-kinds" role="group" aria-label="Spectrum" class="qc-chips">
                                     <button type="button" id="qc-spectrum-uv" class="qc-chip" aria-pressed="true">Absorption</button>
                                     <button type="button" id="qc-spectrum-cd" class="qc-chip" aria-pressed="false">Circular dichroism</button>
                                 </div>
@@ -322,12 +324,14 @@
                                         <label for="qc-width">Line width</label>
                                         <input type="range" id="qc-width" min="0.1" max="1" step="0.05" value="0.4">
                                         <span id="qc-width-value"></span>
-                                        <span role="group" aria-label="Unit" class="qc-chips">
+                                        <label id="qc-shift-label" hidden>Shift (eV) <input type="number" id="qc-shift" value="0" step="0.1"></label>
+                                        <span id="qc-units" role="group" aria-label="Unit" class="qc-chips">
                                             <button type="button" id="qc-unit-nm" class="qc-chip" aria-pressed="true">nm</button>
                                             <button type="button" id="qc-unit-ev" class="qc-chip" aria-pressed="false">eV</button>
                                         </span>
                                     </div>
                                     <svg id="qc-spectrum" class="qc-plot" role="img" aria-label="Calculated absorption spectrum"></svg>
+                                    <p id="qc-about-edge" class="qc-small" hidden></p>
                                     <p class="qc-small"><span id="qc-about-cd" hidden>How much more left than right circularly
                                         polarized light the molecule absorbs, from the rotatory strengths R (in
                                         10⁻⁴⁰ esu² cm²). Its mirror image has the same spectrum upside down. Even the signs
@@ -555,6 +559,14 @@
                 more sensitive to the geometry, the functional and the basis set than <i>f</i>. Trust the signs of the
                 strong bands more than their heights. Flexible molecules show an average over all their shapes, but a
                 calculation is for one of them.</p>
+            <p>X-rays can excite the 1s electrons of an atom. Each element absorbs them from another energy on, its K-edge, so
+                the spectrum shows the surroundings of the atoms of one element, such as the carbons. The equations are the same as
+                for other excited states, but only these 1s electrons can move. The spacing and the heights of the first
+                peaks are much better than their energies, because the functionals describe
+                electrons so close to a nucleus badly: for C, N and O, hybrids give 10 to 15 eV too little and GGAs 15 to 25,
+                while Hartree–Fock gives about 10 to 20 eV too much. Relativity, which is not included, would add a few tenths of an eV there, and
+                several eV for S and Cl. So shift the calculated spectrum to a measured one.
+                States above the edge, where the electron leaves the molecule, are not described well.</p>
             <p>Vibrations have circular dichroism too (VCD). It is thousands of times weaker than infrared absorption,
                 but there are many bands to compare, and their signs are more reliable than those of excited states. The
                 magnetic moment of a vibration needs the response of the electrons both to moving the nuclei and to a
@@ -582,7 +594,8 @@
                 derivatives, which <a href="https://doi.org/10.1002/jcc.540150102">Bofill's formula</a> updates in between; reaction
                 paths in mass-weighted coordinates by the method of <a href="https://doi.org/10.1063/1.454172">Page and McIver</a>; rates from
                 <a href="https://doi.org/10.1063/1.1749604">Eyring's equation</a> with
-                <a href="https://doi.org/10.1515/zpch-1932-1920">Wigner's correction</a>; a smaller grid for the response of the orbitals; rotatory strengths of excited states in the velocity form, and those of vibrations by <a href="https://doi.org/10.1021/j100251a006">Stephens' theory</a> with <a href="https://doi.org/10.1016/0009-2614(96)00154-6">GIAOs</a>, neither of which depends on the origin; Hirshfeld charges with spherical Hartree–Fock atoms, and ESP charges
+                <a href="https://doi.org/10.1515/zpch-1932-1920">Wigner's correction</a>; a smaller grid for the response of the orbitals; X-ray absorption with
+                <a href="https://doi.org/10.1103/PhysRevA.22.206">core–valence separation</a>; rotatory strengths of excited states in the velocity form, and those of vibrations by <a href="https://doi.org/10.1021/j100251a006">Stephens' theory</a> with <a href="https://doi.org/10.1016/0009-2614(96)00154-6">GIAOs</a>, neither of which depends on the origin; Hirshfeld charges with spherical Hartree–Fock atoms, and ESP charges
                 fitted on four shells around the molecule (Merz–Singh–Kollman); g-tensors with the effective nuclear charges of
                 <a href="https://doi.org/10.1021/j100205a033">Koseki, Schmidt and Gordon</a>, for H to Ar; nuclear moments from
                 N. J. Stone's tables for the IAEA. The integrals and matrix products run in

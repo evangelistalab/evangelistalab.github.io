@@ -256,8 +256,8 @@ export function createResults({ show, getPoint, highlight }) {
     const pickState = key => result && show({ state: Number(key.split('-')[1]), pair: 0 });
 
     function showExcited() {
-        const { states, unstable, tamm } = result.excited;
-        const dichroism = isPressed('spectrum-cd');
+        const { states, unstable, tamm, edge } = result.excited;
+        const dichroism = !edge && isPressed('spectrum-cd');
         const restricted = result.restricted;
         $('excited-warning').textContent = [
             ...unstable.map(kind => `The ground state is not stable towards ${kind ? `${kind} ` : ''}excitations, so they have no meaningful energy.${tamm ? '' : ` Try ${input.method === 'hf' ? 'CIS' : 'the Tamm–Dancoff approximation'}.`}`),
@@ -266,11 +266,13 @@ export function createResults({ show, getPoint, highlight }) {
         const triplets = states.some(s => s.spin === 'triplet');
         $('strength').textContent = dichroism ? 'R' : 'f';
         $('strength').title = dichroism ? 'Rotatory strength (10⁻⁴⁰ esu² cm²)' : 'Oscillator strength';
+        $('pane-excited').classList.toggle('qc-edge', Boolean(edge));
         $('states').replaceChildren(...pickList(states.map((state, k) => {
             const transitions = transitionNames(state, result);
             return {
                 key: `state-${k}`, className: 'qc-row qc-state', title: transitions.map(t => `${t.name}: ${percent(t.weight)}`).join('\n'),
-                cells: [stateName(states, k), electronvolts(state.energy), fixed(nanometers(state.energy), 0), state.spin === 'triplet' ? '–' : dichroism ? signed(state.rotation * ROTATORY, 1) : fixed(state.strength, 3), transitions[0]?.name ?? 'many'],
+                cells: [stateName(result.excited, k), electronvolts(state.energy), nanometers(state.energy),
+                    state.spin === 'triplet' ? '–' : dichroism ? signed(state.rotation * ROTATORY, 1) : fixed(state.strength, edge ? 4 : 3), transitions[0]?.name ?? 'many'],
             };
         }), pickState));
         if (!states.length && !unstable.length) $('states').textContent = 'There are no empty orbitals to excite electrons to in this basis set.';
@@ -279,12 +281,12 @@ export function createResults({ show, getPoint, highlight }) {
     }
 
     function drawSpectrum() {
-        const states = result?.excited?.states;
+        const { states, edge } = result?.excited ?? {};
         if (!states) return;
-        const dichroism = isPressed('spectrum-cd');
+        const dichroism = !edge && isPressed('spectrum-cd');
         const lines = states.map((s, k) => ({
             energy: s.energy, strength: dichroism ? 8 / 3 * s.energy * s.rotation : s.strength, key: `state-${k}`, spin: s.spin,
-            title: `${stateName(states, k)}: ${electronvolts(s.energy)} eV, ${fixed(nanometers(s.energy), 0)} nm, ${dichroism ? `R = ${signed(s.rotation * ROTATORY, 1)}` : `f = ${fixed(s.strength, 3)}`}`,
+            title: `${stateName(result.excited, k)}: ${electronvolts(s.energy)} eV, ${nanometers(s.energy)} nm, ${dichroism ? `R = ${signed(s.rotation * ROTATORY, 1)}` : `f = ${fixed(s.strength, edge ? 4 : 3)}`}`,
         })).filter(l => l.spin !== 'triplet');
         $('spectrum-panel').hidden = !lines.length;
         if (!lines.length) return;
@@ -292,14 +294,20 @@ export function createResults({ show, getPoint, highlight }) {
         $('not-chiral').hidden = !nothing;
         $('spectrum-plot').hidden = nothing;
         $('about-cd').hidden = !dichroism;
+        for (const id of ['spectrum-kinds', 'units']) $(id).hidden = Boolean(edge);
+        for (const id of ['shift-label', 'about-edge']) $(id).hidden = !edge;
+        if (edge) {
+            $('about-edge').textContent = `X-ray absorption by the 1s electrons of ${edge} (K-edge). The energies are off by many eV, but by about the same for all peaks: `
+                + 'enter a shift to compare them with a measured spectrum.';
+        }
         if (nothing) return;
-        $('spectrum').setAttribute('aria-label', `Calculated ${dichroism ? 'circular dichroism' : 'absorption'} spectrum`);
-        const unit = isPressed('unit-nm') ? 'nm' : 'eV';
+        $('spectrum').setAttribute('aria-label', `Calculated ${dichroism ? 'circular dichroism' : edge ? 'X-ray absorption' : 'absorption'} spectrum`);
+        const unit = !edge && isPressed('unit-nm') ? 'nm' : 'eV';
         const width = Number($('width').value);
         $('width-value').textContent = `${width.toFixed(2)} eV`;
-        drawElectronic($('spectrum'), lines, { unit, width, dichroism, end: Math.max(...lines.map(l => l.energy)) }, pickState);
+        drawElectronic($('spectrum'), lines, { unit, width, dichroism, end: Math.max(...lines.map(l => l.energy)), edge: Boolean(edge), shift: edge ? Number($('shift').value) || 0 : 0 }, pickState);
     }
-    $('width').addEventListener('input', drawSpectrum);
+    for (const id of ['width', 'shift']) $(id).addEventListener('input', drawSpectrum);
     choose(['unit-nm', 'unit-ev'], drawSpectrum);
     choose(['spectrum-uv', 'spectrum-cd'], () => result?.excited?.states && showExcited());
 
@@ -490,10 +498,10 @@ export function createResults({ show, getPoint, highlight }) {
             tiles.push(...(shifts.length ? shifts.map(([label, value]) => ['magnetic', label, value]) : [['magnetic', 'NMR', magnetic?.shieldings ? 'Computed' : 'Not computed']]));
         }
         if (excited?.states?.length) {
-            const { states } = excited;
+            const { states, edge } = excited;
             const brightest = states.reduce((m, s, k) => (s.strength > states[m].strength ? k : m), 0);
-            tiles.push(['excited', 'First excited state', `${stateName(states, 0)}, ${electronvolts(states[0].energy)} eV`]);
-            if (states[brightest].strength > 1e-3) tiles.push(['excited', 'Strongest absorption', `${stateName(states, brightest)}, ${fixed(nanometers(states[brightest].energy), 0)} nm`]);
+            tiles.push(['excited', edge ? `First state, ${edge} K-edge` : 'First excited state', `${edge ? '' : `${stateName(excited, 0)}, `}${electronvolts(states[0].energy)} eV`]);
+            if (states[brightest].strength > 1e-3) tiles.push(['excited', 'Strongest absorption', edge ? `${electronvolts(states[brightest].energy)} eV` : `${stateName(excited, brightest)}, ${nanometers(states[brightest].energy)} nm`]);
         } else {
             tiles.push(['excited', 'Excited states', excited ? 'None found' : 'Not computed']);
         }

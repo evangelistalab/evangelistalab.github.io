@@ -9,13 +9,14 @@ import { describePoint, largestForce, showPoint } from './point.js';
 import { createResults } from './results.js';
 import { createView } from './view.js';
 import { countFunctions, loadSet, missingFrom } from '../core/basis.js';
-import { BASES } from '../core/elements.js';
+import { BASES, ELEMENTS } from '../core/elements.js';
 import { METHODS } from '../core/functionals.js';
 import { buildOfKernels } from '../core/native.js';
 import { SOLVENTS } from '../core/solvents.js';
 import { KJ } from '../core/units.js';
 
 const DECIMALS = 5;             // of optimized geometries
+const EDGES = [3, 36];          // atomic numbers with 1s electrons below the valence, and in all basis sets
 
 // What the buttons calculate, at the geometry in the box. Those with a warning depend on
 // it being a stationary point.
@@ -44,6 +45,7 @@ let optimizing = false;         // is it taking steps?
 let passed = [];                // points of the latest reaction path
 let original = null;            // geometry text before the program changed it, to go back
 
+const counts = { valence: 10, edge: 30 };       // of excited states: X-rays need more, with some for each atom
 let correction = 'none';        // the dispersion correction, for methods without their own
 
 // The methods are on the rungs of Jacob's ladder, with the simplest at the bottom
@@ -77,7 +79,7 @@ function readInput(options = {}) {
     const [charge, multiplicity, count] = ['charge', 'multiplicity', 'count'].map(id => Number($(id).value));
     if (!Number.isInteger(charge)) throw new Error('The charge must be a whole number.');
     if (!Number.isInteger(multiplicity) || multiplicity < 1) throw new Error('The multiplicity must be 1 or more.');
-    if (options.excited && !(Number.isInteger(count) && count >= 1 && count <= 50)) throw new Error('Ask for 1 to 50 excited states.');
+    if (options.excited && !(Number.isInteger(count) && count >= 1 && count <= 100)) throw new Error('Ask for 1 to 100 excited states.');
     const atoms = parseGeometry($('geometry').value);
     const method = $('method').value;
     return {
@@ -86,7 +88,7 @@ function readInput(options = {}) {
         method, basis: $('basis').value, dispersion: $('dispersion').value === 'd3', solvent: $('solvent').value || null, grid: $('grid').value, guess: $('guess').value,
         optimize: Boolean(options.optimize), transition: Boolean(options.transition), along: options.along ?? null, path: Boolean(options.path),
         vibrations: Boolean(options.vibrations), magnetic: Boolean(options.magnetic),
-        excited: options.excited ? { count, spins: $('spins').value, tamm: $('theory').value === 'tamm' } : null,
+        excited: options.excited ? { count, spins: $('spins').value, tamm: $('theory').value === 'tamm', edge: $('edge').value || null } : null,
     };
 }
 
@@ -350,6 +352,7 @@ function updateControls() {
     if (!$('dispersion').disabled) correction = $('dispersion').value === 'd3' ? 'd3' : 'none';
     $('dispersion').disabled = !d3;
     $('dispersion').value = d3 ? correction : 'own';
+    updateEdges();
     methodMenu.show();
     basisMenu.show();
     loadSets([$('basis').value]);
@@ -360,6 +363,22 @@ function updateControls() {
     button.title = closed ? 'Magnetic shielding of the nuclei and chemical shifts at this geometry' : 'Coupling of the unpaired electrons to magnetic fields and nuclei at this geometry';
     const [full, tamm] = $('theory').options;
     [full.textContent, tamm.textContent] = dft ? ['Full TDDFT', 'Tamm–Dancoff (TDA)'] : ['Full TDHF', 'CIS'];
+}
+
+// Offer the 1s electrons of the elements in the geometry
+function updateEdges() {
+    let atoms;
+    try {
+        atoms = parseGeometry($('geometry').value);
+    } catch {
+        return;
+    }
+    const numbers = [...new Set(atoms.map(a => ELEMENTS.indexOf(a.symbol) + 1))].filter(Z => Z >= EDGES[0] && Z <= EDGES[1]).sort((a, b) => a - b);
+    const known = numbers.map(Z => ELEMENTS[Z - 1]);
+    const { value, options: [valence] } = $('edge');
+    $('edge').replaceChildren(valence, ...known.map(symbol => new Option(`${symbol} 1s (X-rays)`, symbol)));
+    $('edge').value = known.includes(value) ? value : '';
+    if (value && !$('edge').value) $('count').value = counts.valence;
 }
 
 // Tell in the menu how many functions each basis set has for this molecule. The files of all
@@ -407,8 +426,10 @@ for (const [id, list] of [['examples', EXAMPLES], ['reactions', REACTIONS]]) {
 }
 $('solvent').append(...Object.entries(SOLVENTS).map(([key, { name, epsilon }]) => new Option(`${name} (ε = ${epsilon.toFixed(1)})`, key)));
 for (const id of ['method', 'dispersion', 'solvent', 'basis', 'guess', 'grid']) $(id).addEventListener('change', restart);
-for (const id of ['spins', 'theory', 'count']) {
+for (const id of ['edge', 'spins', 'theory', 'count']) {
     $(id).addEventListener('change', () => {
+        if (id === 'edge') $('count').value = counts[$('edge').value ? 'edge' : 'valence'];
+        if (id === 'count') counts[$('edge').value ? 'edge' : 'valence'] = $('count').value;
         if (result?.excited || (isRunning() && task === 'excited')) start('excited');
     });
 }
@@ -431,6 +452,7 @@ $('geometry').addEventListener('keydown', e => {
 $('geometry').addEventListener('change', tidyGeometry);         // on leaving the box
 $('geometry').addEventListener('input', e => {
     if (e.inputType === 'insertFromPaste') tidyGeometry();
+    updateEdges();
     showCounts();
     compare();
 });

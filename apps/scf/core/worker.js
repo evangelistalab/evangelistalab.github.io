@@ -114,7 +114,7 @@ async function calculate(input, report) {
         const found = !ready ? unready : await attempt('excited', calc => excitedStates(calc, input.excited, report));
         const { natural: pairs, ...excited } = found;
         natural = pairs;
-        result.excited = { ...excited, tamm: input.excited.tamm, pairs: pairs?.map(some => some.map(({ spin, weight }) => ({ spin, weight }))) };
+        result.excited = { ...excited, tamm: input.excited.tamm, edge: input.excited.edge, pairs: pairs?.map(some => some.map(({ spin, weight }) => ({ spin, weight }))) };
     }
     if (input.magnetic) result.magnetic = !ready ? unready : await attempt('magnetic', calc => magneticProperties(calc, report));
     if (input.path) {

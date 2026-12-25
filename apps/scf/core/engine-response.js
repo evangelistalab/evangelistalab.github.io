@@ -25,11 +25,11 @@ function virtualBlocks(no, nv, parts) {
 }
 
 export class ResponseEngine extends NonlocalEngine {
-    // What the response needs over and over, for some occupied orbitals O and virtual
-    // ones V of each spin, and with a grid of some level, if there is a functional; stays
+    // What the response needs over and over, for the occupied orbitals O that change and the
+    // virtual ones V of each spin, with all occupied ones Os for the density, and with a grid of some level, if there is a functional; stays
     // until this is called again. exact: is there exact exchange? stored: how many matrices
     // to keep for it, 0, 1 (for A + B) or 2 (and A − B). If not 0, storeExchange has to follow.
-    prepareResponse({ orbitals, exact, level, stored }) {
+    prepareResponse({ orbitals, Os, exact, level, stored }) {
         if (this.responseMemory !== null) kernels.release(this.responseMemory);
         const grid = level && (this.responseGrids[level] ??= this.blocksOf(level).grid);
         this.responseGrid = grid;
@@ -56,7 +56,7 @@ export class ResponseEngine extends NonlocalEngine {
         this.eachBlock((block, phi) => {
             const { index, n: np, response } = block;
             const o = orbitals.map(orbital => rowsOf(orbital, index));
-            const { rho, size } = this.potentialOnBlock(block, phi, o, orbitals);
+            const { rho, size } = this.potentialOnBlock(block, phi, Os.map(all => rowsOf(all, index)), Os);
             copy(response.rho, rho, orbitals.length * size);
             this.secondDerivatives(block, orbitals.length, rho, response.second);
             orbitals.forEach(({ no }, s) => copy(response.psi[s], this.orbitalValues(index.length, np, no, o[s], phi), 4 * no * np));

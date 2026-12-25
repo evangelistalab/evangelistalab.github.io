@@ -16,6 +16,11 @@
 // with the magnetic moment m, and with the electric one μ from the velocity of the electrons.
 // So R does not depend on where the origin is, as it would with μ = −r in a finite basis.
 //
+// X-rays excite the electrons of the innermost shell. These states lie far above many others,
+// but hardly mix with them, so they are the lowest ones if only the 1s orbitals of an element
+// can lose electrons (core–valence separation; Cederbaum, Domcke and Schirmer, Phys. Rev. A
+// 22, 206).
+//
 // The lowest solutions are found in a small space that grows by the errors of the
 // current ones (Davidson; Stratmann, Scuseria and Frisch, J. Chem. Phys. 109, 8218).
 
@@ -32,19 +37,23 @@ const EXTRA = 8;                        // states to follow beyond those asked f
 const DEGENERATE = 1e-5;                // Eh, between states of the same energy
 const SHOWN = 0.05;                     // smallest weight of a transition to report
 const KEPT = 1e-3;                      // smallest weight of a natural transition orbital
+const PRESENT = 0.05;                   // smallest share of an atom in a core orbital to report
 
 // calc: from a well converged result of runSCF. spins: 'singlet', 'triplet' or 'both',
-// for closed shells; tamm: use the TDA. Returns
+// for closed shells; tamm: use the TDA; edge: null, or the element whose 1s electrons are
+// excited. Returns
 //   states: by increasing energy { spin: 'singlet', 'triplet' or null for open shells,
 //     energy in Eh, strength (of the oscillator), dipole of the transition in e bohr,
-//     rotation (the rotatory strength) in e² bohr², transitions: [{ spin, from, to, weight }] between orbitals };
+//     rotation (the rotatory strength) in e² bohr², transitions: [{ spin, from, to, weight, atoms }]
+//     between orbitals, for an edge with the atoms that the first one is on };
 //   unstable: spins for which the ground state is not a minimum of the energy, and
 //     excitation energies are not real or negative;
 //   natural: for each state, its pairs of natural transition orbitals
 //     [{ spin, weight, hole, electron }], by decreasing weight.
-export async function excitedStates(calc, { count, spins = 'singlet', tamm = false }, report = () => {}) {
+export async function excitedStates(calc, { count, spins = 'singlet', tamm = false, edge = null }, report = () => {}) {
+    const cores = edge && coreOrbitals(calc, edge);
     // The molecules of a solvent do not turn during the excitation
-    const space = new OrbitalSpace(calc, { fast: true });
+    const space = new OrbitalSpace(calc, { fast: true, among: cores?.map(list => list.map(({ orbital }) => orbital)) });
     const closed = space.states.length === 1;
     const kinds = !closed ? [null] : spins === 'both' ? ['singlet', 'triplet'] : [spins];
     const found = [];
@@ -68,8 +77,9 @@ export async function excitedStates(calc, { count, spins = 'singlet', tamm = fal
         const factor = kind === 'triplet' ? 0 : closed ? -Math.SQRT2 : -1;
         const dipole = Array.from(matmul(dipoles, R, 3, space.size, 1), d => factor * d);
         const velocity = matmul(velocities, L, 6, space.size, 1).map(v => factor * v);
-        const transitions = space.states.flatMap(({ no, nv, start }, spin) => Array.from({ length: no * nv }, (_, k) => ({
-            spin, from: k % no, to: no + Math.floor(k / no), weight: R[start + k] * L[start + k],          // X² − Y²
+        const transitions = space.states.flatMap(({ no, nv, start, occupied, virtual }, spin) => Array.from({ length: no * nv }, (_, k) => ({
+            spin, from: occupied[k % no], to: virtual[Math.floor(k / no)], weight: R[start + k] * L[start + k],     // X² − Y²
+            atoms: cores?.[spin][k % no].atoms ?? null,
         }))).filter(t => t.weight > SHOWN).sort((a, b) => b.weight - a.weight);
         return {
             state: { spin: kind, energy: omega, strength: 2 / 3 * omega * dot(dipole, dipole), dipole,
@@ -78,6 +88,28 @@ export async function excitedStates(calc, { count, spins = 'singlet', tamm = fal
         };
     });
     return { states: results.map(r => r.state), natural: results.map(r => r.pairs), unstable };
+}
+
+// The 1s orbitals of all atoms of an element for each spin, as { orbital, atoms }, by their
+// overlap with those of free atoms. Atoms with the same surroundings share them.
+function coreOrbitals({ atoms, basis: { n, atomOf }, S, orbitals, Os, free }, symbol) {
+    const mine = atoms.flatMap((a, i) => (a.symbol === symbol ? [i] : []));
+    if (!mine.length) throw new Error(`There is no ${symbol} in this molecule.`);
+    if (atoms[mine[0]].charge !== atoms[mine[0]].Z) throw new Error(`This basis set replaces the 1s electrons of ${symbol} by a core potential.`);
+    // Their first functions are of l = 0, and so is the first orbital
+    const inner = new Float64Array(mine.length * n);
+    mine.forEach((atom, row) => {
+        const start = atomOf.indexOf(atom);
+        for (let i = 0; i < free[atom].n; i++) inner[row * n + start + i] = free[atom].O[i * free[atom].no];
+    });
+    const SI = matmul(inner, S, mine.length, n, n);
+    return orbitals.map(({ C, m }, s) => {
+        const overlaps = matmul(SI, C, mine.length, n, m);
+        return Array.from({ length: Os[s].no }, (_, orbital) => {
+            const shares = mine.map((_atom, row) => overlaps[row * m + orbital] ** 2);
+            return { orbital, share: shares.reduce((a, b) => a + b), atoms: mine.filter((_atom, row) => shares[row] > PRESENT) };
+        }).sort((a, b) => b.share - a.share).slice(0, mine.length).sort((a, b) => a.orbital - b.orbital).map(({ orbital, atoms: on }) => ({ orbital, atoms: on }));
+    });
 }
 
 // Matrices of the velocity ∇ and of r × ∇, for x, y and z of both, with core potentials

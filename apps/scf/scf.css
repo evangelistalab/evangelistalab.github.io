@@ -612,6 +612,11 @@
     accent-color: var(--gold);
 }
 
+.qc-slider input[type="number"] {
+    flex: none;
+    width: 5em;
+}
+
 .qc-slider .qc-chips {
     margin: 0;
 }
@@ -667,6 +672,11 @@ button.qc-row[aria-pressed="true"] {
 
 .qc-state {
     grid-template-columns: 2em 2.6em 2.4em 2.8em 1fr;
+}
+
+/* With larger energies and smaller strengths */
+.qc-edge .qc-state {
+    grid-template-columns: 2.4em 4em 2.4em 3.4em 1fr;
 }
 
 .qc-state span:last-child {
