@@ -101,6 +101,10 @@
                             <option value="medium" selected>Medium</option>
                             <option value="fine">Fine</option>
                         </select></label>
+                    <label class="qc-wide">Exact exchange <select id="qc-gpu" title="A graphics processor needs WebGPU, and is only used for molecules that are large enough to gain from it">
+                            <option value="use">On the GPU if it helps</option>
+                            <option value="no">On the CPU</option>
+                        </select></label>
                 </div>
             </section>
 
@@ -116,6 +120,7 @@
                 <p id="qc-status" class="qc-small" role="status"></p>
                 <button type="button" id="qc-stop" class="qc-chip">Stop</button>
                 <p id="qc-build" class="qc-memory"></p>
+                <p id="qc-usage" class="qc-memory qc-used" title="How busy this calculation keeps all cores of the processor (CPU), and the graphics processor (GPU). Browsers do not tell what other programs use."></p>
                 <p id="qc-memory" class="qc-memory qc-held" title="What the calculations hold, and keep for the next one. The browser needs more for the page, and for what it has not cleaned up yet."></p>
                 <progress id="qc-progress" class="qc-progress" max="1" aria-label="Calculation progress"></progress>
             </section>
@@ -657,7 +662,11 @@
                 fitted on four shells around the molecule (Merz–Singh–Kollman); g-tensors with the effective nuclear charges of
                 <a href="https://doi.org/10.1021/j100205a033">Koseki, Schmidt and Gordon</a>, for H to Ar; nuclear moments from
                 N. J. Stone's tables for the IAEA. The integrals and matrix products run in
-                WebAssembly, never as plain JavaScript, and larger calculations are shared among several web workers. B3LYP uses the VWN RPA correlation fit, as in most
+                WebAssembly, never as plain JavaScript, and larger calculations are shared among several web workers. For
+                these, a graphics processor does the exact exchange if the browser has WebGPU. That only has numbers of 32 bits, so
+                the matrices are split into integers, whose products are exact, and a small rest, much as in the scheme of
+                <a href="https://doi.org/10.1007/s11075-011-9478-1">Ozaki, Ogita, Oishi and Rump</a>. This gives energies within
+                about 10<sup>−9</sup> Eh of those in double precision. B3LYP uses the VWN RPA correlation fit, as in most
                 programs. <a href="https://doi.org/10.1021/acs.jpclett.0c02405">r²SCAN</a>,
                 <a href="https://doi.org/10.1063/1.4952647">ωB97M-V</a> and
                 <a href="https://doi.org/10.1039/b810189b">ωB97X-D</a> get 1.5 times as many grid points along the

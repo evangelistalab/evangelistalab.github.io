@@ -5,6 +5,7 @@
 
 import { PropertyEngine as Engine } from './engine-properties.js';
 import { loadKernels, memoryHeld } from './native.js';
+import { now } from './usage.js';
 
 class LocalPool {
     constructor() {
@@ -14,7 +15,7 @@ class LocalPool {
 
     // Run a method of every engine. args(part) gives the argument of each one.
     async run(method, args, { progress = () => {} } = {}) {
-        return [this.engine[method](args(0), progress)];
+        return [await this.engine[method](args(0), progress)];
     }
 }
 
@@ -23,7 +24,10 @@ class WorkerPool {
         this.parts = parts;
         this.calls = new Map();
         this.next = 0;
-        this.memory = new Array(parts).fill(0);         // bytes that each worker holds
+        this.held = Array.from({ length: parts }, () => ({ memory: 0, gpuMemory: 0, busy: 0 }));      // bytes that each worker holds, and ms of work
+        this.gpuTimes = [];                             // [start, end] when the graphics processor worked
+        this.waiting = 0;                               // ms with a task for the workers
+        this.since = null;                              // the start of these now
         this.workers = Array.from({ length: parts }, (_, part) => {
             const worker = new Worker(new URL('engine-worker.js', import.meta.url), { type: 'module' });
             worker.onmessage = ({ data }) => this.receive(data);
@@ -33,8 +37,18 @@ class WorkerPool {
         });
     }
 
-    receive({ id, part, memory, progress, value, error }) {
-        this.memory[part] = memory;
+    // Call this after a change of the calls
+    watch() {
+        if (this.calls.size && this.since === null) this.since = now();
+        if (!this.calls.size && this.since !== null) {
+            this.waiting += now() - this.since;
+            this.since = null;
+        }
+    }
+
+    receive({ id, part, memory, gpuMemory, busy, gpuTimes, progress, value, error }) {
+        this.held[part] = { memory, gpuMemory, busy };
+        this.gpuTimes.push(...gpuTimes);
         const call = this.calls.get(id);
         if (!call) return;
         if (progress !== undefined) {
@@ -44,12 +58,14 @@ class WorkerPool {
         }
         if (error !== undefined) {
             this.calls.delete(id);
+            this.watch();
             call.reject(new Error(error));
             return;
         }
         call.values[part] = value;
         if (--call.left === 0) {
             this.calls.delete(id);
+            this.watch();
             call.resolve(call.values);
         }
     }
@@ -57,6 +73,7 @@ class WorkerPool {
     fail(error) {
         for (const call of this.calls.values()) call.reject(error);
         this.calls.clear();
+        this.watch();
         this.broken = error;
     }
 
@@ -68,6 +85,7 @@ class WorkerPool {
             this.calls.set(id, {
                 resolve, reject, progress, values: [], left: this.parts, fractions: new Array(this.parts).fill(0),
             });
+            this.watch();
             this.workers.forEach((worker, part) => {
                 const argument = args(part);
                 worker.postMessage({ id, method, argument }, transfer(argument));
@@ -79,8 +97,19 @@ class WorkerPool {
 let team = null;
 let alone = null;
 
-// Bytes that this thread and the workers hold for the kernels
-export const memoryOfAll = () => memoryHeld() + (team?.memory ?? []).reduce((a, b) => a + b, 0);
+const totalOf = name => (team?.held ?? []).reduce((sum, h) => sum + h[name], 0);
+const gpuHere = () => alone?.engine.gpu;
+
+// Bytes that this thread and the workers hold for the kernels, and on the graphics processor
+export const memoryOfAll = () => ({ memory: memoryHeld() + totalOf('memory'), gpuMemory: totalOf('gpuMemory') + (gpuHere()?.held ?? 0) });
+
+// What Usage counts
+export const workOfAll = () => ({
+    helpers: totalOf('busy'),
+    waiting: team ? team.waiting + (team.since === null ? 0 : now() - team.since) : 0,
+    gpu: [...team?.gpuTimes.splice(0) ?? [], ...gpuHere()?.busy.splice(0) ?? []],
+    usesGpu: memoryOfAll().gpuMemory > 0,
+});
 
 // The pool for a calculation of a given cost: basis² × fitting functions, times four
 // for DFT and ten if vibrations or excited states follow. Workers take a moment to

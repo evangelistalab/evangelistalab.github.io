@@ -15,13 +15,14 @@ import { describe } from './native.js';
 import { optimizeGeometry } from './optimize.js';
 import { reactionPath } from './path.js';
 import { checkParts, findParts } from './parts.js';
-import { memoryOfAll } from './pool.js';
+import { memoryOfAll, workOfAll } from './pool.js';
 import { potentialGrid } from './potential.js';
 import { principal, properties } from './properties.js';
 import { polarizabilityDerivatives } from './raman.js';
 import { runSCF } from './scf.js';
 import { TIGHT, findStationaryPoint } from './stationary.js';
 import { isChiral } from './structure.js';
+import { Usage } from './usage.js';
 import { kindOfPoint, normalModes } from './vibrations.js';
 
 // The last result, for plots and for calculations that go on from it: { key, tight,
@@ -163,21 +164,34 @@ function joined(first, second) {
     return [...first, ...second.map(h => ({ ...h, iteration: iteration + h.iteration, change: h.change ?? h.energy - energy }))];
 }
 
-// Tell the page how much memory the kernels hold, if that changed
-let told = 0;
+// Tell the page how much memory the kernels hold and, now and then, how busy the processors are
+let told = '';
 function tellMemory() {
     const held = memoryOfAll();
-    if (held !== told) self.postMessage({ type: 'memory', value: held });
-    told = held;
+    const text = JSON.stringify(held);
+    if (text !== told) self.postMessage({ type: 'memory', value: held });
+    told = text;
+}
+
+function tellUsage(value) {
+    if (value) self.postMessage({ type: 'usage', value });
 }
 
 self.onmessage = async ({ data: { type, id, input, what, box } }) => {
     try {
         if (type === 'run') {
-            last = await calculate(input, (kind, value) => {
-                self.postMessage({ type: kind, id, value });
-                tellMemory();
-            });
+            const usage = new Usage(workOfAll);
+            const timer = setInterval(() => tellUsage(usage.sample()), 300);
+            try {
+                last = await calculate(input, (kind, value) => {
+                    self.postMessage({ type: kind, id, value });
+                    tellMemory();
+                    tellUsage(usage.sample());
+                });
+            } finally {
+                clearInterval(timer);
+            }
+            tellUsage({ ...usage.average(), done: true });
             const { calc, second, axial, changes, ...result } = last.result;
             self.postMessage({ type: 'result', id, result });
         } else if (type === 'field' && last) {

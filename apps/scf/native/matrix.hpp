@@ -392,6 +392,38 @@ API(void, exchange)(int single, int n, int no, int nq, const double *B, const do
     else exchangeMatrix<double>(n, no, nq, B, w, O, K);
 }
 
+// The same on a graphics processor (core/gpu.js) needs B, times the roots of the weights, as
+// integers and a rest, in some unit. squares (n x nq) becomes sum_nu w_Q (B_munu^Q)^2. Returns the largest
+// element of B with these roots.
+API(double, sizeOfIntegrals)(int n, int nq, const double *B, const double *w, double *squares) {
+    double most = 0;
+    memset(squares, 0, sizeof(double) * n * nq);
+    for (int mu = 0; mu < n; mu++) for (int nu = 0; nu <= mu; nu++, B += nq) {
+        double *__restrict a = squares + (size_t)mu * nq, *__restrict b = squares + (size_t)nu * nq;
+        for (int q = 0; q < nq; q++) {
+            double x = B[q] * B[q] * w[q];
+            most = x > most ? x : most;
+            a[q] += x;
+            if (mu != nu) b[q] += x;
+        }
+    }
+    return sqrt(most);
+}
+
+// Rows of nq elements become rows of stride
+API(void, splitIntegrals)(int rows, int nq, int stride, const double *B, const double *w, double unit, int *__restrict whole, float *__restrict rest) {
+    Scope scope;
+    double *c = temp<double>(nq);
+    for (int q = 0; q < nq; q++) c[q] = sqrt(w[q]) / unit;
+    memset(whole, 0, sizeof(int) * rows * stride);
+    memset(rest, 0, sizeof(float) * rows * stride);
+    for (int r = 0; r < rows; r++, B += nq, whole += stride, rest += stride) for (int q = 0; q < nq; q++) {
+        double x = B[q] * c[q], y = __builtin_rint(x);
+        whole[q] = (int)y;
+        rest[q] = (float)(x - y);
+    }
+}
+
 // ---------------------------------------------------------------- response
 //
 // Changes of the Fock matrix between orbitals, for i, j among the no occupied and a, b

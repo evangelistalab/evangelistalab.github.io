@@ -443,6 +443,12 @@
     text-align: right;
 }
 
+/* Of the longest text, so that nothing moves */
+.qc-used {
+    min-width: 176px;
+    text-align: right;
+}
+
 #qc-stop {
     color: var(--red);
     border-color: var(--red);
@@ -1116,7 +1122,8 @@ button.qc-row[aria-pressed="true"] {
 }
 
 @media (max-width: 700px) {
-    .qc-held {
+    .qc-held,
+    .qc-used {
         text-align: left;       /* on a line below the buttons */
     }
 

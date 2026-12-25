@@ -13,6 +13,7 @@ import { loadMolecule, makeBasis, makeFitting } from './basis.js';
 import { toFitted } from './fit.js';
 import { METHODS } from './functionals.js';
 import { evaluateBlock, makeGrid, reach } from './grid.js';
+import { GpuExchange, loadGpu } from './gpu.js';
 import { alloc64, f64, kernels, put64, read, scoped, zeros64 } from './native.js';
 import { balance, cut, slice } from './share.js';
 
@@ -23,15 +24,24 @@ export function rowsOf({ O, no }, index) {
     return put64(out);
 }
 
+// Products of numbers for exchange, n² no nq, that take this engine as long as the overhead of the
+// graphics processor
+const WORTH_GPU = 5e7;
+
 export class Engine {
     constructor(part = 0, parts = 1) {
         this.part = part;
         this.parts = parts;
+        this.gpu = null;                                // from loadGpu
+        this.onGpu = null;                              // B there, if it is used for this molecule
     }
 
     // Returns this part of S, T, V and the dipole x, y, z, each n × n with only
-    // the blocks of its pairs filled, on one side of the diagonal
-    setup({ atoms, set, fitting }) {
+    // the blocks of its pairs filled, on one side of the diagonal. occupied: the number of orbitals if
+    // there is exact exchange and the graphics processor may do it, or 0
+    setup({ atoms, set, fitting, occupied = 0 }) {
+        this.onGpu?.destroy();
+        this.onGpu = null;
         this.atoms = atoms;
         this.set = set;
         this.basis = makeBasis(atoms, set);
@@ -54,6 +64,8 @@ export class Engine {
         this.nq = last - first;
         this.B = alloc64(n * (n + 1) / 2 * this.nq);
         this.weights = alloc64(this.nq);
+        this.wantsGpu = n * n * this.nq * occupied > WORTH_GPU;
+        if (this.wantsGpu) loadGpu();                   // which takes a moment
         return this.blocks(6, kernels.oneElectron);
     }
 
@@ -146,32 +158,58 @@ export class Engine {
     }
 
     // Collect this engine's slice of B from the pieces of all of them
-    collect(parts) {
-        const { nq } = this;
+    async collect(parts) {
+        const { nq, basis } = this;
         const n = this.basis.n;
         const B = f64(this.B, n * (n + 1) / 2 * nq);
         for (const { rows, piece } of parts) {
             for (let r = 0; r < rows.length; r++) B.set(piece.subarray(r * nq, (r + 1) * nq), rows[r] * nq);
         }
+        if (!this.wantsGpu) return;
+        this.gpu = await loadGpu();
+        if (!this.gpu || this.basis !== basis) return;  // there may be another molecule by now
+        try {
+            this.onGpu = GpuExchange.make(this.gpu, n, nq, this.B, this.weights);
+        } catch {
+            this.onGpu = null;                          // not enough memory
+        }
     }
 
     // Contributions to J (packed) of the density D, from packDensity, and to K of each
-    // O Oᵀ, with its weights. In single precision, K takes half the time.
+    // O Oᵀ, with its weights. In single precision, K takes half the time. The graphics processor
+    // works on K while this thread goes on with J, and then with the next task: this returns a
+    // promise only in that case.
     coulombExchange({ D, Os, single = false }) {
         const { n } = this.basis;
         const { nq } = this;
         const np = n * (n + 1) / 2;
+        const Ks = this.onGpu ? Promise.all(Os.map(orbitals => this.exchangeOnGpu(orbitals, single))) : Os.map(orbitals => this.exchange(orbitals, single));
         const J = scoped(() => {
             const [d, j] = [this.fittedDensity(D), zeros64(np)];
             kernels.gemv(np, nq, this.B, d, j);
             return read(j, np);
         });
-        const Ks = Os.map(({ O, no }) => scoped(() => {
+        return this.onGpu ? Ks.then(found => ({ J, Ks: found })) : { J, Ks };
+    }
+
+    exchange({ O, no }, single) {
+        const { n } = this.basis;
+        return scoped(() => {
             const K = zeros64(n * n);
-            if (no) kernels.exchange(single ? 1 : 0, n, no, nq, this.B, this.weights, put64(O), K);
+            if (no) kernels.exchange(single ? 1 : 0, n, no, this.nq, this.B, this.weights, put64(O), K);
             return read(K, n * n);
-        }));
-        return { J, Ks };
+        });
+    }
+
+    async exchangeOnGpu(orbitals, single) {
+        const { onGpu } = this;
+        try {
+            if (orbitals.no) return await onGpu.exchange(orbitals.O, orbitals.no, single);
+        } catch {
+            onGpu.destroy();                            // go on without it
+            if (this.onGpu === onGpu) this.onGpu = null;
+        }
+        return this.exchange(orbitals, single);
     }
 
     // What the solvent needs of the density: this part of d^Q

@@ -60,6 +60,7 @@ async function classicalParts(atoms, method, optional) {
 // input: { atoms: [{ symbol, x, y, z }] in Å, charge, multiplicity, method, basis,
 //   grid: 'coarse', 'medium' or 'fine', and responseGrid,
 //   that for the response of the orbitals, if not the usual one; guess: 'sap' or 'sad';
+//   gpu, true to use the graphics processor for exact exchange if there is one and it helps;
 //   dispersion, true to add the D3 correction if the method has one; solvent, a key of
 //   SOLVENTS or null;
 //   and vibrations, excited and magnetic, set if these will follow }
@@ -111,7 +112,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
     }
     loadMolecule(atoms, basis, aux, set);
     pool ??= await choosePool(n * n * naux * (method.terms ? 4 : 1) * (input.vibrations || input.excited || input.magnetic ? 10 : 1));
-    const setup = pool.run('setup', () => ({ atoms, set, fitting }));
+    const setup = pool.run('setup', () => ({ atoms, set, fitting, occupied: input.gpu && hasExchange(method) ? Math.max(...counts) : 0 }));
     const integrals = pool.run('integrals', () => null, { progress: f => report('progress', f) });
     // While the engines work, this thread factors the metric
     const fit = makeFit(naux, method);

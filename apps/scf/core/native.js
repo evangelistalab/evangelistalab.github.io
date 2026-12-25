@@ -44,7 +44,7 @@ export function startKernels(module) {
 // Views are only valid until the memory grows, so ask again after every call
 export const f64 = (at, n) => new Float64Array(kernels.memory.buffer, at, n);
 export const f32 = (at, n) => new Float32Array(kernels.memory.buffer, at, n);
-const i32 = (at, n) => new Int32Array(kernels.memory.buffer, at, n);
+export const i32 = (at, n) => new Int32Array(kernels.memory.buffer, at, n);
 
 export const NO_MEMORY = 'This calculation needs more memory than the browser allows.';
 const alloc = bytes => {

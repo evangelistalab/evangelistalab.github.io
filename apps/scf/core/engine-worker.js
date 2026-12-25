@@ -2,9 +2,11 @@
 
 import { PropertyEngine as Engine } from './engine-properties.js';
 import { describe, memoryHeld, releaseAll, startKernels } from './native.js';
+import { now } from './usage.js';
 
 let engine = null;
 let part = 0;
+let busy = 0;                           // ms at work, without the time to wait for the graphics processor
 
 // Those of all arrays in a result, to hand them over instead of copying them
 function buffersOf(value) {
@@ -12,7 +14,7 @@ function buffersOf(value) {
     return value && typeof value === 'object' ? Object.values(value).flatMap(buffersOf) : [];
 }
 
-self.onmessage = ({ data }) => {
+self.onmessage = async ({ data }) => {
     if (!engine) {
         startKernels(data.module);
         part = data.part;
@@ -20,12 +22,24 @@ self.onmessage = ({ data }) => {
         return;
     }
     const { id, method, argument } = data;
-    const send = (message, moved = []) => self.postMessage({ id, part, memory: memoryHeld(), ...message }, moved);
+    const start = now();
+    let working = true;                 // on this task, and not on another while this one waits
+    const send = (message, moved = []) => self.postMessage({
+        id, part, memory: memoryHeld(), gpuMemory: engine.gpu?.held ?? 0,
+        busy: busy + (working ? now() - start : 0), gpuTimes: engine.gpu?.busy.splice(0) ?? [], ...message,
+    }, moved);
+    const pause = () => {
+        if (working) busy += now() - start;
+        working = false;
+    };
     try {
         if (method === 'setup') releaseAll();
-        const value = engine[method](argument, progress => send({ progress }));
+        const doing = engine[method](argument, progress => send({ progress }));
+        pause();
+        const value = await doing;
         send({ value }, buffersOf(value));
     } catch (err) {
+        pause();
         send({ error: describe(err) });
     }
 };

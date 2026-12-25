@@ -91,6 +91,7 @@ function readInput(options = {}) {
         // The box has rounded numbers: go on with those of the calculation
         atoms: sameGeometry(atoms, molecule) ? molecule : atoms, charge, multiplicity,
         method, basis: $('basis').value, dispersion: $('dispersion').value === 'd3', solvent: $('solvent').value || null, grid: $('grid').value, guess: $('guess').value,
+        gpu: $('gpu').value === 'use',
         optimize: Boolean(options.optimize), transition: Boolean(options.transition), along: options.along ?? null, path: Boolean(options.path),
         vibrations: Boolean(options.vibrations), raman: Boolean(options.raman), magnetic: Boolean(options.magnetic),
         excited: options.excited ? { count, spins: $('spins').value, tamm: $('theory').value === 'tamm', edge: $('edge').value || null } : null,
@@ -144,7 +145,8 @@ function clear() {
 function stopWorker() {
     worker?.terminate();
     worker = null;
-    showMemory(0);
+    showMemory();
+    showUsage();
     run++;
 }
 
@@ -229,6 +231,7 @@ function start(name, { resetView = false, open = null, optimize = false, along =
 function receive({ type, id, value, ...data }) {
     if (type === 'field') return view.receive({ id, ...data });
     if (type === 'memory') return showMemory(value);
+    if (type === 'usage') return showUsage(value);
     if (type === 'error' && data.during === 'field') {
         setStatus(data.message, true);
         return view.receive({ id, fields: [] });
@@ -434,9 +437,20 @@ const BUILDS = {
 };
 [$('build').textContent, $('build').title] = BUILDS[buildOfKernels()];
 
+// Without WebGPU there is no choice
+$('gpu').disabled = !navigator.gpu;
+if (!navigator.gpu) $('gpu').value = 'no';
+
 // Memory that the workers hold, in bytes
-function showMemory(bytes) {
-    $('memory').textContent = `Memory: ${Math.round(bytes / 1e6).toLocaleString('en-US')} MB`;
+function showMemory({ memory = 0, gpuMemory = 0 } = {}) {
+    const inMB = bytes => `${Math.round(bytes / 1e6).toLocaleString('en-US')} MB`;
+    $('memory').textContent = `Memory: ${inMB(memory)}${gpuMemory ? ` + ${inMB(gpuMemory)} GPU` : ''}`;
+}
+
+// The parts of the processors at work, now or, when done, on average over the calculation
+function showUsage(value) {
+    const percent = x => (x === null ? '–' : `${Math.round(100 * x)}%`);
+    $('usage').textContent = value ? `${value.done ? 'Average: ' : ''}CPU ${percent(value.cpu)}, GPU ${percent(value.gpu)}` : '';
 }
 
 for (const [id, list] of [['examples', EXAMPLES], ['reactions', REACTIONS]]) {
@@ -447,7 +461,7 @@ for (const [id, list] of [['examples', EXAMPLES], ['reactions', REACTIONS]]) {
     }));
 }
 $('solvent').append(...Object.entries(SOLVENTS).map(([key, { name, epsilon }]) => new Option(`${name} (ε = ${epsilon.toFixed(1)})`, key)));
-for (const id of ['method', 'dispersion', 'solvent', 'basis', 'guess', 'grid']) $(id).addEventListener('change', restart);
+for (const id of ['method', 'dispersion', 'solvent', 'basis', 'guess', 'grid', 'gpu']) $(id).addEventListener('change', restart);
 for (const id of ['edge', 'spins', 'theory', 'count']) {
     $(id).addEventListener('change', () => {
         if (id === 'edge') $('count').value = counts[$('edge').value ? 'edge' : 'valence'];
