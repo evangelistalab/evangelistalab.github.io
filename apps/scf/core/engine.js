@@ -16,8 +16,6 @@ import { evaluateBlock, makeGrid, reach } from './grid.js';
 import { alloc64, f64, kernels, put64, read, scoped, zeros64 } from './native.js';
 import { balance, cut, slice } from './share.js';
 
-const MAX_GRID_MEMORY = 1.6e9;          // bytes for basis functions kept on the grid, in all parts
-
 // Rows of a matrix with no columns for the functions of a block, for the kernels
 export function rowsOf({ O, no }, index) {
     const out = new Float64Array(index.length * no);
@@ -184,20 +182,15 @@ export class Engine {
     blocksOf(level) {
         const { blocks, total } = makeGrid(this.atoms, level, { accuracy: this.method?.grid, part: this.part, parts: this.parts });
         const grid = blocks.map(block => ({ ...block, ...reach(this.atoms, this.basis, block.range) })).filter(b => b.index.length);
-        let memory = 0;
-        for (const block of grid) {
-            memory += 8 * block.n * block.index.length * 4;
-            // Beyond this, evaluate the functions whenever they are needed
-            if (memory < MAX_GRID_MEMORY / this.parts) block.phi = evaluateBlock(block, 1);
-        }
         return { grid, total };
     }
 
     // use(block, phi) for every block of a grid, with the functions and their gradients in
-    // kernel memory, and more orders of derivatives
+    // kernel memory, and more orders of derivatives. The functions are evaluated each time:
+    // that is quick next to what follows, and to keep them would take most of the memory.
     eachBlock(use, { more = 0, grid = this.grid } = {}) {
         for (const block of grid ?? []) {
-            scoped(() => use(block, (more === 0 && block.phi) || evaluateBlock(block, 1 + more)));
+            scoped(() => use(block, evaluateBlock(block, 1 + more)));
         }
     }
 

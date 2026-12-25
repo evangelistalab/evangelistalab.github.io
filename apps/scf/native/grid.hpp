@@ -60,12 +60,16 @@ API(void, evaluate)(int ng, const int *list, int n, const double *x, const doubl
             double *__restrict o = ang + (m * nq + k) * n;
             for (int i = 0; i < n; i++) o[i] += c * a[i] * b[i] * d[i];
         }
-        double *ep = temp<double>((double)G.np * n);
-        for (int k = 0; k < G.np; k++) decay(n, ex[k], r2, ep + k * n);
+        // Leave out primitives that vanish at all points: the exponents decrease
+        double *ep = temp<double>((double)G.np * n), nearest = r2[0];
+        for (int i = 1; i < n; i++) nearest = r2[i] < nearest ? r2[i] : nearest;
+        int steep = 0;
+        while (steep < G.np && ex[steep] * nearest > 50) steep++;
+        for (int k = steep; k < G.np; k++) decay(n, ex[k], r2, ep + k * n);
         for (int c = 0; c < G.nc; c++) {
             // Radial part, and (1/r) d/dr of it up to three times
             for (int o = 0; o <= order; o++) memset(g[o], 0, sizeof(double) * n);
-            for (int k = 0; k < G.np; k++) {
+            for (int k = steep; k < G.np; k++) {
                 double w = co[c * G.np + k];
                 if (w != 0) for (int o = 0; o <= order; o++, w *= -2 * ex[k]) axpy(w, ep + k * n, g[o], n);
             }
