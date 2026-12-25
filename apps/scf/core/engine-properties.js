@@ -107,7 +107,7 @@ export class PropertyEngine extends DerivativeEngine {
                     kernels.potentialMatrix(0, nf, np, phi, nq, own, v);
                     this.addBlock(v, index, partOf(moments, q, n * n));
                 }));
-                if (turning) scoped(() => {
+                if (turning && nq > 4) scoped(() => {
                     const N = zeros64(3 * nf * nf);
                     kernels.kineticMoments(nf, np, phi, this.pointsOf(block), this.centersOf(index), fOf(s) + 8 * 4 * np, N);
                     for (let q = 0; q < 3; q++) this.addBlock(N + 8 * q * nf * nf, index, partOf(turning, q, n * n));

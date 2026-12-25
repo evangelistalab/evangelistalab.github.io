@@ -241,7 +241,7 @@ def symmetric(values):                  # from xx, xy, xz, yy, yz, zz
 
 
 CASES = {
-    energy: [f'{m} def2-svp {f}' for m in ['h2o', 'o2', 'nh4+', 'ch2o'] for f in ['hf', 'pbe', 'blyp', 'r2scan', 'pbe0', 'b3lyp', 'cam-b3lyp', 'wb97x-d', 'wb97x-v']]
+    energy: [f'{m} def2-svp {f}' for m in ['h2o', 'o2', 'nh4+', 'ch2o'] for f in ['hf', 'pbe', 'blyp', 'r2scan', 'pbe0', 'b3lyp', 'cam-b3lyp', 'wb97x-d', 'wb97x-v', 'wb97m-v']]
     + ['ch3cl sto-3g blyp', 'hi def2-tzvp pbe', 'n2 cc-pvtz b3lyp', 'h2o pcseg-2 pbe0', 'ch2o def2-tzvpp hf'],
     gradient: [f'{m} def2-svp {f}' for m in ['h2o', 'ch2o', 'o2', 'hi'] for f in ['hf', 'b3lyp']]
     + [f'ch4-dimer def2-svp {f}-d3' for f in ['hf', 'pbe', 'blyp', 'pbe0', 'b3lyp']] + ['h2o def2-svp cam-b3lyp', 'o2 def2-svp wb97x-d'],

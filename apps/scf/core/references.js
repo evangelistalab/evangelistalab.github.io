@@ -33,6 +33,9 @@ export const REFERENCES = {
             'wb97x-v': { 'sto-3g': 33.03, 'def2-svp': 31.44, 'def2-tzvp': 31.89, 'def2-tzvpp': 31.68,
                 'def2-svpd': 31.56, 'def2-tzvpd': 31.89, 'pcseg-1': 31.66, 'pcseg-2': 31.73, 'cc-pvdz': 31.39,
                 'cc-pvtz': 31.71 },
+            'wb97m-v': { 'sto-3g': 32.71, 'def2-svp': 31.20, 'def2-tzvp': 31.67, 'def2-tzvpp': 31.45,
+                'def2-svpd': 31.35, 'def2-tzvpd': 31.67, 'pcseg-1': 31.42, 'pcseg-2': 31.48, 'cc-pvdz': 31.13,
+                'cc-pvtz': 31.49 },
         },
     },
     B: {
@@ -65,6 +68,9 @@ export const REFERENCES = {
             'wb97x-v': { 'sto-3g': 111.49, 'def2-svp': 97.18, 'def2-tzvp': 90.32, 'def2-tzvpp': 90.45,
                 'def2-svpd': 95.45, 'def2-tzvpd': 90.29, 'pcseg-1': 92.14, 'pcseg-2': 87.76, 'cc-pvdz': 98.55,
                 'cc-pvtz': 91.20 },
+            'wb97m-v': { 'sto-3g': 110.09, 'def2-svp': 95.46, 'def2-tzvp': 88.08, 'def2-tzvpp': 88.31,
+                'def2-svpd': 93.35, 'def2-tzvpd': 88.25, 'pcseg-1': 90.54, 'pcseg-2': 85.45, 'cc-pvdz': 96.85,
+                'cc-pvtz': 89.36 },
         },
     },
     C: {
@@ -97,6 +103,9 @@ export const REFERENCES = {
             'wb97x-v': { 'sto-3g': 238.63, 'def2-svp': 196.02, 'def2-tzvp': 191.14, 'def2-tzvpp': 191.43,
                 'def2-svpd': 194.01, 'def2-tzvpd': 190.99, 'pcseg-1': 197.61, 'pcseg-2': 189.11, 'cc-pvdz': 198.96,
                 'cc-pvtz': 192.04 },
+            'wb97m-v': { 'sto-3g': 238.32, 'def2-svp': 193.53, 'def2-tzvp': 188.93, 'def2-tzvpp': 189.53,
+                'def2-svpd': 191.78, 'def2-tzvpd': 188.82, 'pcseg-1': 194.67, 'pcseg-2': 187.13, 'cc-pvdz': 196.61,
+                'cc-pvtz': 190.20 },
         },
     },
     N: {
@@ -129,6 +138,9 @@ export const REFERENCES = {
             'wb97x-v': { 'sto-3g': 43.33, 'def2-svp': -113.00, 'def2-tzvp': -142.80, 'def2-tzvpp': -142.71,
                 'def2-svpd': -115.34, 'def2-tzvpd': -145.12, 'pcseg-1': -138.99, 'pcseg-2': -152.84,
                 'cc-pvdz': -120.03, 'cc-pvtz': -137.38 },
+            'wb97m-v': { 'sto-3g': 42.26, 'def2-svp': -111.15, 'def2-tzvp': -140.99, 'def2-tzvpp': -140.95,
+                'def2-svpd': -113.94, 'def2-tzvpd': -143.44, 'pcseg-1': -137.88, 'pcseg-2': -150.97,
+                'cc-pvdz': -118.79, 'cc-pvtz': -135.43 },
         },
     },
     O: {
@@ -161,6 +173,9 @@ export const REFERENCES = {
             'wb97x-v': { 'sto-3g': 299.60, 'def2-svp': 343.28, 'def2-tzvp': 335.19, 'def2-tzvpp': 335.31,
                 'def2-svpd': 338.04, 'def2-tzvpd': 328.75, 'pcseg-1': 337.28, 'pcseg-2': 333.07, 'cc-pvdz': 342.44,
                 'cc-pvtz': 338.28 },
+            'wb97m-v': { 'sto-3g': 297.47, 'def2-svp': 340.20, 'def2-tzvp': 329.99, 'def2-tzvpp': 330.14,
+                'def2-svpd': 332.17, 'def2-tzvpd': 321.66, 'pcseg-1': 333.12, 'pcseg-2': 327.50, 'cc-pvdz': 339.26,
+                'cc-pvtz': 333.89 },
         },
     },
     F: {
@@ -193,6 +208,9 @@ export const REFERENCES = {
             'wb97x-v': { 'sto-3g': 279.15, 'def2-svp': 230.88, 'def2-tzvp': 193.75, 'def2-tzvpp': 193.83,
                 'def2-svpd': 217.24, 'def2-tzvpd': 191.82, 'pcseg-1': 200.37, 'pcseg-2': 189.35, 'cc-pvdz': 214.37,
                 'cc-pvtz': 198.95 },
+            'wb97m-v': { 'sto-3g': 277.97, 'def2-svp': 224.41, 'def2-tzvp': 186.27, 'def2-tzvpp': 186.34,
+                'def2-svpd': 208.66, 'def2-tzvpd': 183.92, 'pcseg-1': 191.02, 'pcseg-2': 181.45, 'cc-pvdz': 206.36,
+                'cc-pvtz': 191.31 },
         },
     },
     Si: {
@@ -225,6 +243,9 @@ export const REFERENCES = {
             'wb97x-v': { 'sto-3g': 531.93, 'def2-svp': 414.66, 'def2-tzvp': 343.80, 'def2-tzvpp': 344.27,
                 'def2-svpd': 396.94, 'def2-tzvpd': 344.44, 'pcseg-1': 352.57, 'pcseg-2': 355.97, 'cc-pvdz': 426.05,
                 'cc-pvtz': 369.63 },
+            'wb97m-v': { 'sto-3g': 533.82, 'def2-svp': 415.71, 'def2-tzvp': 346.66, 'def2-tzvpp': 347.12,
+                'def2-svpd': 396.10, 'def2-tzvpd': 347.25, 'pcseg-1': 353.03, 'pcseg-2': 353.40, 'cc-pvdz': 426.91,
+                'cc-pvtz': 370.67 },
         },
     },
     P: {
@@ -257,6 +278,9 @@ export const REFERENCES = {
             'wb97x-v': { 'sto-3g': 730.38, 'def2-svp': 626.47, 'def2-tzvp': 569.97, 'def2-tzvpp': 571.35,
                 'def2-svpd': 632.77, 'def2-tzvpd': 572.70, 'pcseg-1': 572.58, 'pcseg-2': 581.26, 'cc-pvdz': 623.79,
                 'cc-pvtz': 593.72 },
+            'wb97m-v': { 'sto-3g': 732.09, 'def2-svp': 627.41, 'def2-tzvp': 574.88, 'def2-tzvpp': 576.75,
+                'def2-svpd': 633.89, 'def2-tzvpd': 577.31, 'pcseg-1': 573.69, 'pcseg-2': 584.59, 'cc-pvdz': 624.54,
+                'cc-pvtz': 597.78 },
         },
     },
 };

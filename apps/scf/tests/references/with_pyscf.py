@@ -7,6 +7,7 @@ from common import BOHR, DEBYE, EV, FITTING, MOLECULES, NUCLEI, ROTATORY, basis_
 FUNCTIONALS = {
     'pbe': 'pbe,pbe', 'blyp': 'b88,lyp', 'r2scan': 'r2scan', 'pbe0': '.25*HF+.75*pbe,pbe',
     'b3lyp': '.2*HF+.08*slater+.72*b88,.19*vwn_rpa+.81*lyp', 'cam-b3lyp': 'camb3lyp', 'wb97x-d': 'hyb_gga_xc_wb97x_d', 'wb97x-v': 'wb97x_v',
+    'wb97m-v': 'wb97m_v',
 }
 ALPHA = 7.2973525643e-3
 MHZ = 6.579683920502e9
@@ -146,7 +147,7 @@ def energy(key):
 # PySCF does not have the derivatives of basis functions with l = 6, nor those with the fit of
 # the app for the repulsion at long range
 def by_energies(key):
-    return 'high-l' in key or key.split()[2] in ('cam-b3lyp', 'wb97x-v')
+    return 'high-l' in key or key.split()[2] in ('cam-b3lyp', 'wb97x-v', 'wb97m-v')
 
 
 # Gradient and Hessian of a diatomic molecule from the energy at five distances
@@ -734,15 +735,16 @@ def reaction(key, step=0.05, count=40):
 
 CASES = {
     energy: [f'{m} {b} {f}' for m in ['h', 'h2o', 'oh', 'o2', 'nh4+', 'ch2o', 'ch3cl'] for b in ['sto-3g', 'def2-svp'] for f in ['hf', *FUNCTIONALS]]
-    + ['hi def2-tzvp pbe', 'n2 cc-pvtz b3lyp', 'h2o pcseg-2 pbe0', 'ch2o def2-tzvpp hf', 'ch2o def2-svpd blyp', 'hi def2-tzvp wb97x-v'],
+    + ['hi def2-tzvp pbe', 'n2 cc-pvtz b3lyp', 'h2o pcseg-2 pbe0', 'ch2o def2-tzvpp hf', 'ch2o def2-svpd blyp', 'hi def2-tzvp wb97x-v', 'hi def2-tzvp wb97m-v'],
     gradient: [f'{m} def2-svp {f}' for m in ['h2o', 'ch2o', 'oh', 'hi'] for f in ['hf', 'b3lyp']] + ['o2 cc-pvtz pbe', 'hi high-l hf']
-    + ['h2o def2-svp r2scan', 'o2 def2-svp r2scan', 'hi def2-svp cam-b3lyp', 'o2 def2-svp cam-b3lyp', 'hi def2-svp wb97x-v', 'o2 def2-svp wb97x-v'],
+    + ['h2o def2-svp r2scan', 'o2 def2-svp r2scan', 'hi def2-svp cam-b3lyp', 'o2 def2-svp cam-b3lyp', 'hi def2-svp wb97x-v', 'o2 def2-svp wb97x-v', 'o2 def2-svp wb97m-v'],
     vibrations: ['h2o def2-svp hf', 'h2o def2-svp b3lyp', 'h2o+ def2-svp hf', 'o2 def2-svp hf', 'o2 def2-svp b3lyp', 'ch2o def2-svp hf',
-                 'hi def2-svp hf', 'ch3cl def2-svp hf', 'hi high-l hf', 'h2o def2-svp r2scan', 'hi def2-svp cam-b3lyp', 'o2 def2-svp wb97x-v'],
+                 'hi def2-svp hf', 'ch3cl def2-svp hf', 'hi high-l hf', 'h2o def2-svp r2scan', 'hi def2-svp cam-b3lyp', 'o2 def2-svp wb97x-v', 'n2 def2-svp wb97m-v'],
     excited: [f'h2o def2-svp {f} {t}' for f in ['hf', 'pbe', 'b3lyp', 'r2scan', 'cam-b3lyp'] for t in ['tda', 'full']]
     + [f'ch2o def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']]
     + [f'o2 def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']] + ['oh def2-svp b3lyp full', 'hi def2-svp hf full']
-    + ['ch2o def2-svp cam-b3lyp full', 'o2 def2-svp cam-b3lyp full', 'h2o def2-svp wb97x-v full', 'o2 def2-svp wb97x-v full'],
+    + ['ch2o def2-svp cam-b3lyp full', 'o2 def2-svp cam-b3lyp full', 'h2o def2-svp wb97x-v full', 'o2 def2-svp wb97x-v full']
+    + ['h2o def2-svp wb97m-v full', 'o2 def2-svp wb97m-v tda'],
     raman: ['h2o def2-svpd hf', 'ch2o def2-svp hf', 'h2o def2-svp b3lyp', 'hi def2-svp hf', 'h2o+ def2-svp hf', 'hi def2-svp cam-b3lyp', 'h2o def2-svp hf water'],
     edge: ['h2o def2-svp hf tda O', 'h2o def2-svp hf full O', 'ch2o def2-svp hf full C', 'ch2o def2-svp b3lyp full C', 'ch2o def2-svp b3lyp tda O',
            'ch2o def2-tzvp pbe0 full C', 'ch3cl def2-svp pbe full Cl', 'h2o def2-svp r2scan full O', 'o2 def2-svp b3lyp full O',
@@ -751,7 +753,7 @@ CASES = {
     properties: ['h2o def2-svp hf', 'hi def2-svp b3lyp', 'oh def2-svp pbe0', 'ch2o def2-tzvp pbe', 'o2 def2-tzvp hf', 'ch3cl def2-svp blyp'],
     shieldings: ['h2o sto-3g hf', 'h2o def2-svp hf', 'h2o def2-svp pbe', 'h2o def2-svp b3lyp', 'ch2o def2-svp hf', 'ch2o def2-svp blyp',
                  'ch3cl def2-svp pbe0', 'n2 cc-pvtz hf', 'hi def2-svp hf', 'h2o high-l hf',
-                 'h2o def2-svp r2scan', 'h2o def2-svp cam-b3lyp', 'ch2o def2-svp cam-b3lyp', 'h2o def2-svp wb97x-v'],
+                 'h2o def2-svp r2scan', 'h2o def2-svp cam-b3lyp', 'ch2o def2-svp cam-b3lyp', 'h2o def2-svp wb97x-v', 'h2o def2-svp wb97m-v'],
     axial: ['h2o def2-svp hf', 'h2o def2-svp b3lyp', 'h2o def2-svp r2scan', 'h2o+ def2-svp hf', 'hi def2-svp hf', 'h2o2 def2-svp cam-b3lyp'],
     reaction: ['hcn-ts def2-svp hf', 'h3-ts def2-svp hf'],
     solvent: ['h2o def2-svp hf water', 'h2o+ def2-svp hf water', 'hi def2-svp hf toluene', 'h2o def2-svp b3lyp water', 'ch2o def2-svp cam-b3lyp chloroform'],

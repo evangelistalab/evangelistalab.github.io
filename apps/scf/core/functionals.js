@@ -4,7 +4,7 @@
 //   exx, the fraction of exact exchange, and long, how much more of it there is at long
 //     distances, for the repulsion erf(omega r) / r (see fit.js);
 //   terms, the functional: weights of the pieces in native/functionals.hpp, and then omega
-//     and the coefficients of the one after B97;
+//     and the coefficients of the ones after B97, without and with tau;
 //   tau, true if this depends on the density of the kinetic energy;
 //   grid, what it needs to be more accurate than usual, if it is less smooth than others:
 //     shells, how many times as many points along the distance from an atom, and larger, true
@@ -14,7 +14,8 @@
 //     of the method (see dispersion.js).
 
 const PIECES = ['slater', 'vwn5', 'vwnRPA', 'becke88', 'shortBecke88', 'pbeX', 'pbeC', 'lyp', 'r2scan'];
-const functional = (weights, omega = 0, b97 = new Array(15).fill(0)) => [...PIECES.map(name => weights[name] ?? 0), omega, ...b97];
+const none = new Array(15).fill(0);
+const functional = (weights, omega = 0, b97 = none, b97m = none.slice(1)) => [...PIECES.map(name => weights[name] ?? 0), omega, ...b97, ...b97m];
 
 export const METHODS = {
     hf: { name: 'Hartree–Fock', rung: 'HF', about: 'No correlation', exx: 1, terms: null, d3: { s8: 0.9171, a1: 0.3385, a2: 2.8830 } },
@@ -48,5 +49,10 @@ export const METHODS = {
     'wb97x-v': {
         name: 'ωB97X-V', rung: 'range-separated', about: '17 to 100% exact exchange, VV10', exx: 0.167, long: 0.833, omega: 0.3, vv10: { b: 6, C: 0.01 },
         terms: functional({}, 0.3, [0.833, 0.603, 1.194, 0, 0, 0.556, -0.257, 0, 0, 0, 1.219, -1.85, 0, 0, 0]),
+    },
+    // Mardirossian and Head-Gordon, J. Chem. Phys. 144, 214110
+    'wb97m-v': {
+        name: 'ωB97M-V', rung: 'range-separated', about: 'Meta-GGA, 15 to 100% exact, VV10', exx: 0.15, long: 0.85, omega: 0.3, tau: true, grid: { shells: 1.5 }, vv10: { b: 6, C: 0.01 },
+        terms: functional({}, 0.3, none, [0.85, 1.007, 0.259, 0.443, -1.437, -4.535, -3.39, 4.278, 1, 1.358, 2.924, -8.812, -1.39, 9.142]),
     },
 };

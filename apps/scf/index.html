@@ -524,15 +524,15 @@
                 over a grid of points around every atom. The menu sorts the functionals by what else they use, on the
                 rungs of what is called Jacob's ladder. GGAs (PBE and BLYP) add the gradient of the density, and
                 meta-GGAs (r²SCAN) also the density of the kinetic energy. Hybrids (PBE0 and B3LYP) replace part of
-                their exchange by that of Hartree–Fock, which is exact. Range-separated hybrids (CAM-B3LYP, ωB97X-D and
-                ωB97X-V) have more of it for electrons that are far apart, which matters most for excited states that
+                their exchange by that of Hartree–Fock, which is exact. Range-separated hybrids (CAM-B3LYP, ωB97X-D,
+                ωB97X-V and ωB97M-V, which also uses the density of the kinetic energy) have more of it for electrons that are far apart, which matters most for excited states that
                 move an electron over a distance. Results tend to get better from one rung to the next, but not for
                 every molecule or property.</p>
             <p>Hartree–Fock and most of these functionals miss the attraction between electrons that move together at a
                 distance, called dispersion. It holds molecules together in liquids and crystals: without
                 it, two methane molecules repel each other with B3LYP. The D3 correction adds it as a sum over pairs of
                 atoms, at almost no cost. It changes energies, geometries and vibrations, but not the orbitals.
-                ωB97X-D always has a similar sum, called D2. ωB97X-V instead gets dispersion from the density itself, as
+                ωB97X-D always has a similar sum, called D2. ωB97X-V and ωB97M-V instead get dispersion from the density itself, as
                 a sum over all pairs of grid points (VV10), which takes longer.</p>
             <p>A solvent is not made of molecules here, but of a continuum that surrounds the molecule and that the
                 molecule polarizes: the charges this makes on the surface of a cavity around the atoms act back on the electrons and nuclei.
@@ -622,13 +622,14 @@
                 <a href="https://doi.org/10.1021/j100205a033">Koseki, Schmidt and Gordon</a>, for H to Ar; nuclear moments from
                 N. J. Stone's tables for the IAEA. The integrals and matrix products run in
                 WebAssembly, never as plain JavaScript, and larger calculations are shared among several web workers. B3LYP uses the VWN RPA correlation fit, as in most
-                programs. <a href="https://doi.org/10.1021/acs.jpclett.0c02405">r²SCAN</a> and
+                programs. <a href="https://doi.org/10.1021/acs.jpclett.0c02405">r²SCAN</a>,
+                <a href="https://doi.org/10.1063/1.4952647">ωB97M-V</a> and
                 <a href="https://doi.org/10.1039/b810189b">ωB97X-D</a> get 1.5 times as many grid points along the
                 distance from each atom, and ωB97X-D also more at each distance, because they are less smooth than the
                 others. In
-                <a href="https://doi.org/10.1016/j.cplett.2004.06.011">CAM-B3LYP</a>, ωB97X-D and
-                <a href="https://doi.org/10.1039/c3cp54374a">ωB97X-V</a>, the long-range exchange has the same fit as the
-                rest of the repulsion. VV10 has a smaller grid than the rest of the functional. With r²SCAN, the
+                <a href="https://doi.org/10.1016/j.cplett.2004.06.011">CAM-B3LYP</a>, ωB97X-D,
+                <a href="https://doi.org/10.1039/c3cp54374a">ωB97X-V</a> and ωB97M-V, the long-range exchange has the same fit as the
+                rest of the repulsion. VV10 has a smaller grid than the rest of the functional. With r²SCAN and ωB97M-V, the
                 shieldings include the <a href="https://doi.org/10.1016/j.cplett.2004.04.049">change of the kinetic energy density</a>
                 with the field. The D3 correction has the damping of
                 <a href="https://doi.org/10.1002/jcc.21759">Becke and Johnson</a>, with its published parameters for each

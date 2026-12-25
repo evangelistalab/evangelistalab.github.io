@@ -287,6 +287,35 @@ template <class T> static void b97(double omega, const double *c, const In<T> &i
     o.e = o.e + e.v; o.va = o.va + e.d[0]; o.vb = o.vb + e.d[1]; o.saa = o.saa + e.d[2]; o.sbb = o.sbb + e.d[3];
 }
 
+// The functional wB97M-V (Mardirossian and Head-Gordon, J. Chem. Phys. 144, 214110): as b97,
+// but the series are in u and in w = (U - tau) / (U + tau), which compares tau with that of
+// the uniform gas, U = k rho^(5/3). Three coefficients c for exchange, for 1, u and w; five for
+// the correlation of the same spins, for 1, u^4, w, w^2 and w^4 u^3; and six for opposite spins,
+// for 1, w, w^2, w^2 u, w^6 and w^6 u.
+template <class T> static void b97m(double omega, const double *c, const In<T> &i, Out<T> &o) {
+    static const double k = 0.3 * pow2(::cbrt(6 * PI * PI));
+    const double A = 0.01554535;                                // of pw92, for one spin only
+    auto own = [=](const auto &r) { return pwFit(RS / cbrt(r), A, 0.20548, 14.1189, 6.1977, 3.3662, 0.62517).e; };
+    eachSpin(1, i, o, [&](const auto &r, const auto &s, const auto &t) {
+        auto r13 = cbrt(r), x = s / pow2(r * r13), U = k * r * r13 * r13, w = (U - t) / (U + t);
+        auto u = 0.004 * x / (1 + 0.004 * x), v = 0.2 * x / (1 + 0.2 * x), w2 = w * w;
+        return shortRange(omega, r, -CX * r * r13) * (c[0] + c[1] * u + c[2] * w)
+            + r * own(r) * (c[3] + c[4] * pow4(v) + w * c[5] + w2 * (c[6] + c[7] * w2 * pow3(v)));
+    });
+    if (value(i.ra) < TINY || value(i.rb) < TINY) return;
+    typedef Dual<T, 6> D;
+    D a = variable<6>(i.ra, 0), b = variable<6>(i.rb, 1), saa = variable<6>(i.saa, 2), sbb = variable<6>(i.sbb, 3);
+    D a13 = cbrt(a), b13 = cbrt(b), r = a + b;
+    // Relative to the uniform gas
+    D ta = atLeast(variable<6>(i.ta, 4) / (k * a * a13 * a13), 1e-12), tb = atLeast(variable<6>(i.tb, 5) / (k * b * b13 * b13), 1e-12);
+    D x = 0.003 * (saa / pow2(a * a13) + sbb / pow2(b * b13)), u = x / (1 + x);
+    D sum = ta + tb, both = 2 * ta * tb, w = (sum - both) / (sum + both), w2 = w * w;
+    D e = r * pw92(RS / cbrt(r), notQuite((a - b) / r)).e - a * own(a) - b * own(b);
+    e = e * (c[8] + c[9] * w + w2 * (c[10] + c[11] * u + pow2(w2) * (c[12] + c[13] * u)));
+    o.e = o.e + e.v; o.va = o.va + e.d[0]; o.vb = o.vb + e.d[1]; o.saa = o.saa + e.d[2]; o.sbb = o.sbb + e.d[3];
+    o.ta = o.ta + e.d[4]; o.tb = o.tb + e.d[5];
+}
+
 // r2SCAN (Furness, Kaplan, Ning, Perdew and Sun, J. Phys. Chem. Lett. 11, 8208). It goes
 // between limits for one orbital (alpha = 0) and for slowly varying densities (alpha = 1).
 static const double ETA = 0.001, DP4 = 0.361 * 0.361 * 0.361 * 0.361;
@@ -350,8 +379,8 @@ template <class T> static void r2scan(double w, const In<T> &i, Out<T> &o) {
 // ---------------------------------------------------------------- interface
 
 // What a functional is made of: weights of the pieces, and then omega and the coefficients
-// of b97
-enum { SLATER, VWN5, VWN_RPA, BECKE88, SHORT_BECKE88, PBE_X, PBE_C, LYP, R2SCAN, OMEGA, B97 };
+// of b97 and b97m
+enum { SLATER, VWN5, VWN_RPA, BECKE88, SHORT_BECKE88, PBE_X, PBE_C, LYP, R2SCAN, OMEGA, B97, B97M = B97 + 15 };
 
 template <class T> static Out<T> energyDensity(const double *m, const In<T> &i) {
     Out<T> o = {T(0), T(0), T(0), T(0), T(0), T(0), T(0), T(0)};
@@ -365,6 +394,7 @@ template <class T> static Out<T> energyDensity(const double *m, const In<T> &i) 
     if (m[LYP]) lyp(m[LYP], i, o);
     if (m[R2SCAN]) r2scan(m[R2SCAN], i, o);
     if (m[B97]) b97(m[OMEGA], m + B97, i, o);
+    if (m[B97M]) b97m(m[OMEGA], m + B97M, i, o);
     return o;
 }
 
