@@ -8,6 +8,7 @@
 #include "integrals.hpp"
 #include "derivatives.hpp"      // of the integrals
 #include "properties.hpp"       // moments, potentials and magnetic fields
+#include "surface.hpp"          // charges around a molecule in a solvent
 #include "grid.hpp"             // functions and densities at points in space
 #include "functionals.hpp"      // exchange and correlation
 #include "nonlocal.hpp"         // correlation between distant points

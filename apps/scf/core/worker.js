@@ -26,8 +26,8 @@ import { kindOfPoint, normalModes } from './vibrations.js';
 // for the response, and the natural transition orbitals
 let last = null;
 
-const keyOf = ({ charge, multiplicity, method, dispersion, basis, grid, guess }, atoms) =>
-    JSON.stringify([atoms, charge, multiplicity, method, dispersion, basis, grid, guess]);
+const keyOf = ({ charge, multiplicity, method, dispersion, solvent, basis, grid, guess }, atoms) =>
+    JSON.stringify([atoms, charge, multiplicity, method, dispersion, solvent, basis, grid, guess]);
 
 // input: as in runSCF, with optimize, to move the atoms unless the forces vanish
 // already, or transition, to move them to a transition state unless they are at one, uphill

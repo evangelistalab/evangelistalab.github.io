@@ -375,7 +375,8 @@ export class DerivativeEngine extends ResponseEngine {
 
     // Contributions of the fitting to the Hessian and to FO, for this slice of Q. The second
     // derivative of the exchange energy of a pair ij is s^x w s^y + s^x g^y + g^x s^y, with the
-    // weights w; and that of its potential for the orbitals has w s^x + g^x.
+    // weights w; and that of its potential for the orbitals has w s^x + g^x. potential, if there is
+    // a solvent, takes the place of the s^x of the density in FO.
     fittedHessian({ Os, parts }) {
         const { n } = this.basis;
         const { nq } = this;
@@ -384,6 +385,7 @@ export class DerivativeEngine extends ResponseEngine {
         return scoped(() => {
             const hess = zeros64(n3 * n3);
             const sJ = put64(parts[0].J);
+            const potential = parts[0].potential ? put64(parts[0].potential) : sJ;
             kernels.gemm(n3, nq, n3, 1, sJ, nq, 1, sJ, 1, nq, hess, n3);
             const w = read(this.weights, nq);
             const FO = Os.map(({ O, no }, s) => scoped(() => {
@@ -391,7 +393,7 @@ export class DerivativeEngine extends ResponseEngine {
                 const size = no * no * nq;
                 const [out, Y] = [zeros64(n3 * n * no), alloc64(n * no * nq)];
                 kernels.halfTransform(n, no, nq, this.B, put64(O), Y);
-                kernels.gemm(n3, nq, n * no, 1, sJ, nq, 1, Y, 1, nq, out, n * no);
+                kernels.gemm(n3, nq, n * no, 1, potential, nq, 1, Y, 1, nq, out, n * no);
                 if (parts.some(p => p.S[s])) {
                     // All w s_ij^x + g_ij^x for one x; and for all x those with i ≥ j, which
                     // count twice unless i = j

@@ -40,8 +40,8 @@ export async function magneticResponse(calc, report = () => {}) {
     await space.prepare();
     const D = total(Os.map(({ O, no }) => density(O, n, no)));
     if (space.closed) for (let i = 0; i < D.length; i++) D[i] *= 2;
-    const { c, Cs } = await fittedDensities(calc, Os, D);
-    const parts = await pool.run('magneticMatrices', () => ({ c, Os, Cs }));
+    const { field, Cs } = await fittedDensities(calc, Os, D);
+    const parts = await pool.run('magneticMatrices', () => ({ c: field, Os, Cs }));
     const [S, H] = ['S', 'H'].map(name => fromTriangles(parts.map(p => p[name]), n, -1));
     addProjectorMoments(atoms, basis, set, H);
     // The potential of a functional is multiplied by (A − B) × r / 2, and the momentum in the

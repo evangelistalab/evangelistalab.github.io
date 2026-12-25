@@ -160,6 +160,21 @@ export class Engine {
         return { J, Ks };
     }
 
+    // What the solvent needs of the density: this part of d^Q
+    densityOfFit({ D }) {
+        return scoped(() => read(this.fittedDensity(D), this.nq));
+    }
+
+    // and what it adds to J: Σ_Q B_μν^Q s_Q for this part of s, packed
+    potentialOfFit({ s }) {
+        const np = this.basis.n * (this.basis.n + 1) / 2;
+        return scoped(() => {
+            const j = zeros64(np);
+            kernels.gemv(np, this.nq, this.B, put64(s), j);
+            return read(j, np);
+        });
+    }
+
     // This part of d^Q = Σ B_μν^Q D_μν, in kernel memory
     fittedDensity(D) {
         const d = zeros64(this.nq);

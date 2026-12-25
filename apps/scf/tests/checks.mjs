@@ -13,10 +13,10 @@ if (build === 'plain') {
 const [
     { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors },
     { findStationaryPoint }, { reactionPath },
-    { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, magnetic, structure, vibration, units,
+    { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units,
 ] = await Promise.all([
     'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'stationary', 'path',
-    'functionals', 'basis', 'native', 'magnetic', 'structure', 'vibrations', 'units',
+    'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units',
 ].map(name => import(`../core/${name}.js`)));
 if (buildOfKernels() !== { fma: 'kernels-fma', plain: 'kernels' }[build]) throw new Error(`This program cannot test the build ${build}.`);
 
@@ -32,14 +32,15 @@ function atomsOf(name) {
     });
 }
 
-// key: 'molecule basis method', or 'method-d3' with the dispersion correction
+// key: 'molecule basis method', or 'method-d3' with the dispersion correction, and then maybe a
+// solvent
 function inputOf(key) {
-    const [name, basis, label] = key.split(' ');
+    const [name, basis, label, solvent] = key.split(' ');
     const method = label.replace('-d3', '');
     const { charge = 0, multiplicity = 1 } = molecules[name];
     return {
         atoms: atomsOf(name), charge, multiplicity, method, dispersion: label !== method, basis: basis === 'high-l' ? '../tests/high-l' : basis,
-        grid: 'fine', responseGrid: 'fine',
+        grid: 'fine', responseGrid: 'fine', solvent: SOLVENTS[solvent] ? solvent : null,
     };
 }
 
@@ -169,6 +170,31 @@ const kinds = {
         const { calc } = await calculate(key);
         const { vectors } = await nuclearHessian(calc);
         return [['tensors', await axialTensors(calc, vectors), expected.tensors, looser(key) * 5e-5]];
+    },
+
+    // exact is with the exact potential on the cavity instead of a fitted one
+    async solvent(key, expected) {
+        const { calc, energy } = await calculate(key);
+        const { dipole } = await properties(calc);
+        const gradient = await nuclearGradient(calc);
+        const { hess, polarizability } = await nuclearHessian(calc);
+        const { states } = await excitedStates(calc, { count: 8, spins: 'both' });
+        const compared = [
+            ['energy', energy.total, expected.energy, 1e-5],
+            ['part of the solvent', energy.solvent, expected.solvent, 1e-6],
+            ['energy with exact potential', energy.total, expected.exact.energy, 3e-4],
+            ['dipole', dipole, expected.dipole, 3e-4],
+            ['gradient', gradient, expected.gradient, 2e-5],
+            ['polarizability', polarizability, expected.polarizability, 1e-3],
+            ...Object.entries(expected.excited).map(([spin, known]) => ['excitation energies',
+                states.filter(s => (s.spin ?? 'both') === spin).slice(0, known.length).map(s => s.energy * units.EV), known.map(s => s[0]), 1e-3]),
+        ];
+        if (expected.exact.hessian) compared.push(['Hessian with exact potential', hess, expected.exact.hessian, 1e-3]);
+        if (expected.shieldings) {
+            const tensors = await magnetic.shieldingTensors(calc, (await magnetic.magneticResponse(calc)).D1s, expected.shieldings.points);
+            compared.push(['shieldings', tensors.map(t => t.total), expected.shieldings.tensors, 0.01]);
+        }
+        return compared;
     },
 
     // The search stops at forces of 3e-4 Eh/bohr, and that is most of these differences. With 1e-6,

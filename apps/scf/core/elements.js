@@ -42,6 +42,17 @@ export const COVALENT = [
     1.45, 1.46, 1.48, 1.4, 1.5, 1.5,
 ];
 
+// Van der Waals radii (Å) for the cavity in a solvent: those of Bondi and of Mantina et al. (J.
+// Phys. Chem. A 113, 5806), with 1.1 for H and 2 where there are none
+export const VAN_DER_WAALS = [
+    1.1, 1.4, 1.82, 1.53, 1.92, 1.7, 1.55, 1.52, 1.47, 1.54, 2.27, 1.73, 1.84, 2.1, 1.8, 1.8,
+    1.75, 1.88, 2.75, 2.31, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.63, 1.4, 1.39, 1.87, 2.11,
+    1.85, 1.9, 1.85, 2.02, 3.03, 2.49, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.63, 1.72, 1.58,
+    1.93, 2.17, 2.06, 2.06, 1.98, 2.16, 3.43, 2.49, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0,
+    2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.75, 1.66, 1.55, 1.96, 2.02,
+    2.07, 1.97, 2.02, 2.2,
+];
+
 // Radial scale factors of the integration grid: Treutler and Ahlrichs (1995) for
 // H to Kr, and those of the lighter element in the same group for the others
 export const GRID_SCALE = [

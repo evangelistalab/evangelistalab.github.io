@@ -89,6 +89,9 @@
                             aria-expanded="false" aria-controls="qc-bases"></button>
                         <div id="qc-bases" class="qc-options" role="listbox" aria-label="Basis sets, with the number of functions for this molecule" hidden></div>
                     </div>
+                    <label class="qc-wide">Solvent <select id="qc-solvent">
+                            <option value="">None (gas phase)</option>
+                        </select></label>
                     <label class="qc-wide">Starting guess <select id="qc-guess">
                             <option value="sap">Atomic potentials (SAP)</option>
                             <option value="sad">Atomic densities (SAD)</option>
@@ -510,6 +513,13 @@
                 atoms, at almost no cost. It changes energies, geometries and vibrations, but not the orbitals.
                 ωB97X-D always has a similar sum, called D2. ωB97X-V instead gets dispersion from the density itself, as
                 a sum over all pairs of grid points (VV10), which takes longer.</p>
+            <p>A solvent is not made of molecules here, but of a continuum that surrounds the molecule and that the
+                molecule polarizes: the charges this makes on the surface of a cavity around the atoms act back on the electrons and nuclei.
+                This is the conductor-like polarizable continuum model (C-PCM). It matters most for ions and polar
+                molecules, and changes energies, geometries, vibrations, NMR shifts and spectra. During an excitation only
+                the electrons of the solvent have the time to follow, not its molecules. The model has no hydrogen bonds with
+                single solvent molecules, and leaves out the energy to make the cavity and the dispersion between solvent
+                and solute, so do not take its energies for complete free energies of solvation.</p>
             <p>Each calculation also gives the forces on the nuclei. Where they all vanish, the geometry is a stationary
                 point of the energy, but only for that method and basis set: another one moves it a little.
                 Optimizing the geometry follows the forces downhill to such a point, usually the nearest minimum. The search keeps any symmetry it starts with, so a flat ammonia molecule stays flat: start from a
@@ -586,7 +596,9 @@
                 shieldings include the <a href="https://doi.org/10.1016/j.cplett.2004.04.049">change of the kinetic energy density</a>
                 with the field. The D3 correction has the damping of
                 <a href="https://doi.org/10.1002/jcc.21759">Becke and Johnson</a>, with its published parameters for each
-                method, and leaves out the term for three atoms. No spin–orbit coupling or, up to Kr, relativity is included. Basis sets and core
+                method, and leaves out the term for three atoms. The solvent has
+                <a href="https://doi.org/10.1063/1.3511297">smoothly switched Gaussian charges</a>, up to 194 on the sphere around each atom, with 1.2
+                times the van der Waals radii of <a href="https://doi.org/10.1021/jp8111556">Bondi and of Mantina and coworkers</a>, and the potential of the fitted density. No spin–orbit coupling or, up to Kr, relativity is included. Basis sets and core
                 potentials are from the
                 <a href="https://www.basissetexchange.org">Basis Set Exchange</a>.</p>
         </details>

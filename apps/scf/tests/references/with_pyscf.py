@@ -11,6 +11,8 @@ FUNCTIONALS = {
 ALPHA = 7.2973525643e-3
 MHZ = 6.579683920502e9
 G_ELECTRON = 2.00231930436
+# Relative permittivity and refractive index
+SOLVENTS = {'water': (78.355, 1.3328), 'chloroform': (4.7113, 1.4459), 'toluene': (2.3741, 1.4961)}
 
 
 # Basis functions and core potentials
@@ -51,9 +53,41 @@ def use_same_fit(mf):
 
 # A converged calculation. key: 'molecule basis method'; field: electric field; start: a
 # density to begin with
-def converged(key, grid=5, geometry=None, field=None, start=None, gradient=1e-8):
+# C-PCM as in the app, where the potential on the cavity is that of the fitted density. PySCF
+# has the exact one.
+def continuum(mf, name, fitted):
+    from pyscf import df, gto
+    from pyscf.solvent.pcm import PCM
+
+    class Fitted(PCM):
+        def _coefficients(self):        # J⁻¹ (P|g) for the charges g on the cavity
+            aux = df.addons.make_auxmol(self.mol, mf.with_df.auxbasis)
+            charges = gto.fakemol_for_charges(self.surface['grid_coords'], expnt=self.surface['charge_exp']**2)
+            return aux, np.linalg.solve(aux.intor('int2c2e'), gto.intor_cross('int2c2e', aux, charges))
+
+        def _integrals(self):           # (μν|g)
+            if 'fitted' not in self._intermediates:
+                aux, coefficients = self._coefficients()
+                self._intermediates['fitted'] = df.incore.aux_e2(self.mol, aux, 'int3c2e') @ coefficients
+            return self._intermediates['fitted']
+
+        def _get_v(self, dms):
+            return np.einsum('mng,xmn->xg', self._integrals(), dms)
+
+        def _get_vmat(self, q):
+            return -np.einsum('mng,xg->xmn', self._integrals(), q.reshape(-1, len(self.surface['grid_coords'])))
+
+    cavity = (Fitted if fitted else PCM)(mf.mol)
+    cavity.eps = SOLVENTS[name][0]
+    cavity.lebedev_order = 23           # 194 points on each sphere
+    return mf.PCM(cavity)
+
+
+# With a fourth word in the key, in this solvent
+def converged(key, grid=5, geometry=None, field=None, start=None, gradient=1e-8, fitted=True):
     from pyscf import dft, gto, scf
-    name, basis, method = key.split()[:3]
+    name, basis, method, *solvent = key.split()
+    solvent = [word for word in solvent if word in SOLVENTS]
     molecule = MOLECULES[name]
     basis, ecp = in_format(basis_set(basis, name))
     mol = gto.M(atom=molecule['atoms'], charge=molecule.get('charge', 0), spin=molecule.get('multiplicity', 1) - 1,
@@ -70,6 +104,8 @@ def converged(key, grid=5, geometry=None, field=None, start=None, gradient=1e-8)
     mf = mf.density_fit(auxbasis=in_format(basis_set(FITTING, name))[0])
     if method != 'hf' and mf._numint.rsh_coeff(mf.xc)[0]:
         use_same_fit(mf)
+    if solvent:
+        mf = continuum(mf, solvent[0], fitted)
     mf.conv_tol = 1e-12
     mf.conv_tol_grad = gradient
     mf.max_cycle = 200
@@ -207,6 +243,10 @@ def excitations(mf, key, spin):
     if spin != 'both':
         states.singlet = spin == 'singlet'
     states.exclude_nlc = False
+    if hasattr(mf, 'with_solvent'):     # which can only follow with its electrons
+        cavity = states.with_solvent.reset()
+        cavity.eps = SOLVENTS[key.split()[3]][1]**2
+        cavity.build()
     states.nstates = 14
     states.conv_tol = 1e-9
     states.max_cycle = 300
@@ -425,7 +465,11 @@ def magnetic_response(mf):
     H1 = -mol.intor('int1e_igkin') - mol.intor('int1e_ignuc') - 0.5 * mol.intor('int1e_giao_irjxp')
     if mol.has_ecp():
         H1 += core_potential_phase(mol)
-    H1 = H1 + three1 @ scipy.linalg.cho_solve(metric, np.einsum('mnP,mn->P', three, D))
+    potential = scipy.linalg.cho_solve(metric, np.einsum('mnP,mn->P', three, D))
+    if hasattr(mf, 'with_solvent'):
+        mf.with_solvent._get_vind(D)
+        potential -= mf.with_solvent._coefficients()[1] @ mf.with_solvent._intermediates['q_sym']
+    H1 = H1 + three1 @ potential
     grids = potentials(mf)
 
     changes = []
@@ -520,6 +564,31 @@ def gshift(key):
         screened = Z * (1 if Z <= 2 else 0.3 + 0.05 * Z if Z <= 10 else 1.05 - 0.0125 * Z)
         shift += screened * moment_tensor(mol, mol.atom_coord(i), up - down, up1 - down1) / mol.spin
     return {'shift': np.linalg.eigvalsh((shift + shift.T) / 2)}
+
+
+# The effects of a solvent. The gradient is from energies, because PySCF has that of the exact
+# potential on the cavity, and so is its Hessian.
+def solvent(key, step=0.01):
+    mf = converged(key)
+    mol = mf.mol
+    X, start = mol.atom_coords(), mf.make_rdm1()
+    slopes = []
+    for axis in np.eye(X.size):
+        E = [converged(key, geometry=X + k * step * axis.reshape(X.shape), start=start).e_tot for k in (-2, -1, 1, 2)]
+        slopes.append(np.dot([1, -8, 8, -1], E) / (12 * step))
+    out = {
+        'energy': mf.e_tot, 'solvent': mf.with_solvent.e, 'dipole': mf.dip_moment(verbose=0), 'gradient': slopes,
+        'polarizability': polarizability(key), 'excited': excited(key),
+    }
+    if not mol.spin:
+        out['shieldings'] = shieldings(key)
+    exact = converged(key, fitted=False)
+    out['exact'] = {'energy': exact.e_tot}
+    if ' hf ' in key:
+        hessian = exact.Hessian()
+        hessian.auxbasis_response = 2
+        out['exact']['hessian'] = hessian.kernel().transpose(0, 2, 1, 3).reshape(X.size, X.size)
+    return out
 
 
 # Atomic axial tensors in atomic units, by the field and the coordinate: Im ⟨∂Ψ/∂X|∂Ψ/∂B⟩ of the
@@ -629,6 +698,7 @@ CASES = {
                  'h2o def2-svp r2scan', 'h2o def2-svp cam-b3lyp', 'ch2o def2-svp cam-b3lyp', 'h2o def2-svp wb97x-v'],
     axial: ['h2o def2-svp hf', 'h2o def2-svp b3lyp', 'h2o def2-svp r2scan', 'h2o+ def2-svp hf', 'hi def2-svp hf', 'h2o2 def2-svp cam-b3lyp'],
     reaction: ['hcn-ts def2-svp hf', 'h3-ts def2-svp hf'],
+    solvent: ['h2o def2-svp hf water', 'h2o+ def2-svp hf water', 'hi def2-svp hf toluene', 'h2o def2-svp b3lyp water', 'ch2o def2-svp cam-b3lyp chloroform'],
     gshift: ['no2 def2-svp hf', 'no2 def2-svp pbe0', 'h2o+ def2-svp b3lyp', 'cn def2-svp pbe', 'o2 def2-svp hf', 'h2o+ def2-svp cam-b3lyp'],
 }
 

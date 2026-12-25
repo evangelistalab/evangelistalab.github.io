@@ -3,6 +3,7 @@
 import { fixed, subscript } from './dom.js';
 import { BASES } from '../core/elements.js';
 import { METHODS } from '../core/functionals.js';
+import { SOLVENTS } from '../core/solvents.js';
 import { CM, EV } from '../core/units.js';
 
 // Something to show is { orbital, spin }, { density: 'total', 'spin' or 'potential' },
@@ -30,8 +31,12 @@ export function stateName(states, k) {
     return (spin === 'singlet' ? 'S' : 'T') + subscript(states.slice(0, k + 1).filter(s => s.spin === spin).length);
 }
 
-// Such as B3LYP/def2-SVP
-export const levelOf = ({ method, dispersion, basis }) => `${METHODS[method].name}${dispersion ? '-D3(BJ)' : ''}/${BASES[basis].name}`;
+// Such as B3LYP/def2-SVP, or B3LYP/def2-SVP in water
+export const levelOf = ({ method, dispersion, basis, solvent }) => {
+    const { name } = SOLVENTS[solvent] ?? {};
+    const place = name ? ` in ${/[a-z]/.test(name) ? name.toLowerCase() : name}` : '';
+    return `${METHODS[method].name}${dispersion ? '-D3(BJ)' : ''}/${BASES[basis].name}${place}`;
+};
 
 // Such as C₂H₆O: carbon, hydrogen, and the rest in alphabetical order
 export function formulaOf(atoms) {

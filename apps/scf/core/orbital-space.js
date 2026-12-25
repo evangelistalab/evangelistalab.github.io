@@ -12,6 +12,7 @@ import { axpy, columns, dot, largest, matmul, part, stack, total } from './linal
 import { NO_MEMORY, describe } from './native.js';
 import { nonlocalChanges, nonlocalPotential } from './nonlocal.js';
 import { reorthonormalize } from './orbitals.js';
+import { cut, join } from './share.js';
 
 const BATCH_BYTES = 6e7;                // of changes in an engine at a time
 const MAX_STORED = 5e8;                 // bytes for the exchange integrals of all engines together,
@@ -20,9 +21,10 @@ const CONVERGED = 1e-6;                 // largest error of the response equatio
 const ROUGH = 1e-2;                     // the same relative to the right-hand side, for approximate solutions
 
 export class OrbitalSpace {
-    // calc: from the result of runSCF
-    constructor({ basis: { n }, naux, orbitals, Os, pool, exact, nonlocal, responseGrid }) {
-        Object.assign(this, { n, naux, pool, exact, nonlocal: nonlocal && Boolean(responseGrid), responseGrid, closed: Os.length === 1, size: 0 });
+    // calc: from the result of runSCF. fast: does a solvent only have the time for its electrons
+    // to follow?
+    constructor({ basis: { n }, naux, orbitals, Os, pool, exact, nonlocal, responseGrid, solvent }, { fast = false } = {}) {
+        Object.assign(this, { n, naux, pool, exact, solvent, fast, nonlocal: nonlocal && Boolean(responseGrid), responseGrid, closed: Os.length === 1, size: 0 });
         // O and V, coefficients of the no occupied and nv virtual orbitals of each spin,
         // and where its part of a vector starts
         this.states = orbitals.map(({ C, eps, m }, s) => {
@@ -139,6 +141,7 @@ export class OrbitalSpace {
             if (this.nonlocal && !options.rough && !options.triplet && options.symmetric !== false) {
                 axpy(1, this.toVirtual(await nonlocalChanges(this.pool, this.toOrbitals(some), to - from)), found[0]);
             }
+            if (this.solvent && !options.triplet && options.symmetric !== false) axpy(1, (await this.solventChanges({ X: some }, to - from)).virtual, found[0]);
             return found;
         });
         for (const Y of products) for (let k = 0; k < Y.length; k++) Y[k] += gaps[k % size] * X[k];
@@ -161,9 +164,23 @@ export class OrbitalSpace {
                 axpy(1, this.toVirtual(changes), found[0]);
                 this.toOccupied(changes).forEach((M, k) => axpy(1, M, found[k + 1]));
             }
+            if (this.solvent && !antisymmetric) {
+                const { virtual: more, occupied: among } = await this.solventChanges({ Ss: some }, to - from, true);
+                [more, ...among].forEach((M, k) => axpy(1, M, found[k]));
+            }
             return found;
         });
         return { virtual, occupied };
+    }
+
+    // What the solvent adds to the changes of the Fock matrices, as respondWithin, for vectors X
+    // or matrices Ss; occupied is only there with within
+    async solventChanges(changes, count, within = false) {
+        const { naux, pool, solvent } = this;
+        const d = join(await pool.run('changesOfFit', () => ({ ...changes, count })), count, naux);
+        const ds = cut(solvent.respond(d, this.fast), naux, pool.parts);
+        const parts = await pool.run('potentialsOfFit', part => ({ ds: ds[part], count, within }));
+        return { virtual: total(parts.map(p => p.virtual)), occupied: parts[0].occupied.map((_, s) => total(parts.map(p => p.occupied[s]))) };
     }
 
     // Arrays of all results of work(from, to), which gives some for a batch of count changes

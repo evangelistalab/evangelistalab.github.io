@@ -219,13 +219,45 @@ export class ResponseEngine extends NonlocalEngine {
     // products of d with the integrals of other pairs. Rows of x and of the results are
     // ld apart.
     coulombResponse(count, size, spins) {
+        scoped(() => this.fitProducts(count, size, this.fitChange(count, size, spins), spins.flatMap(({ outs }) => outs)));
+    }
+
+    fitChange(count, size, spins) {
         const { nq } = this;
-        scoped(() => {
+        return scoped(() => {
             const sum = zeros64(count * nq);
             const both = spins.length === 1 ? 4 : 2;
             for (const { pairs, B, x, ld = size } of spins) kernels.gemmSingle(count, pairs, nq, both, x, ld, 1, B, nq, 1, sum, nq);
-            const d = putSingle(f64(sum, count * nq).slice());
-            for (const { pairs, B, to, ld = size } of spins.flatMap(({ outs }) => outs)) kernels.gemmSingle(count, nq, pairs, 1, d, nq, 1, B, 1, nq, to, ld);
+            return read(sum, count * nq);
+        });
+    }
+
+    fitProducts(count, size, d, outs) {
+        const { nq } = this;
+        const from = putSingle(d);
+        for (const { pairs, B, to, ld = size } of outs) kernels.gemmSingle(count, nq, pairs, 1, from, nq, 1, B, 1, nq, to, ld);
+    }
+
+    // The two halves of this for a solvent, which connects the d of all engines in between:
+    // changes of d for vectors X, or for matrices Ss as in responseWithin, count × nq;
+    changesOfFit({ X = null, Ss = null, count }) {
+        return scoped(() => {
+            const x = X && putSingle(X);
+            return this.fitChange(count, this.vectorSize, this.reference.map(({ no, nv, start, Bij, Bai }, s) => (X
+                ? { pairs: no * nv, B: Bai, x: x + 4 * start } : { pairs: no * no, B: Bij, x: putSingle(Ss[s]), ld: no * no })));
+        });
+    }
+
+    // and results as from responseWithin for changes ds of s, with occupied only if within
+    potentialsOfFit({ ds, count, within = false }) {
+        const { reference, vectorSize: size } = this;
+        return scoped(() => {
+            const virtual = zeros64(count * size);
+            const occupied = within ? reference.map(({ no }) => zeros64(count * no * no)) : [];
+            this.fitProducts(count, size, ds, reference.flatMap(({ no, nv, start, Bij, Bai }, s) => [
+                { pairs: nv * no, B: Bai, to: virtual + 8 * start }, ...(within ? [{ pairs: no * no, B: Bij, to: occupied[s], ld: no * no }] : []),
+            ]));
+            return { virtual: read(virtual, count * size), occupied: occupied.map((at, s) => read(at, count * reference[s].no ** 2)) };
         });
     }
 

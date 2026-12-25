@@ -12,6 +12,7 @@ import { countFunctions, loadSet, missingFrom } from '../core/basis.js';
 import { BASES } from '../core/elements.js';
 import { METHODS } from '../core/functionals.js';
 import { buildOfKernels } from '../core/native.js';
+import { SOLVENTS } from '../core/solvents.js';
 import { KJ } from '../core/units.js';
 
 const DECIMALS = 5;             // of optimized geometries
@@ -82,7 +83,7 @@ function readInput(options = {}) {
     return {
         // The box has rounded numbers: go on with those of the calculation
         atoms: sameGeometry(atoms, molecule) ? molecule : atoms, charge, multiplicity,
-        method, basis: $('basis').value, dispersion: $('dispersion').value === 'd3', grid: $('grid').value, guess: $('guess').value,
+        method, basis: $('basis').value, dispersion: $('dispersion').value === 'd3', solvent: $('solvent').value || null, grid: $('grid').value, guess: $('guess').value,
         optimize: Boolean(options.optimize), transition: Boolean(options.transition), along: options.along ?? null, path: Boolean(options.path),
         vibrations: Boolean(options.vibrations), magnetic: Boolean(options.magnetic),
         excited: options.excited ? { count, spins: $('spins').value, tamm: $('theory').value === 'tamm' } : null,
@@ -94,7 +95,7 @@ function isCurrent() {
     if (!result) return false;
     try {
         const now = readInput();
-        return now.atoms === molecule && ['charge', 'multiplicity', 'method', 'dispersion', 'basis', 'grid', 'guess'].every(key => now[key] === input[key]);
+        return now.atoms === molecule && ['charge', 'multiplicity', 'method', 'dispersion', 'solvent', 'basis', 'grid', 'guess'].every(key => now[key] === input[key]);
     } catch {
         return false;
     }
@@ -404,7 +405,8 @@ for (const [id, list] of [['examples', EXAMPLES], ['reactions', REACTIONS]]) {
         return button;
     }));
 }
-for (const id of ['method', 'dispersion', 'basis', 'guess', 'grid']) $(id).addEventListener('change', restart);
+$('solvent').append(...Object.entries(SOLVENTS).map(([key, { name, epsilon }]) => new Option(`${name} (ε = ${epsilon.toFixed(1)})`, key)));
+for (const id of ['method', 'dispersion', 'solvent', 'basis', 'guess', 'grid']) $(id).addEventListener('change', restart);
 for (const id of ['spins', 'theory', 'count']) {
     $(id).addEventListener('change', () => {
         if (result?.excited || (isRunning() && task === 'excited')) start('excited');

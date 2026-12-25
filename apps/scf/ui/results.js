@@ -18,7 +18,7 @@ const FINGERPRINT = [600, 1800]; // cm⁻¹, where most vibrations are of many a
 
 // Names of the parts of a calculation, for their times
 const PARTS = {
-    guess: 'starting guess', integrals: 'integrals', grid: 'grid', jk: 'Coulomb and exchange', xc: 'exchange–correlation', nonlocal: 'nonlocal correlation',
+    guess: 'starting guess', integrals: 'integrals', grid: 'grid', jk: 'Coulomb and exchange', xc: 'exchange–correlation', nonlocal: 'nonlocal correlation', solvent: 'solvent',
     algebra: 'linear algebra', stability: 'test of the solution', gradient: 'forces', hessian: 'second derivatives', excited: 'excited states', properties: 'properties', magnetic: 'magnetic properties',
     path: 'reaction path',
 };
@@ -92,8 +92,10 @@ export function createResults({ show, getPoint, highlight }) {
             ...(method.terms ? [['Exchange–correlation functional', fixed(energy.xc, 6)]] : []),
             ...(method.vv10 ? [['Nonlocal correlation (VV10)', fixed(energy.nonlocal, 6)]] : []),
             ...(energy.dispersion !== undefined ? [[`Dispersion correction ${method.d2 ? 'of the method' : 'D3(BJ)'}`, fixed(energy.dispersion, 6)]] : []),
-            // The inner electrons are missing from the energies with core potentials
-            ...(result.core ? [] : [['Virial ratio −V/T', fixed(1 - (energy.total - (energy.dispersion ?? 0)) / energy.kinetic, 4)]]),
+            ...(energy.solvent !== undefined ? [['Polarization of the solvent', fixed(energy.solvent, 6)]] : []),
+            // The inner electrons are missing from the energies with core potentials, and the virial
+            // theorem is for a molecule on its own
+            ...(result.core || energy.solvent !== undefined ? [] : [['Virial ratio −V/T', fixed(1 - (energy.total - (energy.dispersion ?? 0)) / energy.kinetic, 4)]]),
         ]);
     }
 

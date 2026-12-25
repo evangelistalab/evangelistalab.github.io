@@ -20,17 +20,21 @@
 // the density. They are solved for all y together. As in the gradient, the small
 // terms from the motion of the grid points are left out.
 //
+// With a solvent, the charges on the cavity follow as well (see solventHessian).
+//
 // The same equations with the dipole operator r on the right give the response to
 // an electric field, for the polarizability, and D^y · r the change of the dipole
 // moment that makes a vibration absorb infrared light.
 
 import { addProjectorHessian } from './ecp.js';
+import { toFitted } from './fit.js';
 import { energyWeighted, fittedDensities } from './gradient.js';
 import { axpy, density, matmul, part, stack, total } from './linalg.js';
 import { kernels, put64, read, scoped, zeros64 } from './native.js';
 import { nonlocalHessian } from './nonlocal.js';
 import { addRepulsionHessian } from './nuclei.js';
 import { OrbitalSpace } from './orbital-space.js';
+import { cut, join } from './share.js';
 
 const MAX_MEMORY = 1e9;                 // bytes for derivatives of the fitted integrals, of which there are up to three copies
 
@@ -106,18 +110,20 @@ function balance(hess, n3) {
 // E^(xy) and the same derivatives of the dipole moment; and SO and FO, the derivatives
 // of S and F at fixed orbitals times the orbitals, 3 atoms × n × no for each spin
 async function fixedOrbitals(calc, Os) {
-    const { atoms, basis, set, pool, fit, dft, nonlocal, dispersion } = calc;
+    const { atoms, basis, set, pool, fit, dft, nonlocal, dispersion, solvent } = calc;
     const { n } = basis;
     const n3 = 3 * atoms.length;
     const D = total(Os.map(({ O, no }) => density(O, n, no)));
     if (Os.length === 1) for (let i = 0; i < D.length; i++) D[i] *= 2;
     const W = energyWeighted(calc, Os);
-    const { c, plain, Cs, metrics } = await fittedDensities(calc, Os, D);
-    const parts = await pool.run('derivatives', () => ({ D, W, c, Os, Cs }));
+    const { c, field, q, plain, Cs, metrics } = await fittedDensities(calc, Os, D);
+    const parts = await pool.run('derivatives', () => ({ D, W, c: field, Os, Cs }));
     const d = total(parts.map(p => p.d));
     const fits = await pool.run('fitDerivatives', k => ({
         fit, c, plain, Cs, d: k === 0 ? d : null, products: parts.flatMap(p => p.products.map(({ atom, pieces }) => ({ atom, values: pieces[k] }))),
     }), { transfer: a => a.products.flatMap(p => p.values.flatMap(v => v.buffer)) });
+    const { more, potentials } = solvent ? solventHessian(calc, { q, c, field }, join(fits[0].map(p => p.J), n3, calc.naux)) : {};
+    potentials?.forEach((potential, k) => { fits[0][k].potential = potential; });
     const fitted = pool.run('fittedHessian', k => ({ Os, parts: fits.map(f => f[k]) }));
     const xc = dft ? pool.run('gridHessian', () => ({ Os })) : [];
     const pieces = [parts, await fitted, await xc, nonlocal ? await nonlocalHessian(pool, Os, n3) : []].flat();
@@ -126,6 +132,7 @@ async function fixedOrbitals(calc, Os) {
     addProjectorHessian(atoms, basis, set, D, Os, hess, FO);
     addRepulsionHessian(atoms, hess);
     if (dispersion) axpy(1, dispersion.hessian, hess);
+    if (solvent) axpy(1, more, hess);
     axpy(1, scoped(() => {
         const h = zeros64(n3 * n3);
         for (const { omega, G } of metrics) kernels.metricHessian(omega, put64(G), h);
@@ -135,4 +142,56 @@ async function fixedOrbitals(calc, Os) {
     const dipoles = total(parts.map(p => p.dipoles)).map(v => -v);
     for (let k = 0; k < 3; k++) atoms.forEach((a, i) => { dipoles[k * n3 + 3 * i + k] += a.charge; });
     return { hess, dipoles, SO, FO };
+}
+
+// What a solvent adds, at fixed orbitals. Its energy and that of the Coulomb repulsion, with
+// J = (P|Q), γ = (P|ρ), and X the potentials of the fitting functions at the charges q, are
+//
+//   E = (c − z) · γ − ½ c · J c + z · J c + q · (u_nuclei − X c) + q · S q / 2f,
+//
+// stationary with respect to c, z and q. So the second derivatives are those at fixed c, z and
+// q, and with s^x = L⁻¹ (γ^x − J^x c), t^x = L⁻¹ (J^x z − X^xᵀ q) and
+// e^x = u^x + S^x q / f − X L⁻ᵀ s^x, also
+//
+//   s^x · s^y + t^x · s^y + s^x · t^y − f e^x · S⁻¹ e^y,
+//
+// of which the first is there without a solvent. The potential on the electrons changes by
+// s^x + t^x + f L⁻¹ Xᵀ S⁻¹ e^x in place of s^x. Returns more, for the Hessian, and these
+// potentials, cut for the engines. s: 3 atoms × naux
+function solventHessian({ atoms, naux, pool, fit, solvent }, { q, c, field }, s) {
+    const n3 = 3 * atoms.length;
+    const { Y, count, f, first } = solvent;
+    const { field: moved, fit: byFit, hess } = solvent.move(q, c, { second: true });
+    const z = c.map((v, P) => v - field[P]);
+    const t = byFit.map(v => -v);
+    const M = scoped(() => {
+        const at = zeros64(3 * naux * naux);
+        kernels.metricDerivative(0, at);
+        return read(at, 3 * naux * naux);
+    });
+    for (let k = 0; k < 3; k++) for (let A = 0; A < atoms.length; A++) {
+        const row = part(t, 3 * A + k, naux);
+        const [p0, p1] = [first[A], first[A + 1]];
+        for (let P = 0; P < naux; P++) {
+            const mine = P >= p0 && P < p1;
+            const from = part(M, k * naux + P, naux);
+            let sum = 0;
+            for (let Q = mine ? 0 : p0; Q < (mine ? naux : p1); Q++) sum += from[Q] * z[Q];
+            if (mine) for (let Q = p0; Q < p1; Q++) sum -= from[Q] * z[Q];
+            row[P] += mine ? sum : -sum;
+        }
+    }
+    const T = scoped(() => {
+        const at = put64(t);
+        toFitted(fit, n3, at);
+        return read(at, n3 * naux);
+    });
+    const e = solvent.half(moved);
+    axpy(-1, matmul(s, Y, n3, naux, count), e);
+    const cross = matmul(T, s, n3, naux, n3, { tb: true });
+    const square = matmul(e, e, n3, count, n3, { tb: true });
+    for (let x = 0; x < n3; x++) for (let y = 0; y < n3; y++) hess[x * n3 + y] += cross[x * n3 + y] + cross[y * n3 + x] - f * square[x * n3 + y];
+    const potential = matmul(e, Y, n3, count, naux, { tb: true });
+    for (let k = 0; k < potential.length; k++) potential[k] = f * potential[k] + s[k] + T[k];
+    return { more: hess, potentials: cut(potential, naux, pool.parts) };
 }

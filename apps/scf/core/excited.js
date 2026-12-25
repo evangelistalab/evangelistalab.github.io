@@ -43,7 +43,8 @@ const KEPT = 1e-3;                      // smallest weight of a natural transiti
 //   natural: for each state, its pairs of natural transition orbitals
 //     [{ spin, weight, hole, electron }], by decreasing weight.
 export async function excitedStates(calc, { count, spins = 'singlet', tamm = false }, report = () => {}) {
-    const space = new OrbitalSpace(calc);
+    // The molecules of a solvent do not turn during the excitation
+    const space = new OrbitalSpace(calc, { fast: true });
     const closed = space.states.length === 1;
     const kinds = !closed ? [null] : spins === 'both' ? ['singlet', 'triplet'] : [spins];
     const found = [];

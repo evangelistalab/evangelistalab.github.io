@@ -25,6 +25,9 @@ import { repulsion } from './nuclei.js';
 import { diagonalize, inverseSqrt, reorthonormalize, rotateOrbitals } from './orbitals.js';
 import { choosePool } from './pool.js';
 import { descend, examine, leave } from './second-order.js';
+import { cut, join } from './share.js';
+import { Solvent } from './solvent.js';
+import { SOLVENTS } from './solvents.js';
 
 const MAX_FIT_MEMORY = 1.5e9;           // bytes for the fitted integrals
 const MAX_ITERATIONS = 100;
@@ -51,7 +54,8 @@ function countElectrons(atoms, charge, multiplicity) {
 // input: { atoms: [{ symbol, x, y, z }] in Å, charge, multiplicity, method, basis,
 //   grid: 'coarse', 'medium' or 'fine', and responseGrid,
 //   that for the response of the orbitals, if not the usual one; guess: 'sap' or 'sad';
-//   dispersion, true to add the D3 correction if the method has one;
+//   dispersion, true to add the D3 correction if the method has one; solvent, a key of
+//   SOLVENTS or null;
 //   and vibrations, excited and magnetic, set if these will follow }
 // report(kind, value) is called with 'stage' (text), 'progress' (0 to 1), and
 //   'iteration' ({ iteration, energy, change, error }).
@@ -66,6 +70,7 @@ function countElectrons(atoms, charge, multiplicity) {
 //   exchange, a functional and nonlocal correlation; S, T (of the kinetic energy) and dipole
 //   [x, y, z], n × n; fit, from makeFit; pool, which holds the rest;
 //   responseGrid, null without a functional; dispersion, null or what that function returns;
+//   solvent, a Solvent or null;
 //   Os, the occupied orbitals { O, no } of each spin (one for closed shells), with
 //   their density D and Fock matrices Fs; and all orbitals { C, eps, m } of these.
 export async function runSCF(input, report = () => {}, { start = null, tolerance = 1e-5, pool = null, check = false } = {}) {
@@ -118,6 +123,8 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
         transfer: parts => parts.map(p => p.piece.buffer),
     });
     clock.lap('integrals');
+    const solvent = input.solvent ? new Solvent(atoms, aux, fit, SOLVENTS[input.solvent]) : null;
+    if (solvent) clock.lap('solvent');
 
     const level = input.grid ?? 'medium';
     let gridPoints = 0;
@@ -128,7 +135,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
     }
 
     report('stage', 'SCF');
-    const problem = { n, S, T, V, H: T.map((t, i) => t + V[i]), classical, method, pool, clock };
+    const problem = { n, S, T, V, H: T.map((t, i) => t + V[i]), classical, method, pool, clock, solvent };
     // The orbitals of a nearby geometry can start the iterations themselves, and
     // SAP gives some; those of the atoms do not have the right occupations, so they
     // need a Fock matrix first
@@ -143,7 +150,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
     }
     let found = await iterate(problem, X, counts, first, tolerance, report);
     const { history } = found;
-    const system = { basis, S, pool, exact: hasExchange(method), dft: Boolean(method.terms), nonlocal: Boolean(method.vv10) };
+    const system = { basis, naux, S, pool, solvent, exact: hasExchange(method), dft: Boolean(method.terms), nonlocal: Boolean(method.vv10) };
     const goDown = async from => {
         report('stage', 'Second-order SCF');
         return descend(system, counts, from, Os => fockMatrices(problem, Os, DOUBLE), tolerance, ({ energy, error }) => {
@@ -172,7 +179,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
         gridElectrons: method.terms ? state.electrons + core : null, time: clock.time,
         size: { basis: n, fitting: naux, grid: gridPoints },
         calc: {
-            ...system, atoms, set, naux, free, T, dipole, fit,
+            ...system, atoms, set, free, T, dipole, fit,
             responseGrid: method.terms ? input.responseGrid ?? RESPONSE_GRIDS[level] : null, dispersion: correction,
             Os, D: state.D, Fs: state.Fs, orbitals,
         },
@@ -185,7 +192,7 @@ export const summary = curvatures => Object.fromEntries(Object.entries(curvature
 // Fock matrices Fs of the spin densities Ds = O Oᵀ, the total density D, and the parts
 // of the energy. single: use single precision for the exchange, with errors around
 // 1e-6 Eh, and for the matrix of the functional, where they do not affect the energy
-async function fockMatrices({ n, T, V, H, classical, method, pool, clock }, Os, single) {
+async function fockMatrices({ n, T, V, H, classical, method, pool, clock, solvent }, Os, single) {
     const Ds = Os.map(({ O, no }) => density(O, n, no));
     const D = Ds.length === 1 ? Ds[0].map(x => 2 * x) : Ds[0].map((x, i) => x + Ds[1][i]);
     const packed = packDensity(D, n);
@@ -196,6 +203,7 @@ async function fockMatrices({ n, T, V, H, classical, method, pool, clock }, Os, 
     if (pool.parts === 1) await jk;
     const xc = method.terms ? pool.run('exchangeCorrelation', () => ({ Os, single: single.functional })) : null;
     const nonlocal = method.vv10 ? nonlocalPotential(pool, Os) : null;
+    const fitted = solvent ? pool.run('densityOfFit', () => ({ D: packed })) : null;
     const parts = await jk;
     const J = unpack(total(parts.map(p => p.J)), n);
     const energy = { ...classical, kinetic: dot(D, T), attraction: dot(D, V), coulomb: 0.5 * dot(D, J), exchange: 0, xc: 0 };
@@ -227,6 +235,16 @@ async function fockMatrices({ n, T, V, H, classical, method, pool, clock }, Os, 
         energy.nonlocal = found;
         Fs.forEach(F => addHalf(half, F));
         clock.lap('nonlocal');
+    }
+    if (solvent) {
+        const pieces = await fitted;
+        const naux = pieces.reduce((sum, d) => sum + d.length, 0);
+        const { energy: found, s } = solvent.polarize(join(pieces, 1, naux));
+        energy.solvent = found;
+        const mine = cut(s, naux, pool.parts);
+        const more = unpack(total(await pool.run('potentialOfFit', part => ({ s: mine[part] }))), n);
+        Fs.forEach(F => axpy(1, more, F));
+        clock.lap('solvent');
     }
     energy.total = Object.values(energy).reduce((a, b) => a + b, 0);
     return { D, Fs, energy, electrons };
