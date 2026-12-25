@@ -36,6 +36,7 @@ const DIFFICULT = 12;                   // iterations after which to give up som
 const SINGLE = { exchange: true, functional: true };
 const DOUBLE = { exchange: false, functional: false };
 // The response of the orbitals does not need as many points as the energy
+const IN_FIELD = 1e-8;                   // tolerance in an electric field, for differences of the forces
 const RESPONSE_GRIDS = { coarse: 'coarse', medium: 'coarse', fine: 'medium' };
 
 const hasExchange = method => Boolean(method.exx || method.long);
@@ -72,6 +73,8 @@ function countElectrons(atoms, charge, multiplicity) {
 //   responseGrid, null without a functional; dispersion, null or what that function returns;
 //   solvent, a Solvent or null, and solvation(), which resolves to the energy that it wins
 //   compared with the molecule on its own at the same geometry, while the engines have this one;
+//   inField(field, start), which resolves to the next three in an electric field [x, y, z]
+//   (Eh/(e bohr)), beginning with some orbitals;
 //   Os, the occupied orbitals { O, no } of each spin (one for closed shells), with
 //   their density D and Fock matrices Fs; and all orbitals { C, eps, m } of these.
 export async function runSCF(input, report = () => {}, { start = null, tolerance = 1e-5, pool = null, check = false } = {}) {
@@ -178,6 +181,13 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
         if (!alone.converged) throw new Error('The calculation without the solvent did not converge.');
         return state.energy.total - alone.state.energy.total;
     };
+    const inField = async (field, start) => {
+        const [V_, H_] = [V, problem.H].map(M => M.slice());
+        field.forEach((f, k) => [V_, H_].forEach(M => axpy(f, dipole[k], M)));
+        const inside = await iterate({ ...problem, V: V_, H: H_, clock: new Clock() }, X, counts, start, Math.min(tolerance, IN_FIELD), () => {}, { near: true });
+        if (!inside.converged) throw new Error('The calculation in an electric field did not converge.');
+        return { Os: inside.Os, D: inside.state.D, Fs: inside.state.Fs };
+    };
     return {
         converged, history, energy: state.energy, stability: stability && summary(stability),
         lowered: saddle === null ? 0 : saddle - state.energy.total, electrons, core, nAlpha, nBeta, restricted: counts.length === 1,
@@ -187,7 +197,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
         calc: {
             ...system, atoms, set, free, T, dipole, fit,
             responseGrid: method.terms ? input.responseGrid ?? RESPONSE_GRIDS[level] : null, dispersion: correction,
-            Os, D: state.D, Fs: state.Fs, orbitals, solvation: solvent && solvation,
+            Os, D: state.D, Fs: state.Fs, orbitals, solvation: solvent && solvation, inField,
         },
     };
 }
@@ -258,8 +268,9 @@ async function fockMatrices({ n, T, V, H, classical, method, pool, clock, solven
 
 // Repeat until the orbitals and the Fock matrices they make agree. Returns converged,
 // history, the last occupied orbitals Os, with their Fock matrices in state, and all
-// orbitals of these; and the orbitals of the lowest energy found.
-async function iterate(problem, X, counts, orbitals, tolerance, report) {
+// orbitals of these; and the orbitals of the lowest energy found. near: are the first orbitals so
+// close to the solution that single precision would not help?
+async function iterate(problem, X, counts, orbitals, tolerance, report, { near = false } = {}) {
     const { n, S, method, clock } = problem;
     const { m } = X;
     const diis = new Diis();
@@ -268,7 +279,7 @@ async function iterate(problem, X, counts, orbitals, tolerance, report) {
     // the errors become. These are large if the basis functions are nearly dependent.
     const noise = 1e-7 * largest(X.X);
     let rotate = true;                                          // instead of diagonalizing
-    let single = SINGLE;
+    let single = near ? DOUBLE : SINGLE;
     let best = { energy: Infinity };
     for (let iteration = 1; ; iteration++) {
         const Os = orbitals.map(({ C }, s) => ({ O: columns(C, n, m, 0, counts[s]), no: counts[s] }));
@@ -276,7 +287,7 @@ async function iterate(problem, X, counts, orbitals, tolerance, report) {
         // need more
         const previous = single;
         const before = iteration <= DIFFICULT ? history.at(-1)?.error ?? 1 : 0;
-        single = { exchange: hasExchange(method) && before > 10 * Math.max(tolerance, noise), functional: before > noise };
+        single = near ? DOUBLE : { exchange: hasExchange(method) && before > 10 * Math.max(tolerance, noise), functional: before > noise };
         const state = await fockMatrices(problem, Os, single);
         const errors = state.Fs.map((F, s) => commutator(F, S, Os[s], X));
         const error = Math.max(...errors.map(largest));
@@ -295,7 +306,7 @@ async function iterate(problem, X, counts, orbitals, tolerance, report) {
         orbitals = counts.map((no, s) => {
             const Fspin = F.subarray(s * n * n, (s + 1) * n * n);
             if (rotate && !converged && no) {
-                const next = rotateOrbitals(orbitals[s], Fspin, n, no, Math.max(0.03 * error, 1e-7));
+                const next = rotateOrbitals(orbitals[s], Fspin, n, no, Math.max(0.03 * error, Math.min(1e-7, 0.1 * tolerance)));
                 if (next) return next;
                 rotate = false;
             }

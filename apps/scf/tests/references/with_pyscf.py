@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from common import BOHR, DEBYE, EV, FITTING, MOLECULES, NUCLEI, ROTATORY, basis_set, core_orbitals, core_states, principal, quadrupole_coupling, traceless, write
+from common import BOHR, DEBYE, EV, FITTING, MOLECULES, NUCLEI, ROTATORY, basis_set, core_orbitals, core_states, principal, quadrupole_coupling, scattering, traceless, write
 
 FUNCTIONALS = {
     'pbe': 'pbe,pbe', 'blyp': 'b88,lyp', 'r2scan': 'r2scan', 'pbe0': '.25*HF+.75*pbe,pbe',
@@ -177,10 +177,31 @@ def forces(mf):
     return method.kernel()
 
 
-def polarizability(key, step=1e-3):
-    start = converged(key).make_rdm1()
-    values = [[converged(key, start=start, field=h * axis).dip_moment(unit='AU', verbose=0) for h in (step, -step)] for axis in np.eye(3)]
+def polarizability(key, step=1e-3, geometry=None):
+    start = converged(key, geometry=geometry).make_rdm1()
+    values = [[converged(key, geometry=geometry, start=start, field=h * axis).dip_moment(unit='AU', verbose=0) for h in (step, -step)] for axis in np.eye(3)]
     return np.array([(plus - minus) / (2 * step) for plus, minus in values])
+
+
+# How the polarizability changes when the atoms move, and what that means for the modes
+def raman(key, step=5e-3):
+    from pyscf.data import elements
+    from pyscf.hessian import thermo
+    mf = converged(key)
+    mol = mf.mol
+    X = mol.atom_coords()
+    moves = step * np.eye(X.size).reshape(-1, *X.shape)
+    slopes = np.array([(polarizability(key, geometry=X + move) - polarizability(key, geometry=X - move)) / (2 * step) for move in moves])
+    out = {'derivatives': slopes.transpose(1, 2, 0).reshape(9, -1)}
+    if ' hf' in key and mol.natm > 2:
+        hessian = mf.Hessian()
+        hessian.auxbasis_response = 2
+        masses = np.array([elements.COMMON_ISOTOPE_MASSES[elements.charge(mol.atom_pure_symbol(i))] for i in range(mol.natm)])
+        mol.atom_mass_list = lambda isotope_avg=False: masses
+        found = thermo.harmonic_analysis(mol, hessian.kernel())
+        order = np.argsort(np.where(np.imag(found['freq_wavenumber']) != 0, -np.imag(found['freq_wavenumber']), np.real(found['freq_wavenumber'])))
+        out['activities'], out['depolarizations'] = scattering(slopes.transpose(1, 2, 0), found['norm_mode'][order].reshape(len(order), -1).T)
+    return out
 
 
 def vibrations(key):
@@ -722,6 +743,7 @@ CASES = {
     + [f'ch2o def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']]
     + [f'o2 def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']] + ['oh def2-svp b3lyp full', 'hi def2-svp hf full']
     + ['ch2o def2-svp cam-b3lyp full', 'o2 def2-svp cam-b3lyp full', 'h2o def2-svp wb97x-v full', 'o2 def2-svp wb97x-v full'],
+    raman: ['h2o def2-svpd hf', 'ch2o def2-svp hf', 'h2o def2-svp b3lyp', 'hi def2-svp hf', 'h2o+ def2-svp hf', 'hi def2-svp cam-b3lyp', 'h2o def2-svp hf water'],
     edge: ['h2o def2-svp hf tda O', 'h2o def2-svp hf full O', 'ch2o def2-svp hf full C', 'ch2o def2-svp b3lyp full C', 'ch2o def2-svp b3lyp tda O',
            'ch2o def2-tzvp pbe0 full C', 'ch3cl def2-svp pbe full Cl', 'h2o def2-svp r2scan full O', 'o2 def2-svp b3lyp full O',
            'cn def2-svp cam-b3lyp full N', 'h2o2 def2-svp hf full O', 'o2 def2-svp wb97x-v full O'],

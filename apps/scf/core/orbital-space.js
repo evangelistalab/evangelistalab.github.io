@@ -11,7 +11,7 @@
 //   changes C1 of the occupied orbitals, or matrices times these, n × no, as an array
 //     for each spin.
 
-import { axpy, columns, dot, largest, matmul, part, stack, total } from './linalg.js';
+import { axpy, columns, dot, eigh, largest, matmul, part, stack, total } from './linalg.js';
 import { NO_MEMORY, describe } from './native.js';
 import { nonlocalChanges, nonlocalPotential } from './nonlocal.js';
 import { reorthonormalize } from './orbitals.js';
@@ -112,6 +112,20 @@ export class OrbitalSpace {
             }
             return { C: reorthonormalize(C, S, n, m), m };
         });
+    }
+
+    // The vector x that gives the same occupied orbitals as others, Os, for the overlap S
+    unmix(Os, S) {
+        const { n } = this;
+        return stack(this.states.map(({ O, V, no, nv }, s) => {
+            if (!no) return new Float64Array(0);
+            const SO = matmul(S, Os[s].O, n, n, no);
+            // x = B A⁻¹ = B Aᵀ (A Aᵀ)⁻¹ for the parts A = Oᵀ S O' and B = Vᵀ S O'
+            const [A, B] = [matmul(O, SO, no, n, no, { ta: true }), matmul(V, SO, nv, n, no, { ta: true })];
+            const { values, vectors } = eigh(matmul(A, A, no, no, no, { tb: true }), no);
+            const inverse = matmul(vectors.map((v, k) => v / values[k % no]), vectors, no, no, no, { tb: true });
+            return matmul(matmul(B, A, nv, no, no, { tb: true }), inverse, nv, no, no);
+        }));
     }
 
     // Vectors Vᵀ M for changes M

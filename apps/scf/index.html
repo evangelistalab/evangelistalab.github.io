@@ -355,28 +355,45 @@
                         <p id="qc-modes-warning" class="qc-small qc-error"></p>
                         <div class="qc-split">
                             <div class="qc-list">
-                                <div class="qc-row qc-mode qc-head" aria-hidden="true"><span></span><span>cm⁻¹</span><span id="qc-mode-strength">IR, km/mol</span></div>
+                                <div class="qc-row qc-mode qc-head" aria-hidden="true"><span></span><span>cm⁻¹</span><span id="qc-mode-strength">IR, km/mol</span><span id="qc-mode-ratio" title="Depolarization ratio">ρ</span></div>
                                 <div id="qc-modes" role="group" aria-label="Normal modes: select one to animate it"></div>
                             </div>
                             <div>
                                 <div role="group" aria-label="Spectrum of the vibrations" class="qc-chips">
                                     <button type="button" id="qc-infrared-ir" class="qc-chip" aria-pressed="true">Infrared</button>
+                                    <button type="button" id="qc-infrared-raman" class="qc-chip" aria-pressed="false">Raman</button>
                                     <button type="button" id="qc-infrared-cd" class="qc-chip" aria-pressed="false">Circular dichroism</button>
                                 </div>
                                 <p id="qc-modes-not-chiral" hidden>This geometry is the same as its mirror image, so its vibrations
                                     absorb left and right circularly polarized light equally and have no circular dichroism. Among
                                     the examples, those of C₃H₆O (propylene oxide) do.</p>
+                                <div id="qc-no-raman" hidden>
+                                    <p>Vibrations scatter light if they change the polarizability. That change takes some more calculations
+                                        in weak electric fields, longer than the vibrations themselves.</p>
+                                    <p id="qc-raman-error" class="qc-small qc-error"></p>
+                                    <button type="button" class="qc-chip" data-task="raman">Compute Raman intensities</button>
+                                </div>
                                 <div id="qc-infrared-plot">
                                     <div class="qc-slider">
                                         <label for="qc-infrared-width">Line width</label>
                                         <input type="range" id="qc-infrared-width" min="8" max="48" step="4" value="24">
                                         <span id="qc-infrared-width-value"></span>
+                                        <label id="qc-laser-label" hidden>Laser <select id="qc-laser">
+                                                <option value="488">488 nm</option>
+                                                <option value="532" selected>532 nm</option>
+                                                <option value="633">633 nm</option>
+                                                <option value="785">785 nm</option>
+                                                <option value="1064">1064 nm</option>
+                                            </select></label>
                                         <span role="group" aria-label="Range" class="qc-chips">
                                             <button type="button" id="qc-infrared-all" class="qc-chip" aria-pressed="true">All</button>
                                             <button type="button" id="qc-fingerprint" class="qc-chip" aria-pressed="false" title="600 to 1800 cm⁻¹">Fingerprint</button>
                                         </span>
                                     </div>
                                     <svg id="qc-infrared" class="qc-plot" role="img" aria-label="Calculated infrared spectrum"></svg>
+                                    <p id="qc-about-raman" class="qc-small" hidden>How much light the vibrations scatter at a right angle,
+                                        at 298 K. The list has the Raman activity and the depolarization ratio ρ: 0.75, or less
+                                        for vibrations that keep the symmetry of the molecule.</p>
                                     <p id="qc-about-vcd" class="qc-small" hidden>How much more left than right circularly polarized infrared
                                         light the vibrations absorb, from the rotatory strengths R (in 10⁻⁴⁴ esu² cm²). The mirror
                                         image has the same spectrum upside down.</p>
@@ -571,6 +588,11 @@
                 but there are many bands to compare, and their signs are more reliable than those of excited states. The
                 magnetic moment of a vibration needs the response of the electrons both to moving the nuclei and to a
                 magnetic field, so the program computes it only for chiral molecules.</p>
+            <p>Raman spectra show light that lost the energy of a vibration while it was scattered. This needs a vibration that
+                changes the polarizability, while infrared absorption needs one that changes the dipole moment. So the two
+                complement each other: in a molecule with a center of symmetry, such as benzene, no vibration is in both spectra.
+                The intensities are for light far from any absorption of the molecule, and they need a good basis set,
+                best with diffuse functions, such as def2-SVPD.</p>
             <p>In a magnetic field, the electrons start to circulate and shield the nuclei. The program computes this
                 response with basis functions that depend on the field (GIAOs), so that the results do not depend on
                 where the origin is. The chemical shift compares the shielding of a nucleus with that in a reference,
@@ -595,7 +617,7 @@
                 paths in mass-weighted coordinates by the method of <a href="https://doi.org/10.1063/1.454172">Page and McIver</a>; rates from
                 <a href="https://doi.org/10.1063/1.1749604">Eyring's equation</a> with
                 <a href="https://doi.org/10.1515/zpch-1932-1920">Wigner's correction</a>; a smaller grid for the response of the orbitals; X-ray absorption with
-                <a href="https://doi.org/10.1103/PhysRevA.22.206">core–valence separation</a>; rotatory strengths of excited states in the velocity form, and those of vibrations by <a href="https://doi.org/10.1021/j100251a006">Stephens' theory</a> with <a href="https://doi.org/10.1016/0009-2614(96)00154-6">GIAOs</a>, neither of which depends on the origin; Hirshfeld charges with spherical Hartree–Fock atoms, and ESP charges
+                <a href="https://doi.org/10.1103/PhysRevA.22.206">core–valence separation</a>; rotatory strengths of excited states in the velocity form, and those of vibrations by <a href="https://doi.org/10.1021/j100251a006">Stephens' theory</a> with <a href="https://doi.org/10.1016/0009-2614(96)00154-6">GIAOs</a>, neither of which depends on the origin; Raman intensities from the change of the forces in electric fields of ±0.0035 atomic units, along six axes, where a solvent follows the field completely; Hirshfeld charges with spherical Hartree–Fock atoms, and ESP charges
                 fitted on four shells around the molecule (Merz–Singh–Kollman); g-tensors with the effective nuclear charges of
                 <a href="https://doi.org/10.1021/j100205a033">Koseki, Schmidt and Gordon</a>, for H to Ar; nuclear moments from
                 N. J. Stone's tables for the IAEA. The integrals and matrix products run in

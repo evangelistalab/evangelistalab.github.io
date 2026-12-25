@@ -1,7 +1,7 @@
 // The results panel: a tab for each kind of result, and the list of orbitals.
 
 import { $, all, center, duration, el, fixed, percent, pickList, plural, scientific, seconds, signed, superscript, wavenumber } from './dom.js';
-import { drawConvergence, drawDerivative, drawElectronic, drawInfrared, drawPath, drawResonances } from './charts.js';
+import { drawConvergence, drawDerivative, drawElectronic, drawPath, drawResonances, drawVibrations } from './charts.js';
 import { electronvolts, formulaOf, keyOf, nanometers, orbitalName, stateName, transitionNames } from './names.js';
 import { describePoint } from './point.js';
 import { METHODS } from '../core/functionals.js';
@@ -11,16 +11,17 @@ import { averaged, chemicalShift, hyperfineLines, rotors, signals } from '../cor
 import { findAngles, findBonds, findDihedrals, findMolecules, isChiral, massOf, momentsOfInertia, rotationalConstants, symmetryNumber } from '../core/structure.js';
 import { EV, G_ELECTRON, KJ, ROTATORY } from '../core/units.js';
 import { between, norm } from '../core/vectors.js';
-import { rateConstant, thermochemistry, zeroPointEnergy } from '../core/vibrations.js';
+import { crossSection, rateConstant, thermochemistry, zeroPointEnergy } from '../core/vibrations.js';
 
 const ATM = 101325;             // Pa
+const ROOM = 298.15;            // K
 const FINGERPRINT = [600, 1800]; // cm⁻¹, where most vibrations are of many atoms
 
 // Names of the parts of a calculation, for their times
 const PARTS = {
     guess: 'starting guess', integrals: 'integrals', grid: 'grid', jk: 'Coulomb and exchange', xc: 'exchange–correlation', nonlocal: 'nonlocal correlation', solvent: 'solvent',
     algebra: 'linear algebra', stability: 'test of the solution', gradient: 'forces', hessian: 'second derivatives', excited: 'excited states', properties: 'properties', magnetic: 'magnetic properties',
-    path: 'reaction path',
+    raman: 'Raman scattering', path: 'reaction path',
 };
 
 // How much exact exchange there is, at short and at long distances if that differs
@@ -318,14 +319,19 @@ export function createResults({ show, getPoint, highlight }) {
     function showVibrations() {
         const { modes } = result.vibrations;
         const dichroism = isPressed('infrared-cd');
+        const raman = isPressed('infrared-raman');
         const imaginary = modes.filter(m => m.frequency < 0).length;
         const { kind } = describePoint(result, input);
         $('modes-warning').textContent = kind === 'slope' ? 'The forces do not vanish at this geometry. Optimize it first for meaningful frequencies.'
             : kind === 'saddle' ? `${plural(imaginary, 'imaginary frequency', 'imaginary frequencies')}: the energy can still go down along those modes.` : '';
-        $('mode-strength').textContent = dichroism ? 'R' : 'IR, km/mol';
-        $('mode-strength').title = dichroism ? 'Rotatory strength (10⁻⁴⁴ esu² cm²)' : 'Intensity of the infrared absorption';
+        $('mode-strength').textContent = dichroism ? 'R' : raman ? 'Raman, Å⁴/u' : 'IR, km/mol';
+        $('mode-strength').title = dichroism ? 'Rotatory strength (10⁻⁴⁴ esu² cm²)' : raman ? 'Raman activity' : 'Intensity of the infrared absorption';
+        $('mode-ratio').hidden = !raman;
+        $('pane-vibrations').classList.toggle('qc-raman', raman);
         $('modes').replaceChildren(...pickList(modes.map((mode, k) => ({
-            key: `mode-${k}`, className: 'qc-row qc-mode', cells: [k + 1, wavenumber(mode.frequency), dichroism ? signed(mode.rotation ?? 0, 1) : fixed(mode.intensity, 1)],
+            key: `mode-${k}`, className: 'qc-row qc-mode', cells: [k + 1, wavenumber(mode.frequency), ...(raman
+                ? (mode.scattering ? [fixed(mode.scattering.activity, 1), mode.scattering.activity > 0.05 ? fixed(mode.scattering.depolarization, 2) : '–'] : ['–', '–'])
+                : [dichroism ? signed(mode.rotation ?? 0, 1) : fixed(mode.intensity, 1)])],
         })), pickMode));
         if (!modes.length) $('modes').textContent = 'An atom has no vibrations.';
         drawModes();
@@ -336,25 +342,37 @@ export function createResults({ show, getPoint, highlight }) {
     function drawModes() {
         const modes = result?.vibrations?.modes;
         if (!modes) return;
-        const dichroism = isPressed('infrared-cd');
-        const lines = modes.map((m, k) => ({
-            at: m.frequency, strength: dichroism ? m.rotation : m.intensity, key: `mode-${k}`,
-            title: `Mode ${k + 1}: ${fixed(m.frequency, 1)} cm⁻¹, ${dichroism ? `R = ${signed(m.rotation ?? 0, 1)}` : `${fixed(m.intensity, 1)} km/mol`}`,
-        })).filter(l => l.at > 0);
+        const [dichroism, raman] = [isPressed('infrared-cd'), isPressed('infrared-raman')];
+        const missing = raman && modes.length > 0 && !modes[0].scattering;
+        $('no-raman').hidden = !missing;
+        $('raman-error').textContent = result.vibrations.raman?.error ?? '';
+        const laser = Number($('laser').value);
+        // The strength of a line, and what to say about it
+        const describe = m => {
+            if (dichroism) return [m.rotation, `R = ${signed(m.rotation ?? 0, 1)}`];
+            if (!raman) return [m.intensity, `${fixed(m.intensity, 1)} km/mol`];
+            const { activity } = m.scattering;
+            return [crossSection(m.frequency, activity, laser, ROOM), `${fixed(activity, 1)} Å⁴/u`];
+        };
+        const lines = missing ? [] : modes.map((m, k) => ({ m, k })).filter(({ m }) => m.frequency > 0).map(({ m, k }) => {
+            const [strength, about] = describe(m);
+            return { at: m.frequency, strength, key: `mode-${k}`, title: `Mode ${k + 1}: ${fixed(m.frequency, 1)} cm⁻¹, ${about}` };
+        });
         // Rotatory strengths are only there if the molecule is chiral
         const nothing = dichroism && !modes.some(m => m.rotation !== null);
         $('modes-not-chiral').hidden = !nothing;
-        $('infrared-plot').hidden = nothing;
+        $('infrared-plot').hidden = nothing || missing;
         $('about-vcd').hidden = !dichroism;
-        if (nothing) return;
-        $('infrared').setAttribute('aria-label', `Calculated ${dichroism ? 'vibrational circular dichroism' : 'infrared'} spectrum`);
+        for (const id of ['about-raman', 'laser-label']) $(id).hidden = !raman;
+        if (nothing || missing) return;
+        $('infrared').setAttribute('aria-label', `Calculated ${dichroism ? 'vibrational circular dichroism' : raman ? 'Raman' : 'infrared'} spectrum`);
         const width = Number($('infrared-width').value);
         $('infrared-width-value').textContent = `${width} cm⁻¹`;
-        drawInfrared($('infrared'), lines, { width, dichroism, range: isPressed('fingerprint') ? FINGERPRINT : null }, pickMode);
+        drawVibrations($('infrared'), lines, { width, dichroism, raman, range: isPressed('fingerprint') ? FINGERPRINT : null }, pickMode);
     }
-    $('infrared-width').addEventListener('input', drawModes);
+    for (const id of ['infrared-width', 'laser']) $(id).addEventListener('input', drawModes);
     choose(['infrared-all', 'fingerprint'], drawModes);
-    choose(['infrared-ir', 'infrared-cd'], () => result?.vibrations?.modes && showVibrations());
+    choose(['infrared-ir', 'infrared-raman', 'infrared-cd'], () => result?.vibrations?.modes && showVibrations());
 
     function showThermochemistry() {
         if (!result?.vibrations?.modes) return;

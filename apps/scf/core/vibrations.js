@@ -1,9 +1,9 @@
-// Normal modes, infrared intensities and thermochemistry from a Hessian, for an
+// Normal modes, infrared and Raman intensities and thermochemistry from a Hessian, for an
 // ideal gas of rigid rotors and harmonic oscillators.
 
 import { columns, dot, eigh, matmul } from './linalg.js';
 import { massOf, rigidMotions, rotorMoments, without } from './structure.js';
-import { ALPHA, CM, ROTATORY } from './units.js';
+import { ALPHA, BOHR, CM, ROTATORY } from './units.js';
 import { inner, norm, position } from './vectors.js';
 
 const WAVENUMBER = 5140.4871;           // cm⁻¹ of a harmonic frequency of 1 (Eh/bohr²/u)^½
@@ -29,25 +29,38 @@ export function kindOfPoint(force, modes = null) {
 export const imaginary = modes => modes.filter(m => m.frequency < -TINY);
 
 // atoms in any unit; hess in Eh/bohr²; dipoles, derivatives of the dipole (3 × 3
-// atoms, in e); axial, null or the axial tensors of dichroism.js. Returns the modes by
+// atoms, in e); axial, null or the axial tensors of dichroism.js; raman, null or the derivatives
+// of the polarizability from raman.js. Returns the modes by
 // increasing frequency: { frequency in cm⁻¹, negative if imaginary; intensity in km/mol;
-// rotation, null or the rotatory strength in 10⁻⁴⁴ esu² cm²; displacements, 3 per atom, with
+// rotation, null or the rotatory strength in 10⁻⁴⁴ esu² cm²; scattering, null or { activity in
+// Å⁴/u, depolarization } of Raman scattering; displacements, 3 per atom, with
 // the largest atom moving by 1 }.
-export function normalModes(atoms, hess, dipoles, axial = null) {
+export function normalModes(atoms, hess, dipoles, { axial = null, raman = null } = {}) {
     const n3 = 3 * atoms.length;
     const masses = atoms.map(a => massOf(a.symbol));
     const { values, vectors, weights } = curvatures(restoreInvariance(hess, atoms.length), atoms.map(position), masses);
     return Array.from(values, (value, k) => {
         const move = weights.map((w, i) => vectors[i * values.length + k] * w);
-        const along = tensors => [0, 1, 2].map(q => dot(move, tensors.subarray(q * n3, (q + 1) * n3)));
+        const along = tensors => Array.from({ length: tensors.length / n3 }, (__, q) => dot(move, tensors.subarray(q * n3, (q + 1) * n3)));
         const change = along(dipoles);
         const farthest = Math.max(...atoms.map((__, a) => norm(move.subarray(3 * a, 3 * a + 3))));
         return {
             frequency: Math.sign(value) * Math.sqrt(Math.abs(value)) * WAVENUMBER,
-            intensity: INTENSITY * norm(change) ** 2, rotation: axial && ROTATION * inner(change, along(axial)),
+            intensity: INTENSITY * norm(change) ** 2, rotation: axial && ROTATION * inner(change, along(axial)), scattering: raman && scattering(along(raman)),
             displacements: Array.from(move, v => v / farthest),
         };
     });
+}
+
+// Raman activity in Å⁴/u for the change a of the polarizability along a mode, 3 × 3 in
+// bohr²/u^½: 45 times the square of its mean, and 7 times that of its anisotropy. The
+// depolarization ratio is how much of the light, if it was polarized in a plane, turns its
+// polarization: ¾ unless the vibration keeps all the symmetry of the molecule.
+function scattering(a) {
+    const mean = (a[0] + a[4] + a[8]) / 3;
+    const anisotropy = ((a[0] - a[4]) ** 2 + (a[4] - a[8]) ** 2 + (a[8] - a[0]) ** 2) / 2 + 3 * (a[1] ** 2 + a[2] ** 2 + a[5] ** 2);
+    const whole = 45 * mean ** 2 + 4 * anisotropy;
+    return { activity: BOHR ** 4 * (whole + 3 * anisotropy), depolarization: whole > 1e-9 ? 3 * anisotropy / whole : 0 };
 }
 
 // Curvatures (values, increasing) of a Hessian at some points, and their directions (vectors,
@@ -109,6 +122,17 @@ export function thermochemistry(atoms, frequencies, multiplicity, { temperature:
     const energy = zpe + thermal / EH;
     const enthalpy = energy + kT / EH;
     return { zpe, thermal: energy, enthalpy, gibbs: enthalpy - T * S / EH, entropy: S * AVOGADRO };
+}
+
+// Raman scattering by a mode with a frequency (cm⁻¹) and activity (Å⁴/u) into some direction at a
+// right angle, by light of a laser (nm) at a temperature (K): the cross-section dσ/dΩ in
+// 10⁻³⁴ cm²/sr
+export function crossSection(frequency, activity, laser, T) {
+    const [c, h] = [2.99792458e10, 1e7 * H_PLANCK];                // in cm/s and erg s
+    const scattered = 1e7 / laser - frequency;
+    if (scattered <= 0) return 0;
+    const occupied = 1 / -Math.expm1(-frequency / CM * EH / (K_B * T));
+    return 1e34 * (2 * Math.PI) ** 4 / 45 * scattered ** 4 * h / (8 * Math.PI ** 2 * c * frequency) * occupied * activity * 1e-32 / (1e3 * AMU);
 }
 
 // How fast a reaction is, in 1/s, by transition state theory: from the difference of the Gibbs

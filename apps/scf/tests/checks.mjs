@@ -11,11 +11,11 @@ if (build === 'plain') {
 }
 
 const [
-    { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors },
+    { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors }, { polarizabilityDerivatives },
     { findStationaryPoint }, { reactionPath },
     { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units,
 ] = await Promise.all([
-    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'stationary', 'path',
+    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path',
     'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units',
 ].map(name => import(`../core/${name}.js`)));
 if (buildOfKernels() !== { fma: 'kernels-fma', plain: 'kernels' }[build]) throw new Error(`This program cannot test the build ${build}.`);
@@ -111,6 +111,20 @@ const kinds = {
             ['enthalpies', [zpe, enthalpy], [expected.thermochemistry.zpe, expected.thermochemistry.enthalpy], more * 1e-6],
             ...(expected.thermochemistry.entropy ? [['entropy', entropy, expected.thermochemistry.entropy, 1e-3]] : []),
         ];
+    },
+
+    // The derivatives of the polarizability, and from them the intensities of the modes
+    async raman(key, expected) {
+        const { calc, atoms } = await calculate(key);
+        const { hess, dipoles, turned } = await nuclearHessian(calc);
+        const changes = await polarizabilityDerivatives(calc, turned);
+        const compared = [['derivatives of the polarizability', changes, expected.derivatives, 0.02]];
+        if (expected.activities) {
+            const modes = vibration.normalModes(atoms, hess, dipoles, { raman: changes });
+            compared.push(['activities', modes.map(m => m.scattering.activity), expected.activities, 0.1]);
+            compared.push(['depolarization ratios', modes.map(m => m.scattering.depolarization), expected.depolarizations, 2e-3]);
+        }
+        return compared;
     },
 
     async excited(key, expected) {

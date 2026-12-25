@@ -40,7 +40,8 @@ const MAX_MEMORY = 1e9;                 // bytes for derivatives of the fitted i
 
 // calc: from a well converged result of runSCF. Returns hess, 3 atoms × 3 atoms, in
 // Eh/bohr²; dipoles, derivatives of the dipole moment, 3 × 3 atoms, in e; the
-// polarizability, 3 × 3, in bohr³; and vectors, the U for each coordinate. report as in runSCF.
+// polarizability, 3 × 3, in bohr³; and vectors and turned, the U for each coordinate and for each
+// component of a field. report as in runSCF.
 export async function nuclearHessian(calc, report = () => {}) {
     const { atoms, basis: { n }, naux, exact } = calc;
     const n3 = 3 * atoms.length;
@@ -92,7 +93,7 @@ export async function nuclearHessian(calc, report = () => {}) {
         for (let y = 0; y < x; y++) hess[x * n3 + y] = hess[y * n3 + x] = (hess[x * n3 + y] + hess[y * n3 + x]) / 2;
     }
     if (calc.dft) balance(hess, n3);
-    return { hess, dipoles, polarizability, vectors: U.subarray(0, n3 * space.size) };
+    return { hess, dipoles, polarizability, vectors: U.subarray(0, n3 * space.size), turned: U.subarray(n3 * space.size) };
 }
 
 // Near a nucleus, the density changes too much for the grid when this nucleus moves alone,

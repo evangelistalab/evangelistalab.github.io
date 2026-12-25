@@ -101,16 +101,29 @@ def vibrations(key):
         out['dipoles'] = wfn.variable('SCF DIPOLE GRADIENT').np.T
         out['intensities'] = np.array(found['IR_intensity'].data)[chosen]
     if key.endswith(' hf') and wfn.nalpha() == wfn.nbeta():
-        out['polarizability'] = polarizability(key)
+        out['polarizability'] = polarizability(wfn)
     return out
 
 
-def polarizability(key):
-    _, wfn = converged(key)
+def polarizability(wfn):
     occupied, virtual = [wfn.Ca_subset('SO', name) for name in ('OCC', 'VIR')]
     dipoles = [psi4.core.triplet(occupied, M, virtual, True, False, False) for M in psi4.core.MintsHelper(wfn.basisset()).ao_dipole()]
     changes = wfn.cphf_solve(dipoles, 1e-9, 50, 0)
     return -np.array([[4 * np.vdot(a.np, b.np) for a in dipoles] for b in changes])
+
+
+# How the polarizability changes when the atoms move
+def raman(key, step=5e-3):
+    def at(coordinate, shift):
+        mol, method = prepare(key)
+        X = mol.geometry().np.copy()
+        X.flat[coordinate] += shift
+        mol.set_geometry(psi4.core.Matrix.from_array(X))
+        mol.update_geometry()
+        return polarizability(psi4.energy(**method, molecule=mol, return_wfn=True)[1])
+
+    count = 3 * prepare(key)[0].natom()
+    return {'derivatives': np.array([(at(x, step) - at(x, -step)) / (2 * step) for x in range(count)]).transpose(1, 2, 0).reshape(9, -1)}
 
 
 # Lowest 7 states of each spin, [energy in eV, oscillator strength]
@@ -235,6 +248,7 @@ CASES = {
     vibrations: ['h2o def2-svp hf', 'h2o def2-svp hf-d3', 'h2o+ def2-svp hf', 'ch2o def2-svp hf', 'hi def2-svp hf', 'ch3cl def2-svp hf'],
     excited: [f'{m} def2-svp {f} {t}' for m in ['h2o', 'ch2o', 'o2'] for f in ['hf', 'b3lyp'] for t in ['tda', 'full']]
     + ['h2o def2-svp cam-b3lyp tda', 'h2o def2-svp cam-b3lyp full'],
+    raman: ['h2o def2-svpd hf', 'ch2o def2-svp hf'],
     edge: ['h2o def2-svp hf full O', 'ch2o def2-svp hf tda C', 'ch2o def2-svp b3lyp full C', 'ch2o def2-tzvp pbe0 full O'],
     dichroism: [f'h2o2 def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']] + ['h2o2 def2-svp cam-b3lyp full', 'h2o2+ def2-svp b3lyp full'],
     properties: ['h2o def2-svp hf', 'hi def2-svp b3lyp', 'ch2o def2-tzvp pbe', 'o2 def2-tzvp hf', 'ch3cl def2-svp blyp'],

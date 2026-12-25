@@ -60,6 +60,16 @@ def core_orbitals(C, S, functions):
     return np.sort(np.argsort(-shares)[:len(functions)])
 
 
+# Raman activities in Å⁴/u and depolarization ratios, from the derivatives of the polarizability
+# (3 × 3 × coordinates, bohr²) and modes in columns, displacements in 1/√u
+def scattering(derivatives, modes):
+    a = np.einsum('klx,xn->nkl', derivatives, modes)
+    mean = np.einsum('nkk->n', a) / 3
+    rest = a - mean[:, None, None] * np.eye(3)
+    anisotropy = 1.5 * np.einsum('nkl,nkl->n', rest, rest)
+    return BOHR**4 * (45 * mean**2 + 7 * anisotropy), 3 * anisotropy / (45 * mean**2 + 4 * anisotropy)
+
+
 def traceless(tensor):
     return tensor - np.eye(3) * np.trace(tensor) / 3
 

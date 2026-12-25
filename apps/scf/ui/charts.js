@@ -105,23 +105,24 @@ function addValues(f, [bottom, top], text) {
 // Height of a stick, not too small to pick it
 const visible = (height, [bottom, top]) => (height < 0 ? -1 : 1) * Math.max(Math.abs(height), 0.015 * (top - bottom));
 
-// Infrared spectrum of normal modes, with a Lorentzian line for each: absorption, as ε, or with
+// Spectrum of normal modes, with a Lorentzian line for each: infrared absorption, as ε, or with
 // dichroism the difference Δε between left and right circularly polarized light. lines: [{ at
 // (cm⁻¹), strength, key, title }], with intensities in km/mol, or rotatory strengths in 10⁻⁴⁴
-// esu² cm². width: full width at half maximum in cm⁻¹; range: what to show, or null for all
-export function drawInfrared(node, lines, { width, range, dichroism }, pick) {
+// esu² cm²; or with raman the cross-sections of scattering, in 10⁻³⁴ cm²/sr. width: full width at
+// half maximum in cm⁻¹; range: what to show, or null for all
+export function drawVibrations(node, lines, { width, range, dichroism, raman }, pick) {
     const [low, high] = range ?? [0, Math.max(4000, 500 * Math.ceil(Math.max(0, ...lines.map(l => l.at + 100)) / 500))];
     // Areas in L mol⁻¹ cm⁻², or in thousandths of that
-    const sticks = lines.map(l => ({ ...l, height: (dichroism ? 4.3545e-3 * l.at : 43.4294) * l.strength / (Math.PI * width / 2) }));
+    const sticks = lines.map(l => ({ ...l, height: (dichroism ? 4.3545e-3 * l.at : raman ? 1 : 43.4294) * l.strength / (Math.PI * width / 2) }));
     const curve = sample([low, high], v => sticks.reduce((s, l) => s + l.height / (1 + ((v - l.at) / (width / 2)) ** 2), 0), 2500);
     const shown = sticks.filter(l => l.at >= low && l.at <= high);
-    const values = rangeOf([...curve.map(c => c[1]), ...shown.map(l => l.height)], 0.01, dichroism);
+    const values = rangeOf([...curve.map(c => c[1]), ...shown.map(l => l.height)], raman ? 1e-4 : 0.01, dichroism);
     draw(node, size => {
-        // High wavenumbers on the left, as usual
-        const f = frame(size, [52, 12, 24, 40], [high, low], values);
-        addValues(f, values, dichroism ? 'Δε (10⁻³ L mol⁻¹ cm⁻¹)' : 'ε (L mol⁻¹ cm⁻¹)');
+        // High wavenumbers on the left, as usual, but not in Raman spectra
+        const f = frame(size, [52, 12, 24, 40], raman ? [low, high] : [high, low], values);
+        addValues(f, values, raman ? 'dσ/dΩ (10⁻³⁴ cm² sr⁻¹ per cm⁻¹)' : dichroism ? 'Δε (10⁻³ L mol⁻¹ cm⁻¹)' : 'ε (L mol⁻¹ cm⁻¹)');
         for (const v of ticks([low, high], size.width / 70)) f.tickX(v, v);
-        f.labelX('Wavenumber (cm⁻¹)');
+        f.labelX(raman ? 'Raman shift (cm⁻¹)' : 'Wavenumber (cm⁻¹)');
         f.curve(curve, 'qc-absorption');
         for (const l of shown) f.choice(l.at, visible(l.height, values), l.key, l.title, pick);
         return f.parts;

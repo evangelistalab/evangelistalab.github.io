@@ -82,8 +82,9 @@ export async function fittedDensities({ basis, naux, pool, fit, exact, solvent }
     });
 }
 
-// calc: from the result of runSCF. Returns [x1, y1, z1, x2, ...] in Eh/bohr.
-export async function nuclearGradient(calc) {
+// calc: from the result of runSCF. Returns [x1, y1, z1, x2, ...] in Eh/bohr. balanced: make
+// sure that there is no force on the whole molecule
+export async function nuclearGradient(calc, { balanced = true } = {}) {
     const { atoms, basis, set, pool, Os, D, nonlocal, dispersion, solvent } = calc;
     const n3 = 3 * atoms.length;
     const W = energyWeighted(calc, Os);
@@ -103,6 +104,7 @@ export async function nuclearGradient(calc) {
     addProjectorGradient(atoms, basis, set, D, grad);
     for (const g of await working) axpy(1, g, grad);
 
+    if (!balanced) return grad;
     // The finite grid leaves a small net force on the whole molecule
     for (let k = 0; k < 3; k++) {
         const net = atoms.reduce((s, _, i) => s + grad[3 * i + k], 0) / atoms.length;

@@ -16,6 +16,7 @@ import { reactionPath } from './path.js';
 import { memoryOfAll } from './pool.js';
 import { potentialGrid } from './potential.js';
 import { principal, properties } from './properties.js';
+import { polarizabilityDerivatives } from './raman.js';
 import { runSCF } from './scf.js';
 import { TIGHT, findStationaryPoint } from './stationary.js';
 import { isChiral } from './structure.js';
@@ -31,8 +32,9 @@ const keyOf = ({ charge, multiplicity, method, dispersion, solvent, basis, grid,
 
 // input: as in runSCF, with optimize, to move the atoms unless the forces vanish
 // already, or transition, to move them to a transition state unless they are at one, uphill
-// along a direction or null; vibrations, magnetic and path, true or false; and excited, null
-// or the options of excitedStates. path needs transition, and that needs vibrations. Goes on
+// along a direction or null; vibrations, raman, magnetic and path, true or false; and excited, null
+// or the options of excitedStates. path needs transition, and that and raman
+// need vibrations. Goes on
 // from the last result if it is for the same molecule and method. Returns the result of runSCF
 // with its atoms, properties and largest force, and, now or from before, optimization,
 // vibrations, excited, magnetic and path; the last four are { error } if they failed. With a
@@ -105,9 +107,22 @@ async function calculate(input, report) {
         result.vibrations = !ready ? unready : await attempt('hessian', async calc => {
             result.second ??= await nuclearHessian(calc, report);
             const { hess, dipoles, polarizability, vectors } = result.second;
-            const axial = isChiral(result.atoms) ? await axialTensors(calc, vectors, report) : null;
-            return { modes: normalModes(result.atoms, hess, dipoles, axial), polarizability: { tensor: polarizability, principal: principal(polarizability) } };
+            result.axial ??= isChiral(result.atoms) ? await axialTensors(calc, vectors, report) : null;
+            return { modes: normalModes(result.atoms, hess, dipoles, { axial: result.axial }), polarizability: { tensor: polarizability, principal: principal(polarizability) } };
         });
+    }
+    if (input.raman && result.vibrations.modes?.length) {
+        const found = await attempt('raman', async calc => {
+            report('stage', 'Raman scattering');
+            result.changes ??= await polarizabilityDerivatives(calc, result.second.turned, f => report('progress', f));
+            return result.changes;
+        });
+        result.vibrations.raman = { error: found.error ?? null };
+    }
+    // From before as well
+    if (input.vibrations && result.changes) {
+        const { second: { hess, dipoles }, axial, changes } = result;
+        result.vibrations.modes = normalModes(result.atoms, hess, dipoles, { axial, raman: changes });
     }
     if (input.excited) {
         // The natural orbitals stay here, and the page only gets their weights
@@ -147,7 +162,7 @@ self.onmessage = async ({ data: { type, id, input, what, box } }) => {
                 self.postMessage({ type: kind, id, value });
                 tellMemory();
             });
-            const { calc, second, modes, ...result } = last.result;
+            const { calc, second, axial, changes, ...result } = last.result;
             self.postMessage({ type: 'result', id, result });
         } else if (type === 'field' && last) {
             const { result: { calc }, natural } = last;

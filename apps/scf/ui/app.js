@@ -27,6 +27,7 @@ const TASKS = {
     path: { transition: true, vibrations: true, path: true },
     excited: { excited: true, warning: 'Excitation energies change with the geometry, so these may not be the ones of the molecule at equilibrium.' },
     magnetic: { magnetic: true, warning: 'Magnetic fields at the nuclei are sensitive to bond lengths, so these may not be the values of the molecule at equilibrium.' },
+    raman: { vibrations: true, raman: true, warning: 'Frequencies and Raman intensities are only meaningful at a stationary point.' },
     vibrations: { vibrations: true, warning: 'Frequencies and thermochemistry are only meaningful at a stationary point.' },
 };
 
@@ -87,7 +88,7 @@ function readInput(options = {}) {
         atoms: sameGeometry(atoms, molecule) ? molecule : atoms, charge, multiplicity,
         method, basis: $('basis').value, dispersion: $('dispersion').value === 'd3', solvent: $('solvent').value || null, grid: $('grid').value, guess: $('guess').value,
         optimize: Boolean(options.optimize), transition: Boolean(options.transition), along: options.along ?? null, path: Boolean(options.path),
-        vibrations: Boolean(options.vibrations), magnetic: Boolean(options.magnetic),
+        vibrations: Boolean(options.vibrations), raman: Boolean(options.raman), magnetic: Boolean(options.magnetic),
         excited: options.excited ? { count, spins: $('spins').value, tamm: $('theory').value === 'tamm', edge: $('edge').value || null } : null,
     };
 }
@@ -304,13 +305,13 @@ function summarize(moved) {
     const { converged, history: iterations, optimization, vibrations, excited, magnetic, path } = result;
     if (!converged) return [`Not converged after ${iterations.length} iterations. The numbers below are not reliable.`, true];
     if (moved && !optimization.converged) return [`The forces do not vanish yet after ${steps.length} steps. Optimize again to go on from here.`, true];
-    const error = (input.vibrations && vibrations.error) || (input.excited && excited.error)
+    const error = (input.vibrations && vibrations.error) || (input.raman && vibrations.raman?.error) || (input.excited && excited.error)
         || (input.magnetic && magnetic.error) || (input.path && path.error);
     if (error) return [error, true];
     const done = [
         ...(moved ? [`${input.transition ? 'found the transition state' : 'optimized the geometry'} in ${plural(steps.length, 'step')}`] : []),
         ...(input.path ? [`followed the path to both sides in ${plural(path.points.length - 1, 'point')}`] : []),
-        ...(input.vibrations && !input.transition ? [`computed ${plural(vibrations.modes.length, 'vibration')}`] : []),
+        ...(input.vibrations && !input.transition ? [`computed ${plural(vibrations.modes.length, 'vibration')}${input.raman ? ' and their Raman intensities' : ''}`] : []),
         ...(input.excited ? [`found ${plural(excited.states.length, 'excited state')}`] : []),
         ...(input.magnetic ? [magnetic.g ? 'computed the g-tensor' : 'computed the magnetic shieldings'] : []),
     ];

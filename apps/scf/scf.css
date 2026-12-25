@@ -617,6 +617,10 @@
     width: 5em;
 }
 
+.qc-slider select {
+    width: auto;
+}
+
 .qc-slider .qc-chips {
     margin: 0;
 }
@@ -668,6 +672,11 @@ button.qc-row[aria-pressed="true"] {
 
 .qc-mode {
     grid-template-columns: 2em 1fr 1fr;
+}
+
+/* With the depolarization ratio */
+.qc-raman .qc-mode {
+    grid-template-columns: 2em 1fr 1fr 3em;
 }
 
 .qc-state {
