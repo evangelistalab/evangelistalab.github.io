@@ -7,9 +7,18 @@ import { openFile, remember } from './files.js';
 export let kernels = null;
 let base = 0;
 
-// A module with one relaxed SIMD instruction, which only some browsers accept
+// Modules with one instruction, to see if the browser accepts it: SIMD, which the kernels
+// need, and relaxed SIMD, which only some browsers have
+const SIMD = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 8, 1, 6, 0, 65, 1, 253, 15, 11);
 const RELAXED = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 15, 1, 13, 0, 65, 1, 253, 15, 65, 2, 253, 15,
     253, 128, 2, 11);
+
+// The build of the kernels that this browser can run, or null
+export function buildOfKernels() {
+    const accepts = code => globalThis.WebAssembly?.validate(code) ?? false;
+    if (accepts(RELAXED)) return 'kernels-fma';
+    return accepts(SIMD) ? 'kernels' : null;
+}
 
 const load = remember(async name => {
     const module = await WebAssembly.compile(await (await openFile(`../native/${name}.wasm`)).arrayBuffer());
@@ -19,7 +28,11 @@ const load = remember(async name => {
 
 // Load the kernels and start them in this thread. Resolves to the module, for other
 // threads to start without having to compile it again.
-export const loadKernels = () => load(WebAssembly.validate(RELAXED) ? 'kernels-fma' : 'kernels');
+export async function loadKernels() {
+    const build = buildOfKernels();
+    if (!build) throw new Error('This browser is too old for the calculations: they need WebAssembly with SIMD.');
+    return load(build);
+}
 
 export function startKernels(module) {
     kernels = new WebAssembly.Instance(module, {}).exports;

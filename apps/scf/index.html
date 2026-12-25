@@ -111,7 +111,8 @@
                 <button type="button" class="qc-task" data-task="vibrations" data-open="vibrations" title="Normal modes, infrared spectrum and thermochemistry at this geometry">Vibrations</button>
                 <p id="qc-status" class="qc-small" role="status"></p>
                 <button type="button" id="qc-stop" class="qc-chip">Stop</button>
-                <p id="qc-memory" class="qc-memory" title="What the calculations hold, and keep for the next one. The browser needs more for the page, and for what it has not cleaned up yet."></p>
+                <p id="qc-build" class="qc-memory"></p>
+                <p id="qc-memory" class="qc-memory qc-held" title="What the calculations hold, and keep for the next one. The browser needs more for the page, and for what it has not cleaned up yet."></p>
                 <progress id="qc-progress" class="qc-progress" max="1" aria-label="Calculation progress"></progress>
             </section>
 
@@ -574,7 +575,7 @@
                 fitted on four shells around the molecule (Merz–Singh–Kollman); g-tensors with the effective nuclear charges of
                 <a href="https://doi.org/10.1021/j100205a033">Koseki, Schmidt and Gordon</a>, for H to Ar; nuclear moments from
                 N. J. Stone's tables for the IAEA. The integrals and matrix products run in
-                WebAssembly, and larger calculations are shared among several web workers. B3LYP uses the VWN RPA correlation fit, as in most
+                WebAssembly, never as plain JavaScript, and larger calculations are shared among several web workers. B3LYP uses the VWN RPA correlation fit, as in most
                 programs. <a href="https://doi.org/10.1021/acs.jpclett.0c02405">r²SCAN</a> and
                 <a href="https://doi.org/10.1039/b810189b">ωB97X-D</a> get 1.5 times as many grid points along the
                 distance from each atom, and ωB97X-D also more at each distance, because they are less smooth than the

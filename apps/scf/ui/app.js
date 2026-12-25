@@ -11,6 +11,7 @@ import { createView } from './view.js';
 import { countFunctions, loadSet, missingFrom } from '../core/basis.js';
 import { BASES } from '../core/elements.js';
 import { METHODS } from '../core/functionals.js';
+import { buildOfKernels } from '../core/native.js';
 import { KJ } from '../core/units.js';
 
 const DECIMALS = 5;             // of optimized geometries
@@ -382,6 +383,14 @@ function showCounts() {
         return [name, missing ? `not for ${missing}` : plural(countFunctions(set, atoms), 'function')];
     })));
 }
+
+// The build of the kernels depends on the browser
+const BUILDS = {
+    'kernels-fma': ['WASM: relaxed SIMD', 'The calculations run as WebAssembly. This browser has relaxed SIMD, so they use the faster build, with fused multiply-add where the processor has it.'],
+    kernels: ['WASM: SIMD', 'The calculations run as WebAssembly. This browser does not have relaxed SIMD, so they use the build without fused multiply-add, which is slower but as accurate.'],
+    null: ['No WASM SIMD', 'The calculations need WebAssembly with SIMD, which this browser does not have.'],
+};
+[$('build').textContent, $('build').title] = BUILDS[buildOfKernels()];
 
 // Memory that the workers hold, in bytes
 function showMemory(bytes) {

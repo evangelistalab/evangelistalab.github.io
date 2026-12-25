@@ -431,13 +431,16 @@
 
 .qc-memory {
     flex: none;
-    min-width: 118px;           /* of four digits, so that Stop does not move */
-    text-align: right;
     margin: 0;
     font-size: 14px;
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
     color: var(--gray);
+}
+
+.qc-held {
+    min-width: 118px;           /* of four digits, so that Stop does not move */
+    text-align: right;
 }
 
 #qc-stop {
@@ -1089,8 +1092,8 @@ button.qc-row[aria-pressed="true"] {
 }
 
 @media (max-width: 700px) {
-    .qc-memory {
-        text-align: left;       /* on a line of its own */
+    .qc-held {
+        text-align: left;       /* on a line below the buttons */
     }
 
     .qc {

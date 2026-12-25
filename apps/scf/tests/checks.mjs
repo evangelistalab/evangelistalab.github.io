@@ -3,16 +3,23 @@
 import { readFileSync } from 'node:fs';
 
 // The app takes the plain build if the browser does not know the instructions of the other
-if (process.argv[2] === 'plain') WebAssembly.validate = () => false;
+const build = process.argv[2];
+if (build === 'plain') {
+    const { validate } = WebAssembly;
+    const isRelaxed = code => code.some((byte, i) => byte === 253 && code[i + 1] === 128 && code[i + 2] === 2);
+    WebAssembly.validate = code => !isRelaxed(code) && validate(code);
+}
 
 const [
     { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors },
     { findStationaryPoint }, { reactionPath },
-    { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { loadKernels }, magnetic, structure, vibration, units,
+    { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, magnetic, structure, vibration, units,
 ] = await Promise.all([
     'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'stationary', 'path',
     'functionals', 'basis', 'native', 'magnetic', 'structure', 'vibrations', 'units',
 ].map(name => import(`../core/${name}.js`)));
+if (buildOfKernels() !== { fma: 'kernels-fma', plain: 'kernels' }[build]) throw new Error(`This program cannot test the build ${build}.`);
+
 const read = name => JSON.parse(readFileSync(new URL(name, import.meta.url)));
 const molecules = read('molecules.json');
 const references = new Map();                   // program → kind → case → expected values
