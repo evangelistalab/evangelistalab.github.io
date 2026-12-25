@@ -194,6 +194,9 @@ const kinds = {
             const tensors = await magnetic.shieldingTensors(calc, (await magnetic.magneticResponse(calc)).D1s, expected.shieldings.points);
             compared.push(['shieldings', tensors.map(t => t.total), expected.shieldings.tensors, 0.01]);
         }
+        const solvation = await calc.solvation();
+        const alone = await calculate(key.split(' ').slice(0, 3).join(' '));
+        compared.push(['solvation energy', solvation, energy.total - alone.energy.total, 1e-6]);
         return compared;
     },
 

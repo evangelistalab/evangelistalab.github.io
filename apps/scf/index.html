@@ -519,7 +519,8 @@
                 molecules, and changes energies, geometries, vibrations, NMR shifts and spectra. During an excitation only
                 the electrons of the solvent have the time to follow, not its molecules. The model has no hydrogen bonds with
                 single solvent molecules, and leaves out the energy to make the cavity and the dispersion between solvent
-                and solute, so do not take its energies for complete free energies of solvation.</p>
+                and solute. The solvation energy in the table is the electrostatic part alone: the energy of this geometry in the
+                solvent less that in the gas phase. For the complete free energy, those parts are missing.</p>
             <p>Each calculation also gives the forces on the nuclei. Where they all vanish, the geometry is a stationary
                 point of the energy, but only for that method and basis set: another one moves it a little.
                 Optimizing the geometry follows the forces downhill to such a point, usually the nearest minimum. The search keeps any symmetry it starts with, so a flat ammonia molecule stays flat: start from a

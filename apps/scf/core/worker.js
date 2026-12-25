@@ -35,7 +35,8 @@ const keyOf = ({ charge, multiplicity, method, dispersion, solvent, basis, grid,
 // or the options of excitedStates. path needs transition, and that needs vibrations. Goes on
 // from the last result if it is for the same molecule and method. Returns the result of runSCF
 // with its atoms, properties and largest force, and, now or from before, optimization,
-// vibrations, excited, magnetic and path; the last four are { error } if they failed.
+// vibrations, excited, magnetic and path; the last four are { error } if they failed. With a
+// solvent also solvation, the energy it wins, or { error }.
 async function calculate(input, report) {
     const response = Boolean(input.vibrations || input.excited || input.magnetic);
     const more = input.optimize || response;
@@ -87,6 +88,10 @@ async function calculate(input, report) {
         result.properties = await properties(result.calc);
         clock.lap('properties');
         addTimes(result.time, clock.time);
+    }
+    if (input.solvent && result.solvation === undefined && result.converged) {
+        report('stage', 'Energy without the solvent');
+        result.solvation = await attempt('solvent', calc => calc.solvation());
     }
     if (result.force === undefined && result.converged) {
         report('stage', 'Forces');

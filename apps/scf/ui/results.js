@@ -93,6 +93,7 @@ export function createResults({ show, getPoint, highlight }) {
             ...(method.vv10 ? [['Nonlocal correlation (VV10)', fixed(energy.nonlocal, 6)]] : []),
             ...(energy.dispersion !== undefined ? [[`Dispersion correction ${method.d2 ? 'of the method' : 'D3(BJ)'}`, fixed(energy.dispersion, 6)]] : []),
             ...(energy.solvent !== undefined ? [['Polarization of the solvent', fixed(energy.solvent, 6)]] : []),
+            ...(result.solvation !== undefined ? [['Solvation energy', result.solvation.error ? 'Not converged' : `${fixed(result.solvation * KJ, 1)} kJ/mol`]] : []),
             // The inner electrons are missing from the energies with core potentials, and the virial
             // theorem is for a molecule on its own
             ...(result.core || energy.solvent !== undefined ? [] : [['Virial ratio −V/T', fixed(1 - (energy.total - (energy.dispersion ?? 0)) / energy.kinetic, 4)]]),

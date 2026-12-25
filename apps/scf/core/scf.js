@@ -70,7 +70,8 @@ function countElectrons(atoms, charge, multiplicity) {
 //   exchange, a functional and nonlocal correlation; S, T (of the kinetic energy) and dipole
 //   [x, y, z], n × n; fit, from makeFit; pool, which holds the rest;
 //   responseGrid, null without a functional; dispersion, null or what that function returns;
-//   solvent, a Solvent or null;
+//   solvent, a Solvent or null, and solvation(), which resolves to the energy that it wins
+//   compared with the molecule on its own at the same geometry, while the engines have this one;
 //   Os, the occupied orbitals { O, no } of each spin (one for closed shells), with
 //   their density D and Fock matrices Fs; and all orbitals { C, eps, m } of these.
 export async function runSCF(input, report = () => {}, { start = null, tolerance = 1e-5, pool = null, check = false } = {}) {
@@ -172,6 +173,11 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
         found = await goDown(leave({ ...system, ...found }, stability.own.x));
     }
     const { converged, Os, state, orbitals } = found;
+    const solvation = async () => {
+        const alone = await iterate({ ...problem, solvent: null, clock: new Clock() }, X, counts, orbitals, tolerance, () => {});
+        if (!alone.converged) throw new Error('The calculation without the solvent did not converge.');
+        return state.energy.total - alone.state.energy.total;
+    };
     return {
         converged, history, energy: state.energy, stability: stability && summary(stability),
         lowered: saddle === null ? 0 : saddle - state.energy.total, electrons, core, nAlpha, nBeta, restricted: counts.length === 1,
@@ -181,7 +187,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
         calc: {
             ...system, atoms, set, free, T, dipole, fit,
             responseGrid: method.terms ? input.responseGrid ?? RESPONSE_GRIDS[level] : null, dispersion: correction,
-            Os, D: state.D, Fs: state.Fs, orbitals,
+            Os, D: state.D, Fs: state.Fs, orbitals, solvation: solvent && solvation,
         },
     };
 }
