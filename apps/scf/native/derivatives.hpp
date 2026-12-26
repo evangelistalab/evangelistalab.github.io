@@ -184,8 +184,9 @@ API(void, dipoleDerivative)(int ia, int ib, const double *D, double *out) {
 // ---------------------------------------------------------------- three-center integrals
 
 // use(c, X) for each atom c: X (nab x functions up to degree q.L + order), the integrals
-// F with its fitting functions contracted with the two-electron density G
-template <class F> static void eachFitAtom(const Pair &q, int order, const double *G, F use) {
+// F with its fitting functions contracted with the two-electron density G. Before that,
+// first(i, j, F) for each pair of primitives
+template <class F, class U> static void eachFitAtom(const Pair &q, int order, const double *G, F use, U first) {
     int nh = NH(q.L + order), nab = q.nab;
     Scope scope;
     double *I = temp<double>((double)nh * naux), *T = temp<double>((double)nab * naux), *X = temp<double>(nab * nh);
@@ -193,6 +194,7 @@ template <class F> static void eachFitAtom(const Pair &q, int order, const doubl
         q.gather(i, j, G, T, naux);
         expandAll(q, t.a, E, order);
         hermiteFit(q.L + order, t.p, t.P, I);
+        first(i, j, I);
         for (int c = 0; c < natom; c++) {
             int p0 = auxAtom[c], np = auxAtom[c + 1] - p0;
             if (nab < 3) {
@@ -210,11 +212,43 @@ template <class F> static void eachFitAtom(const Pair &q, int order, const doubl
 // G directly with the derivatives, one pair of primitives at a time
 API(void, threeCenterGradient)(int ia, int ib, const double *G, double *grad) {
     Pair q(ia, ib);
-    eachFitAtom(q, 1, G, [&](int c, const double *X) { addFirst(grad, q, c, firstFrom(q.nab, q, H0, H1, X)); });
+    eachFitAtom(q, 1, G, [&](int c, const double *X) { addFirst(grad, q, c, firstFrom(q.nab, q, H0, H1, X)); }, [](int, int, const double *) {});
 }
-API(void, threeCenterHessian)(int ia, int ib, const double *G, double *hess) {
+// For the Hessian also the first derivatives themselves, summed with coefficients c of the
+// fitting functions, by A and then T for the functions of each atom, along x, y, z: potential
+// (3 + 3 atoms blocks); and summed with a density D of the products: density (6 x naux), by A and T.
+// Those by A are zero if A = B.
+API(void, threeCenterHessian)(int ia, int ib, const double *G, const double *D, const double *c, double *hess, double *potential, double *density) {
     Pair q(ia, ib);
-    eachFitAtom(q, 2, G, [&](int c, const double *X) { addSecond(hess, q, c, secondFrom(q.nab, q, H0, H1, H2, X)); });
+    int nh = NH(q.L), nh1 = NH(q.L + 1), nab = q.nab, count = 3 + 3 * natom;
+    Scope scope;
+    double *v = temp<double>(natom * nh1), *all = temp<double>(nh1), *prim = temp<double>(count * nab), d[NAB];
+    memset(potential, 0, sizeof(double) * count * q.size);
+    memset(density, 0, sizeof(double) * 6 * naux);
+    eachFitAtom(q, 2, G, [&](int atom, const double *X) { addSecond(hess, q, atom, secondFrom(nab, q, H0, H1, H2, X)); }, [&](int i, int j, const double *I) {
+        memset(all, 0, sizeof(double) * nh1);
+        for (int C = 0; C < natom; C++) for (int h = 0; h < nh1; h++)
+            all[h] += v[C * nh1 + h] = dot(I + h * naux + auxAtom[C], c + auxAtom[C], auxAtom[C + 1] - auxAtom[C]);
+        memset(prim, 0, sizeof(double) * count * nab);
+        for (int k = 0; k < 3; k++) for (int ab = 0; ab < nab; ab++) {
+            if (q.apart) prim[k * nab + ab] = dot(H1 + (k * nab + ab) * nh1, all, nh1);
+            for (int C = 0; C < natom; C++) {
+                double s = 0;
+                for (int h = 0; h < nh; h++) s += H0[ab * nh + h] * v[C * nh1 + UP[h][k]];
+                prim[(3 + 3 * C + k) * nab + ab] = s;
+            }
+        }
+        for (int k = 0; k < count; k++) q.contract(i, j, prim + k * nab, potential + k * q.size, 1);
+        q.gather(i, j, D, d, 1);
+        sumExpansions(q, d, 1);
+        int up[NH(LPAIR + 1)], same[NH(LPAIR + 1)];
+        for (int h = 0; h < nh1; h++) same[h] = h;
+        for (int k = 0; k < 3; k++) {
+            if (q.apart) combine(nh1, S1 + k * nh1, same, I, naux, density + k * naux, naux);
+            for (int h = 0; h < nh; h++) up[h] = UP[h][k];
+            combine(nh, S0, up, I, naux, density + (3 + k) * naux, naux);
+        }
+    });
 }
 
 // Add the first derivatives themselves, times a factor, along x, y, z: by A if k0 = 0
@@ -239,15 +273,6 @@ static void addDerivative(const Pair &q, int k0, int k1, double factor, double *
             q.contract(i, j, T, out + (k - k0) * block, naux, row);
         }
     });
-}
-
-// Six blocks for a pair of groups: by A, zero if A = B; and T
-API(void, threeCenterDerivative)(int ia, int ib, double *out) {
-    Pair q(ia, ib);
-    size_t block = (size_t)q.size * naux;
-    memset(out, 0, sizeof(double) * 6 * block);
-    if (q.apart) addDerivative(q, 0, 6, 1, out, block, 0);
-    else addDerivative(q, 3, 6, 1, out + 3 * block, block, 0);
 }
 
 // Three blocks for a group and all n functions: by the first one only. When both are on

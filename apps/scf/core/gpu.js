@@ -1,7 +1,16 @@
 // Work on the graphics processor with WebGPU: the device, and submissions with errors and times.
 // gpu-exchange.js and gpu-grid.js have what it computes.
 
+const TIMED = 32;                       // tasks on their way that can be timed, for each thread
+
 let found;                              // the promise of a device with its pipelines, or of null
+
+// One for all tasks, as a system may only have a few of these; or null
+async function querySet(device) {
+    device.pushErrorScope('validation');
+    const times = device.createQuerySet({ type: 'timestamp', count: 2 * TIMED });
+    return await device.popErrorScope() ? null : times;
+}
 
 // shaders: { name: code } of all pipelines, and check(gpu), to compare some
 // numbers in case the browser or a driver gets something wrong
@@ -14,17 +23,17 @@ async function findDevice(shaders, check) {
     const pipelines = Object.fromEntries(await Promise.all(Object.entries(shaders).map(async ([name, code]) => [name, await device.createComputePipelineAsync({
         layout: 'auto', compute: { module: device.createShaderModule({ code }), entryPoint: 'main' },
     })])));
-    const gpu = { device, timed, pipelines, held: 0, busy: [], owners: new Set() };
+    const gpu = { device, pipelines, times: timed ? await querySet(device) : null, slots: Array.from({ length: TIMED }, (_, k) => 2 * k), held: 0, busy: [], owners: new Set() };
     device.lost.then(() => { found = Promise.resolve(null); });
     if (await check(gpu)) return gpu;
     device.destroy();
     return null;
 }
 
-// Resolves to { device, timed, pipelines, held, owners, busy }, with the bytes that it holds, the OnGpu
-// that do, and, if timed, [start,
-// end] in ms on its own clock when it worked for this thread, for someone to collect; or to null
-// if there is no graphics processor to use. Call loadKernels first.
+// Resolves to { device, pipelines, times, slots, held, owners, busy }: the queries for times, if it has these,
+// and the places there that are free; the bytes that it holds, and the OnGpu that do; and [start, end] in
+// ms on its own clock when it worked for this thread, for someone to collect. Or to null if there
+// is no graphics processor to use. Call loadKernels first.
 export const loadGpu = (shaders, check) => {
     found ??= findDevice(shaders, check).catch(() => null);
     return found;
@@ -68,20 +77,21 @@ export class OnGpu {
     // for buffers that it does not use; and buffers to read, made with COPY_SRC. Resolves to finish
     // of their contents, as ArrayBuffers. The work is submitted before this returns.
     async run(prepare, finish) {
-        const { gpu, gpu: { device, timed, pipelines } } = this;
+        const { gpu, gpu: { device, times, pipelines } } = this;
         const { COPY_SRC, COPY_DST, MAP_READ, UNIFORM, QUERY_RESOLVE } = GPUBufferUsage;
         const before = this.held.length;
         // Without these, a lack of memory would only give wrong numbers
         for (const kind of ['validation', 'out-of-memory']) device.pushErrorScope(kind);
+        const slot = times ? gpu.slots.pop() : undefined;
+        const timed = slot !== undefined;       // or go on without
         let mine;
         let errors;
         let read;
         let sizes;
         try {
             const { steps, results } = prepare();
-            const times = timed && device.createQuerySet({ type: 'timestamp', count: 2 });
             const encoder = device.createCommandEncoder();
-            const pass = encoder.beginComputePass(timed ? { timestampWrites: { querySet: times, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : {});
+            const pass = encoder.beginComputePass(timed ? { timestampWrites: { querySet: times, beginningOfPassWriteIndex: slot, endOfPassWriteIndex: slot + 1 } } : {});
             for (const [name, numbers, buffers, groups] of steps) {
                 const uniform = this.buffer(16 * Math.ceil(numbers.length / 4), UNIFORM | COPY_DST);
                 device.queue.writeBuffer(uniform, 0, Uint32Array.from(numbers));
@@ -104,11 +114,13 @@ export class OnGpu {
             }
             if (timed) {
                 const resolved = this.buffer(16, QUERY_RESOLVE | COPY_SRC);
-                encoder.resolveQuerySet(times, 0, 2, resolved, 0);
+                encoder.resolveQuerySet(times, slot, 2, resolved, 0);
                 encoder.copyBufferToBuffer(resolved, 0, read, total, 16);
             }
             device.queue.submit([encoder.finish()]);
-            if (timed) times.destroy();
+        } catch (err) {
+            if (timed) gpu.slots.push(slot);
+            throw err;
         } finally {
             mine = this.held.slice(before);
             errors = Promise.all([device.popErrorScope(), device.popErrorScope()]);
@@ -122,6 +134,7 @@ export class OnGpu {
             let at = 0;
             return finish(...sizes.map(size => bytes.slice(at, at += size)));
         } finally {
+            if (timed) gpu.slots.push(slot);
             this.destroy(mine);
         }
     }

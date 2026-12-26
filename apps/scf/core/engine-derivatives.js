@@ -13,7 +13,7 @@ import { toFitted } from './fit.js';
 import { GpuHessian } from './gpu-hessian.js';
 import { PARTS, setMatrices } from './gpu-response.js';
 import { axpy, part as partOf } from './linalg.js';
-import { alloc64, copy, f64, kernels, put32, put64, read, scoped, zeros64 } from './native.js';
+import { alloc32, alloc64, copy, f32, f64, kernels, put32, put64, read, scoped, zeros64 } from './native.js';
 import { cut, occupiedPairs, slice } from './share.js';
 
 // Numbers for the second derivatives, functions × points × orbitals × coordinates, that take this
@@ -158,13 +158,11 @@ export class DerivativeEngine extends ResponseEngine {
                     const dBlock = this.pairBlock(D, a, b);
                     kernels.oneElectronHessian(a, b, dBlock, this.pairBlock(W, a, b), hess);
                     kernels.dipoleDerivative(a, b, dBlock, dipoles);
-                    scoped(() => kernels.threeCenterHessian(a, b, this.pairDensity(a, b, D, factors), hess));
-
                     const [A, B] = [this.basis.groups[a], this.basis.groups[b]];
-                    const three = alloc64(6 * A.size * B.size * naux);
-                    kernels.threeCenterDerivative(a, b, three);
-                    this.matrixDerivatives(a, b, three, factors.c, matrices);
-                    this.densityDerivatives(a, b, three, dBlock, d);
+                    const [potential, sums] = [alloc64((3 + n3) * A.size * B.size), alloc64(6 * naux)];
+                    scoped(() => kernels.threeCenterHessian(a, b, this.pairDensity(a, b, D, factors), dBlock, factors.c, hess, potential, sums));
+                    this.matrixDerivatives(a, b, potential, matrices);
+                    this.densityDerivatives(a, b, sums, d);
                 });
             }
             const products = this.exchangeDerivatives(factors.spins.map(spin => ({ ...spin, C: put64(Cs[spin.s]), FO: matrices[spin.s].FO })));
@@ -174,12 +172,11 @@ export class DerivativeEngine extends ResponseEngine {
     }
 
     // Derivatives of the blocks of S, and of h + J at fixed density: by A directly, by B
-    // as T − A, where T moves both, and by the center C of the operator as −T
-    matrixDerivatives(a, b, three, c, matrices) {
+    // as T − A, where T moves both, and by the center C of the operator as −T. potential: from
+    // threeCenterHessian
+    matrixDerivatives(a, b, potential, matrices) {
         const [A, B] = [this.basis.groups[a], this.basis.groups[b]];
         const { n } = this.basis;
-        const { first } = this.aux;
-        const naux = this.aux.n;
         const natom = this.atoms.length;
         const n3 = 3 * natom;
         const size = A.size * B.size;
@@ -187,15 +184,9 @@ export class DerivativeEngine extends ResponseEngine {
         scoped(() => {
             const one = alloc64(count * size);
             kernels.oneElectronDerivative(a, b, one);
-            const coulomb = zeros64(6 * size);
-            kernels.gemv(6 * size, naux, three, c, coulomb);
             const [Sx, Fx] = [zeros64(n3 * size), zeros64(n3 * size)];
             for (let k = 0; k < 3; k++) {
-                for (let C = 0; C < natom; C++) {
-                    kernels.gemm(size, first[C + 1] - first[C], 1, -1, three + 8 * ((3 + k) * size * naux + first[C]), naux, 1,
-                        c + 8 * first[C], 1, 1, Fx + 8 * (3 * C + k) * size, 1);
-                }
-                const [o, S, F, J] = [f64(one, count * size), f64(Sx, n3 * size), f64(Fx, n3 * size), f64(coulomb, 6 * size)];
+                const [o, S, F, J] = [f64(one, count * size), f64(Sx, n3 * size), f64(Fx, n3 * size), f64(potential, (3 + n3) * size)];
                 const row = (M, i) => partOf(M, i, size);
                 const [xA, xB] = [3 * A.atom + k, 3 * B.atom + k];
                 axpy(1, row(o, k), row(S, xA));
@@ -204,10 +195,9 @@ export class DerivativeEngine extends ResponseEngine {
                     axpy(1, byA, row(F, xA));
                     axpy(-1, byA, row(F, xB));
                 }
-                axpy(1, row(J, 3 + k), row(F, xB));
-                for (let C = 0; C < natom; C++) {
-                    axpy(1, row(o, 9 + 3 * C + k), row(F, xB));
-                    axpy(-1, row(o, 9 + 3 * C + k), row(F, 3 * C + k));
+                for (let C = 0; C < natom; C++) for (const byT of [row(o, 9 + 3 * C + k), row(J, 3 + 3 * C + k)]) {
+                    axpy(1, byT, row(F, xB));
+                    axpy(-1, byT, row(F, 3 * C + k));
                 }
             }
             // Times the orbitals, from both sides of the diagonal
@@ -226,24 +216,19 @@ export class DerivativeEngine extends ResponseEngine {
         });
     }
 
-    // Add the derivatives of (P|μν) D_μν to d (n3 × naux)
-    densityDerivatives(a, b, three, dBlock, d) {
+    // Add the derivatives of (P|μν) D_μν to d (n3 × naux). sums: from threeCenterHessian
+    densityDerivatives(a, b, sums, d) {
         const [A, B] = [this.basis.groups[a], this.basis.groups[b]];
         const { first } = this.aux;
         const naux = this.aux.n;
-        const size = A.size * B.size;
-        scoped(() => {
-            const sums = zeros64(6 * naux);
-            for (let k = 0; k < 6; k++) kernels.gemvt(size, naux, three + 8 * k * size * naux, dBlock, sums + 8 * k * naux);
-            const [s, out] = [f64(sums, 6 * naux), f64(d, 3 * this.atoms.length * naux)];
-            for (let k = 0; k < 3; k++) {
-                const [byA, byT] = [partOf(s, k, naux), partOf(s, 3 + k, naux)];
-                axpy(1, byA, partOf(out, 3 * A.atom + k, naux));
-                axpy(-1, byA, partOf(out, 3 * B.atom + k, naux));
-                axpy(1, byT, partOf(out, 3 * B.atom + k, naux));
-                this.atoms.forEach((_, C) => axpy(-1, byT.subarray(first[C], first[C + 1]), partOf(out, 3 * C + k, naux).subarray(first[C])));
-            }
-        });
+        const [s, out] = [f64(sums, 6 * naux), f64(d, 3 * this.atoms.length * naux)];
+        for (let k = 0; k < 3; k++) {
+            const [byA, byT] = [partOf(s, k, naux), partOf(s, 3 + k, naux)];
+            axpy(1, byA, partOf(out, 3 * A.atom + k, naux));
+            axpy(-1, byA, partOf(out, 3 * B.atom + k, naux));
+            axpy(1, byT, partOf(out, 3 * B.atom + k, naux));
+            this.atoms.forEach((_, C) => axpy(-1, byT.subarray(first[C], first[C + 1]), partOf(out, 3 * C + k, naux).subarray(first[C])));
+        }
     }
 
     // The exchange part −Σ_νP (μν|P)^(x) Y_νi^P of FO, and derivatives of (ij|P). With μ
@@ -254,31 +239,44 @@ export class DerivativeEngine extends ResponseEngine {
     // so this part takes some of the functions μ, with all ν. Returns for each atom of
     // theirs { atom, pieces }: Σ_μν (O_μi O_νj + O_μj O_νi) M_μν^P with μ on that atom, as
     // 3 × pairs ij × naux for each part that looks after pairs and each spin.
+    // The products are in single precision.
     exchangeDerivatives(spins) {
         const { groups, n } = this.basis;
         const { first } = this.aux;
         const naux = this.aux.n;
         const n3 = 3 * this.atoms.length;
         const [from, to] = slice(n, this.part, this.parts);
+        const single = (at, size) => {
+            const to = alloc32(size);
+            f32(to, size).set(f64(at, size));
+            return to;
+        };
         const mine = spins.length ? groups.map((g, a) => ({ ...g, a })).filter(g => g.start >= from && g.start < to) : [];
         return Array.from(new Set(mine.map(g => g.atom)), atom => scoped(() => {
             const own = mine.filter(g => g.atom === atom);
             const { start } = own[0];
             const count = own.reduce((sum, g) => sum + g.size, 0);
             // H_μj^P = Σ_ν O_νj M_μν^P along x, y, z; and E, the part of FO from moving P
-            const work = spins.map(spin => ({ ...spin, H: zeros64(3 * count * spin.no * naux), E: zeros64(n3 * n * spin.no) }));
+            const work = spins.map(({ o, C, Y, no, ...spin }) => ({
+                ...spin, no, o: single(o, n * no), C: single(C, no * no * naux), Y: single(Y + 8 * start * no * naux, count * no * naux),
+                H: zeros64(3 * count * no * naux), E: zeros64(n3 * n * no),
+            }));
             const eachAtom = use => this.atoms.forEach((_, C) => use(first[C], first[C + 1] - first[C], 8 * 3 * C * n));
             for (const { a, size, start: mu } of own) {
                 scoped(() => {
-                    const M = alloc64(3 * size * n * naux);
-                    kernels.firstDerivative(a, groups.length, n, M);
+                    const M = alloc32(3 * size * n * naux);
+                    scoped(() => {
+                        const exact = alloc64(3 * size * n * naux);
+                        kernels.firstDerivative(a, groups.length, n, exact);
+                        f32(M, 3 * size * n * naux).set(f64(exact, 3 * size * n * naux));
+                    });
                     for (const { no, o, Y, H, E } of work) {
                         for (let k = 0; k < 3; k++) {
                             for (let i = 0; i < size; i++) {
-                                const m = M + 8 * (k * size + i) * n * naux;
-                                kernels.gemm(no, n, naux, 1, o, 1, no, m, naux, 1, H + 8 * (k * count + mu - start + i) * no * naux, naux);
-                                eachAtom((p0, np, at) => kernels.gemm(n, np, no, 1, m + 8 * p0, naux, 1,
-                                    Y + 8 * ((mu + i) * no * naux + p0), 1, naux, E + (at + 8 * k * n) * no, no));
+                                const m = M + 4 * (k * size + i) * n * naux;
+                                kernels.gemmSingle(no, n, naux, 1, o, 1, no, m, naux, 1, H + 8 * (k * count + mu - start + i) * no * naux, naux);
+                                eachAtom((p0, np, at) => kernels.gemmSingle(n, np, no, 1, m + 4 * p0, naux, 1,
+                                    Y + 4 * ((mu - start + i) * no * naux + p0), 1, naux, E + (at + 8 * k * n) * no, no));
                             }
                         }
                     }
@@ -287,13 +285,14 @@ export class DerivativeEngine extends ResponseEngine {
             const pieces = Array.from({ length: this.parts }, () => []);
             for (const { s, no, o, C, H, E, FO } of work) {
                 const T = zeros64(3 * no * no * naux);
+                const rounded = single(H, 3 * count * no * naux);
                 for (let k = 0; k < 3; k++) {
-                    const h = H + 8 * k * count * no * naux;
+                    const h = rounded + 4 * k * count * no * naux;
                     for (let j = 0; j < no; j++) {
-                        eachAtom((p0, np, at) => kernels.gemm(count, np, no, 1, h + 8 * (j * naux + p0), no * naux, 1,
-                            C + 8 * (j * no * naux + p0), 1, naux, E + (at + 8 * (k * n + start)) * no, no));
+                        eachAtom((p0, np, at) => kernels.gemmSingle(count, np, no, 1, h + 4 * (j * naux + p0), no * naux, 1,
+                            C + 4 * (j * no * naux + p0), 1, naux, E + (at + 8 * (k * n + start)) * no, no));
                     }
-                    kernels.gemm(no, count, no * naux, 1, o + 8 * start * no, 1, no, h, no * naux, 1, T + 8 * k * no * no * naux, no * naux);
+                    kernels.gemmSingle(no, count, no * naux, 1, o + 4 * start * no, 1, no, h, no * naux, 1, T + 8 * k * no * no * naux, no * naux);
                 }
                 const [e, fo, t] = [f64(E, n3 * n * no), f64(FO, n3 * n * no), f64(T, 3 * no * no * naux)];
                 axpy(1, e, fo);
