@@ -57,9 +57,9 @@ const counts = { valence: 10, edge: 30 };       // of excited states: X-rays nee
 let correction = 'none';        // the dispersion correction, for methods without their own
 
 // The methods are on the rungs of Jacob's ladder, with the simplest at the bottom
-const methodMenu = createMenu($('method'), $('method-button'), $('methods'), METHODS, { groupOf: method => method.rung, upward: true });
+const methodMenu = createMenu($('method'), $('method-button'), $('methods'), METHODS, { groupOf: method => method.rung, initial: 'b3lyp', upward: true });
 const basisMenu = createMenu($('basis'), $('basis-button'), $('bases'), BASES,
-    { groupOf: basis => basis.zeta, onOpen: () => loadSets(Object.keys(BASES)) });
+    { groupOf: basis => basis.zeta, initial: 'def2-svp', onOpen: () => loadSets(Object.keys(BASES)) });
 const sets = {};                // basis sets that the page knows
 const view = createView(message => worker.postMessage({ type: 'field', ...message }), what => results.setMode(what?.mode));
 const results = createResults({ show: what => view.show(what), getPoint: () => view.getPoint(), highlight: atoms => view.highlight(atoms) });

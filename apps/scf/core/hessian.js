@@ -98,7 +98,8 @@ export async function nuclearHessian(calc, report = () => {}) {
 
 // Near a nucleus, the density changes too much for the grid when this nucleus moves alone,
 // which gives errors only between its own coordinates. But moving all atoms together changes
-// nothing, so take these elements from those with the other atoms.
+// nothing, so take these elements from those with the other atoms. What the functional gives
+// for them is not even complete.
 function balance(hess, n3) {
     const net = new Float64Array(3 * n3);           // 3 × n3
     for (let k = 0; k < hess.length; k++) net[Math.floor(k / n3) % 3 * n3 + k % n3] += hess[k];
@@ -118,6 +119,8 @@ async function fixedOrbitals(calc, Os) {
     if (Os.length === 1) for (let i = 0; i < D.length; i++) D[i] *= 2;
     const W = energyWeighted(calc, Os);
     const { c, field, q, plain, Cs, metrics } = await fittedDensities(calc, Os, D);
+    // First, so that the graphics processor works on this next to the rest
+    const xc = dft ? pool.run('gridHessian', () => ({ Os })) : [];
     const parts = await pool.run('derivatives', () => ({ D, W, c: field, Os, Cs }));
     const d = total(parts.map(p => p.d));
     const fits = await pool.run('fitDerivatives', k => ({
@@ -126,7 +129,6 @@ async function fixedOrbitals(calc, Os) {
     const { more, potentials } = solvent ? solventHessian(calc, { q, c, field }, join(fits[0].map(p => p.J), n3, calc.naux)) : {};
     potentials?.forEach((potential, k) => { fits[0][k].potential = potential; });
     const fitted = pool.run('fittedHessian', k => ({ Os, parts: fits.map(f => f[k]) }));
-    const xc = dft ? pool.run('gridHessian', () => ({ Os })) : [];
     const pieces = [parts, await fitted, await xc, nonlocal ? await nonlocalHessian(pool, Os, n3) : []].flat();
     const hess = total(pieces.map(p => p.hess));
     const [SO, FO] = [Os.map((_, s) => total(parts.map(p => p.SO[s]))), Os.map((_, s) => total(pieces.map(p => p.FO[s])))];

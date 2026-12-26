@@ -21,8 +21,9 @@ export const [HIGH, LOW] = [20, 38];           // binary digits after the point,
 export const BLOCK = `
 struct Block { points: u32, np: u32, nf: u32, index: u32, phi: u32, a: u32, b: u32, c: u32 }`;
 
-// For the points (32 in a workgroup) and functions of a group of an atom
-const EVALUATE = `
+// For the points (32 in a workgroup) and functions of a group of an atom. second: also the second
+// derivatives, for xx, xy, xz, yy, yz, zz
+const evaluate = second => `
 struct Sizes { first: u32, terms: u32 }
 struct Group { block: u32, row: u32, l: u32, contractions: u32, primitives: u32, data: u32, x: f32, y: f32, z: f32, a: u32, b: u32, c: u32 }
 @group(0) @binding(0) var<uniform> sizes: Sizes;
@@ -49,13 +50,13 @@ fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) own: 
     let d = points[block.points + point].xyz + vec3f(g.x, g.y, g.z);
     let r2 = dot(d, d);
     // Radial parts, and (1/r) d/dr of them
-    var radial: array<vec2f, ${MOST_CONTRACTIONS}>;
+    var radial: array<vec3f, ${MOST_CONTRACTIONS}>;
     for (var k = 0u; k < g.primitives; k++) {
         let a = data[g.data + k];
         if (a * r2 > 50) { continue; }
         let e = decay(a * r2, data[g.data + g.primitives + k] * r2);
         for (var c = 0u; c < g.contractions; c++) {
-            radial[c] += data[g.data + g.primitives * (c + 2) + k] * e * vec2f(1, -2 * a);
+            radial[c] += data[g.data + g.primitives * (c + 2) + k] * e * vec3f(1, -2 * a, 4 * a * a);
         }
     }
     var power: array<vec3f, ${MOST_L + 1}>;
@@ -66,7 +67,9 @@ fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) own: 
     for (var m = 0u; m < size; m++) {
         var value = 0f;
         var slope = vec3f(0);
-        let at = u32(data[sizes.terms + g.l * g.l + m]);
+${second ? `        var same = vec3f(0);
+        var mixed = vec3f(0);           // xy, xz, yz
+` : ''}        let at = u32(data[sizes.terms + g.l * g.l + m]);
         let end = u32(data[sizes.terms + g.l * g.l + m + 1]);
         for (var t = at; t < end; t += 4) {
             let c = data[sizes.terms + t];
@@ -76,7 +79,11 @@ fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) own: 
             let s = vec3f(p) * vec3f(power[less.x].x, power[less.y].y, power[less.z].z);
             value += c * v.x * v.y * v.z;
             slope += c * vec3f(s.x * v.y * v.z, v.x * s.y * v.z, v.x * v.y * s.z);
-        }
+${second ? `            let least = max(p, vec3u(2)) - 2;
+            let u = vec3f(p * less) * vec3f(power[least.x].x, power[least.y].y, power[least.z].z);
+            same += c * vec3f(u.x * v.y * v.z, v.x * u.y * v.z, v.x * v.y * u.z);
+            mixed += c * vec3f(s.x * s.y * v.z, s.x * v.y * s.z, v.x * s.y * s.z);
+` : ''}        }
         for (var c = 0u; c < g.contractions; c++) {
             let row = g.row + c * size + m;
             let to = 4 * (block.phi + (row >> 2) * block.np + point) + (row & 3);
@@ -85,7 +92,16 @@ fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) own: 
             phi[to + step] = s.x;
             phi[to + 2 * step] = s.y;
             phi[to + 3 * step] = s.z;
-        }
+${second ? `            let r = radial[c];
+            let w = same * r.x + (2 * slope * d + value) * r.y + value * d * d * r.z;
+            let m = mixed * r.x + (slope.xxy * d.yzz + slope.yzz * d.xxy) * r.y + value * d.xxy * d.yzz * r.z;
+            phi[to + 4 * step] = w.x;
+            phi[to + 5 * step] = m.x;
+            phi[to + 6 * step] = m.y;
+            phi[to + 7 * step] = w.y;
+            phi[to + 8 * step] = m.z;
+            phi[to + 9 * step] = w.z;
+` : ''}        }
     }
 }`;
 
@@ -270,7 +286,7 @@ fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_id) own: vec
     }
 }`;
 
-export const GRID_SHADERS = { evaluate: EVALUATE, density: DENSITY, matrix: MATRIX };
+export const GRID_SHADERS = { evaluate: evaluate(false), evaluateSecond: evaluate(true), density: DENSITY, matrix: MATRIX };
 
 const asBits = x => new Uint32Array(Float32Array.of(x).buffer)[0];
 
@@ -306,7 +322,9 @@ export class GpuGrid extends OnGpu {
         return grid.length > 0 && basis.groups.every(g => g.l <= MOST_L && g.exps.length <= MOST_PRIMITIVES && g.coefs.length <= MOST_CONTRACTIONS);
     }
 
-    constructor(gpu, atoms, basis, grid, parts) {
+    // With quantities of the functions in place of 4; the place of each block among other data, for a;
+    // and room(block, np) in two more buffers for its own numbers, in units of 16 bytes, where they start at b
+    constructor(gpu, atoms, basis, grid, parts, { quantities = 4, places = [], room = () => 0 } = {}) {
         super(gpu);
         this.n = basis.n;
         this.pairs = basis.n * (basis.n + 1) / 2;
@@ -337,19 +355,23 @@ export class GpuGrid extends OnGpu {
             firstPoint = this.points;
         };
         let used = 0;                                   // functions of this batch, 4 at a time
+        let own = 0;                                    // and its own numbers
         this.most = 0;
+        this.mostOwn = 0;
         this.points = 0;                                // with those that fill up tiles
         this.starts = [];                               // of the blocks
         grid.forEach((block, b) => {
             const nf = block.index.length;
             const tiles = Math.ceil(block.n / TILE);
             const np = tiles * TILE;
-            const size = 4 * Math.ceil(nf / 4) * np;
-            if (used && 16 * (used + size) > MAX_FUNCTIONS / parts) {
+            const size = quantities * Math.ceil(nf / 4) * np;
+            const ownSize = room(block, np);
+            if (used && 16 * (used + size + 2 * (own + ownSize)) > MAX_FUNCTIONS / parts) {
                 endBatch();
                 used = 0;
+                own = 0;
             }
-            blocks.set([this.points, np, nf, index.length, used], 8 * b);
+            blocks.set([this.points, np, nf, index.length, used, places[b] ?? 0, own], 8 * b);
             let row = 0;
             const middle = block.range.map(([lo, hi]) => (lo + hi) / 2);
             for (const k of block.list) {
@@ -368,7 +390,9 @@ export class GpuGrid extends OnGpu {
             this.starts.push(this.points);
             this.points += np;
             used += size;
+            own += ownSize;
             this.most = Math.max(this.most, used);
+            this.mostOwn = Math.max(this.mostOwn, own);
         });
         endBatch();
         const points = new Float32Array(4 * this.points);

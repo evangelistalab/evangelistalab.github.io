@@ -7,12 +7,28 @@
 // pairs ij, and used by slices of the fitting functions.
 
 import { addSpins } from './engine-nonlocal.js';
-import { rowsOf } from './engine.js';
+import { rowsOf, startGpu } from './engine.js';
 import { ResponseEngine, SECOND } from './engine-response.js';
 import { toFitted } from './fit.js';
+import { GpuHessian } from './gpu-hessian.js';
+import { PARTS, setMatrices } from './gpu-response.js';
 import { axpy, part as partOf } from './linalg.js';
 import { alloc64, copy, f64, kernels, put32, put64, read, scoped, zeros64 } from './native.js';
 import { cut, occupiedPairs, slice } from './share.js';
+
+// Numbers for the second derivatives, functions × points × orbitals × coordinates, that take this
+// engine as long as the overhead of the graphics processor
+const WORTH_GPU = 2e8;
+
+// The atoms of some functions, { atom, from } with the place of their first one. Those of each
+// atom are together.
+function atomsIn(index, atomOf) {
+    const atoms = [];
+    index.forEach((i, from) => {
+        if (atoms.at(-1)?.atom !== atomOf[i]) atoms.push({ atom: atomOf[i], from });
+    });
+    return atoms;
+}
 
 export class DerivativeEngine extends ResponseEngine {
     // This part of B_ij^Q for the occupied orbitals of each spin, as no × no × nq, and
@@ -440,20 +456,13 @@ export class DerivativeEngine extends ResponseEngine {
         const n3 = 3 * this.atoms.length;
         const { index, n: np } = block;
         const nf = index.length;
-        // The functions of each atom are together
-        const atoms = [];
-        const from = [];
-        index.forEach((i, r) => {
-            if (atoms.at(-1) === atomOf[i]) return;
-            atoms.push(atomOf[i]);
-            from.push(r);
-        });
-        const coordinates = atoms.flatMap(A => [3 * A, 3 * A + 1, 3 * A + 2]);
+        const own = atomsIn(index, atomOf);
+        const coordinates = own.flatMap(({ atom }) => [3 * atom, 3 * atom + 1, 3 * atom + 2]);
         const nx = coordinates.length;
         const o = Os.map(orbitals => rowsOf(orbitals, index));
         const [h, F] = [zeros64(nx * nx), Os.map(({ no }) => zeros64(nx * nf * no))];
         const [drho, psi] = [alloc64(nx * Os.length * nq * np), Os.map(({ no }) => alloc64(4 * no * np))];
-        kernels.potentialHessian(atoms.length, put32([...from, nf]), nf, np, nq, Os.length, phi, put32(Os.map(({ no }) => no)), put32(o), f, h, put32(F), drho, put32(psi));
+        kernels.potentialHessian(own.length, put32([...own.map(({ from }) => from), nf]), nf, np, nq, Os.length, phi, put32(Os.map(({ no }) => no)), put32(o), f, h, put32(F), drho, put32(psi));
         change({ coordinates, nx, drho, psi, h, F });
         const values = f64(h, nx * nx);
         coordinates.forEach((x, i) => coordinates.forEach((y, j) => { hess[x * n3 + y] += values[i * nx + j]; }));
@@ -464,8 +473,68 @@ export class DerivativeEngine extends ResponseEngine {
     }
 
     // Exchange–correlation contributions to the Hessian and to FO. Like the
-    // gradient, without those from the motion of the grid.
+    // gradient, without those from the motion of the grid; and without what a function adds when
+    // it moves twice (see balance in hessian.js). This may return a promise.
     gridHessian({ Os }) {
+        const work = this.grid.reduce((sum, { index, n }) => sum + n * index.length, 0) * 3 * this.atoms.length * Os.reduce((sum, { no }) => sum + no, 0);
+        return this.mayUseGpu && work > WORTH_GPU ? this.gridHessianOnGpu(Os) : this.gridHessianHere(Os);
+    }
+
+    async gridHessianOnGpu(Os) {
+        try {
+            this.gpu ??= await startGpu();
+            if (!this.gpu) return this.gridHessianHere(Os);
+            // Both are on their way before this waits, as another task may take over then
+            const check = this.gpu.hessianChecked ? null : this.checkHessian(Os);
+            const [found] = await Promise.all([this.sendHessian(Os, this.grid), check]);
+            this.gpu.hessianChecked = true;
+            return found;
+        } catch {
+            return this.gridHessianHere(Os);            // go on without it
+        }
+    }
+
+    // The same for some blocks. All of the work is on its way when this returns a promise
+    sendHessian(Os, some) {
+        const { components } = this;
+        const spins = Os.length;
+        const grid = some.map(block => ({ ...block, atoms: atomsIn(block.index, this.basis.atomOf) }));
+        const mine = GpuHessian.make(this.gpu, this.atoms, this.basis, grid, this.parts, Os);
+        if (!mine) throw new Error('not possible');
+        try {
+            const { points, starts } = mine;
+            const potentials = mine.potentials(spins);
+            const K = new Float32Array((PARTS * spins) ** 2 * points);
+            let b = 0;
+            this.eachBlock((block, phi) => {
+                const { rho, f, size } = this.potentialOnBlock(block, phi, Os.map(orbitals => rowsOf(orbitals, block.index)), Os);
+                potentials.set(b, components, f64(f, spins * size));
+                const second = alloc64(SECOND * block.n);
+                this.secondDerivatives(block, spins, rho, second);
+                setMatrices(K, points, starts[b++], block.n, components, spins, false, rho, second);
+            }, { grid });
+            return mine.compute(potentials.f, K).finally(() => mine.destroy());
+        } catch (err) {
+            mine.destroy();
+            throw err;
+        }
+    }
+
+    // Compare a block with the kernels, in case the browser or a driver gets something wrong
+    async checkHessian(Os) {
+        const sorted = [...this.grid].sort((a, b) => a.n * a.index.length - b.n * b.index.length);
+        const some = [sorted[sorted.length >> 1]];
+        const doing = this.sendHessian(Os, some);
+        const right = this.gridHessianHere(Os, some);
+        const found = await doing;
+        const same = (a, b) => {
+            const most = 1e-4 * a.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+            return a.every((x, k) => Math.abs(x - b[k]) <= most);
+        };
+        if (!same(right.hess, found.hess) || !right.FO.every((F, s) => same(F, found.FO[s]))) throw new Error('wrong results');
+    }
+
+    gridHessianHere(Os, grid = this.grid) {
         const n3 = 3 * this.atoms.length;
         const hess = new Float64Array(n3 * n3);
         const FO = Os.map(({ no }) => new Float64Array(n3 * this.basis.n * no));
@@ -482,7 +551,7 @@ export class DerivativeEngine extends ResponseEngine {
                 const [all, nos] = [put32(Array.from({ length: nf }, (_, i) => i)), put32(Os.map(({ no }) => no))];
                 kernels.changesOfPotential(nx, spins, nf, nf, all, np, this.components, phi, nos, put32(psi), df, put32(F));
             });
-        }, { more: 2 });
+        }, { more: 1, grid });
         return { hess, FO };
     }
 
@@ -491,7 +560,7 @@ export class DerivativeEngine extends ResponseEngine {
         const n3 = 3 * this.atoms.length;
         const hess = new Float64Array(n3 * n3);
         const FO = Os.map(({ no }) => new Float64Array(n3 * this.basis.n * no));
-        const changes = this.collectChanges(n3, 2, (block, phi, d) => {
+        const changes = this.collectChanges(n3, 1, (block, phi, d) => {
             const size = 4 * block.n;
             const f = alloc64(Os.length * size);
             Os.forEach((_, s) => copy(f + 8 * s * size, block.f, size));

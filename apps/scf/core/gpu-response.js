@@ -13,7 +13,7 @@ import { f64, kernels, put64, scoped, zeros64 } from './native.js';
 
 const MOST_WORK = 5e9;                  // functions × points × orbitals in a submission, to keep these short
 const MOST_CHANGES = 64e6;              // bytes of a buffer for some changes
-const PARTS = 5;                        // numbers per point and spin
+export const PARTS = 5;                        // numbers per point and spin
 
 // Orbitals are in groups of 4, with no4 for each change. 32 points and 32 orbitals at a time, for changes
 // that belong to this workgroup alone
@@ -208,6 +208,25 @@ fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_id) own: vec
 
 export const RESPONSE_SHADERS = { changes: CHANGES, respond: RESPOND, project: PROJECT };
 
+// Set those of a block with np points from start on, in all, which has dim × dim × points numbers
+export function setMatrices(all, points, start, np, components, spins, triplet, rho, second) {
+    const dim = PARTS * spins;
+    scoped(() => {
+        const count = spins * components;
+        const size = count * count * np;
+        const [drho, df] = [zeros64(size), zeros64(size)];
+        const unit = f64(drho, size);
+        for (let x = 0; x < count; x++) unit.fill(1, (x * count + x) * np, (x * count + x + 1) * np);
+        kernels.functionalResponse(count, np, components, spins, triplet ? 1 : 0, rho, second, drho, df);
+        const from = f64(df, size);
+        const place = x => Math.floor(x / components) * PARTS + x % components;
+        for (let x = 0; x < count; x++) for (let y = 0; y < count; y++) {
+            const at = (x * count + y) * np;
+            all.set(from.subarray(at, at + np), (place(y) * dim + place(x)) * points + start);
+        }
+    });
+}
+
 export class GpuResponse extends GpuGrid {
     // grid: blocks with their response, from prepareResponse, with components numbers for each point
     // and spin; nos: how many orbitals of each spin change. Returns null if this cannot do it.
@@ -247,22 +266,8 @@ export class GpuResponse extends GpuGrid {
 
     pointMatrices(triplet) {
         const { points, starts, grid, components, dim } = this;
-        const spins = dim / PARTS;
         const all = new Float32Array(dim * dim * points);
-        grid.forEach(({ n: np, response: { rho, second } }, b) => scoped(() => {
-            const count = spins * components;
-            const size = count * count * np;
-            const [drho, df] = [zeros64(size), zeros64(size)];
-            const unit = f64(drho, size);
-            for (let x = 0; x < count; x++) unit.fill(1, (x * count + x) * np, (x * count + x + 1) * np);
-            kernels.functionalResponse(count, np, components, spins, triplet ? 1 : 0, rho, second, drho, df);
-            const from = f64(df, size);
-            const place = x => Math.floor(x / components) * PARTS + x % components;
-            for (let x = 0; x < count; x++) for (let y = 0; y < count; y++) {
-                const at = (x * count + y) * np;
-                all.set(from.subarray(at, at + np), (place(y) * dim + place(x)) * points + starts[b]);
-            }
-        }));
+        grid.forEach(({ n: np, response: { rho, second } }, b) => setMatrices(all, points, starts[b], np, components, dim / PARTS, triplet, rho, second));
         return all;
     }
 

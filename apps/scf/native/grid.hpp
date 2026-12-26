@@ -6,8 +6,6 @@
 // values psi (no x np for each quantity) and their gradients.
 
 // Third derivatives, and the numbers of those by one axis and a pair
-static const int THIRD[10][3] = {{0, 0, 0}, {0, 0, 1}, {0, 0, 2}, {0, 1, 1}, {0, 1, 2}, {0, 2, 2}, {1, 1, 1}, {1, 1, 2}, {1, 2, 2}, {2, 2, 2}};
-static const int BY_PAIR[3][6] = {{0, 1, 2, 3, 4, 5}, {1, 3, 4, 6, 7, 8}, {2, 4, 5, 7, 8, 9}};
 
 // Exponentials of -a x for x >= 0, two at a time: 2^k e^r with |r| < ln2 / 2
 static void decay(int n, double a, const double *x, double *__restrict out) {
@@ -31,11 +29,11 @@ static void decay(int n, double a, const double *x, double *__restrict out) {
 API(void, evaluate)(int ng, const int *list, int n, const double *x, const double *y, const double *z, int order,
                     double *__restrict out, int stride) {
     Scope scope;
-    double *dx[3], *r2 = temp<double>(n), *pw[3][LAO + 1], *g[4];
+    double *dx[3], *r2 = temp<double>(n), *pw[3][LAO + 1], *g[3];
     for (int k = 0; k < 3; k++) { dx[k] = temp<double>(n); for (int i = 0; i <= LAO; i++) pw[k][i] = temp<double>(n); }
-    for (int k = 0; k < 4; k++) g[k] = temp<double>(n);
+    for (int k = 0; k < 3; k++) g[k] = temp<double>(n);
     const double *at[3] = {x, y, z};
-    int row = 0, nq = order == 0 ? 1 : order == 1 ? 4 : order == 2 ? 10 : 20;
+    int row = 0, nq = order == 0 ? 1 : order == 1 ? 4 : 10;
     for (int e = 0; e < ng; e++) {
         const Group &G = group[list[e]];
         const double *R = xyz + 4 * G.atom, *ex = data + G.exps, *co = data + G.coefs;
@@ -53,8 +51,8 @@ API(void, evaluate)(int ng, const int *list, int n, const double *x, const doubl
             const Solid &S = solid[l][m];
             double c = S.c[t];
             int p[3] = {S.p[t][0], S.p[t][1], S.p[t][2]}, one = k - 1;
-            const int *by = k < 4 ? &one : k < 10 ? AXES[k - 4] : THIRD[k - 10];
-            for (int u = 0; u < (k == 0 ? 0 : k < 4 ? 1 : k < 10 ? 2 : 3) && c != 0; u++) c *= p[by[u]]--;
+            const int *by = k < 4 ? &one : AXES[k - 4];
+            for (int u = 0; u < (k == 0 ? 0 : k < 4 ? 1 : 2) && c != 0; u++) c *= p[by[u]]--;
             if (c == 0) continue;
             const double *__restrict a = pw[0][p[0]], *__restrict b = pw[1][p[1]], *__restrict d = pw[2][p[2]];
             double *__restrict o = ang + (m * nq + k) * n;
@@ -67,7 +65,7 @@ API(void, evaluate)(int ng, const int *list, int n, const double *x, const doubl
         while (steep < G.np && ex[steep] * nearest > 50) steep++;
         for (int k = steep; k < G.np; k++) decay(n, ex[k], r2, ep + k * n);
         for (int c = 0; c < G.nc; c++) {
-            // Radial part, and (1/r) d/dr of it up to three times
+            // Radial part, and (1/r) d/dr of it up to twice
             for (int o = 0; o <= order; o++) memset(g[o], 0, sizeof(double) * n);
             for (int k = steep; k < G.np; k++) {
                 double w = co[c * G.np + k];
@@ -89,19 +87,6 @@ API(void, evaluate)(int ng, const int *list, int n, const double *x, const doubl
                     const double *__restrict b = a + (k + 4) * n, *__restrict du = dx[u], *__restrict dw = dx[w];
                     for (int i = 0; i < n; i++)
                         v[i] = b[i] * g[0][i] + (au[i] * dw[i] + aw[i] * du[i] + same * a[i]) * g[1][i] + a[i] * du[i] * dw[i] * g[2][i];
-                }
-                if (order > 2) for (int k = 0; k < 10; k++) {
-                    int u = THIRD[k][0], w = THIRD[k][1], t = THIRD[k][2];
-                    double *__restrict v = o + (k + 10) * stride, uw = u == w, ut = u == t, wt = w == t;
-                    const double *__restrict b = a + (k + 10) * n, *du = dx[u], *dw = dx[w], *dt = dx[t];
-                    const double *au = a + (u + 1) * n, *aw = a + (w + 1) * n, *at = a + (t + 1) * n;
-                    const double *auw = a + (4 + PAIR[u][w]) * n, *aut = a + (4 + PAIR[u][t]) * n, *awt = a + (4 + PAIR[w][t]) * n;
-                    for (int i = 0; i < n; i++)
-                        v[i] = b[i] * g[0][i]
-                            + (auw[i] * dt[i] + aut[i] * dw[i] + awt[i] * du[i] + au[i] * wt + aw[i] * ut + at[i] * uw) * g[1][i]
-                            + (au[i] * dw[i] * dt[i] + aw[i] * du[i] * dt[i] + at[i] * du[i] * dw[i]
-                                + a[i] * (uw * dt[i] + ut * dw[i] + wt * du[i])) * g[2][i]
-                            + a[i] * du[i] * dw[i] * dt[i] * g[3][i];
                 }
             }
         }
@@ -246,27 +231,6 @@ static void densityChange(int np, int no, int nq, const double *psi, const doubl
     }
 }
 
-// Second derivatives by the same atom for functions r0 to r1 of a block, which are
-// all on it: hess (3 x 3) += 2 sum_mu,g [f0 d2phi X + f_k (d3phi X + d2phi X_k) + 1/2 f4
-// d3phi X_k] with X = D phi and its gradient (nf x np each)
-static void samePotentialHessian(int nf, int np, int r0, int r1, const double *phi, int nq, const double *f, const double *X, double *hess) {
-    int stride = nf * np;
-    for (int e = 0; e < 6; e++) {
-        double s = 0;
-        for (int m = r0; m < r1; m++) {
-            const double *x = X + m * np, *p2 = phi + (4 + e) * stride + m * np, *t = f + 4 * np;
-            for (int k = 0; k < np; k++) s += f[k] * p2[k] * x[k];
-            for (int d = 0; d < 3; d++) {
-                const double *p3 = phi + (10 + BY_PAIR[d][e]) * stride + m * np, *xd = x + (d + 1) * stride, *g = f + (d + 1) * np;
-                for (int k = 0; k < np; k++) s += g[k] * (p3[k] * x[k] + p2[k] * xd[k]);
-                if (nq > 4) for (int k = 0; k < np; k++) s += 0.5 * t[k] * p3[k] * xd[k];
-            }
-        }
-        hess[3 * AXES[e][0] + AXES[e][1]] += 2 * s;
-        if (AXES[e][0] != AXES[e][1]) hess[3 * AXES[e][1] + AXES[e][0]] += 2 * s;
-    }
-}
-
 static float *rounded(const double *from, int size) {
     float *to = temp<float>(size);
     for (int i = 0; i < size; i++) to[i] = (float)from[i];
@@ -369,10 +333,12 @@ API(void, changesOfPotential)(int count, int spins, int n, int nf, const int *in
 // Exchange-correlation part of the second derivatives by the positions of the atoms, from
 // a block of points, except for what follows from the change of the potential. Moving an
 // atom changes its functions by minus their derivative along q. The functions of atom a (0
-// <= a < na) are rows from[a] to from[a + 1], and phi has derivatives two orders higher
-// than the density. Adds to h (3 na x 3 na), and to F[s] (3 na x nf x no) the changes of the
-// matrices of the potential f times the orbitals O[s]. Gives the changes of the density,
-// drho (3 na x spins x nq x np), and the orbitals psi[s] with their gradients.
+// <= a < na) are rows from[a] to from[a + 1], and phi has second derivatives. The terms with
+// both derivatives on the same function are missing: they belong to a single atom, for
+// which hessian.js uses the elements with the others. Adds to h (3 na x 3 na), and to F[s]
+// (3 na x nf x no) the changes of the matrices of the potential f times the orbitals O[s].
+// Gives the changes of the density, drho (3 na x spins x nq x np), and the orbitals psi[s]
+// with their gradients.
 API(void, potentialHessian)(int na, const int *from, int nf, int np, int nq, int spins, const double *phi, const int *nos, const double *const *O,
                             const double *f, double *h, double *const *F, double *drho, double *const *psi) {
     int nx = 3 * na, stride = nf * np, size = nq * np, both = spins == 1 ? 2 : 1;
@@ -408,14 +374,6 @@ API(void, potentialHessian)(int na, const int *from, int nf, int np, int nq, int
             for (int x = 0; x < nx; x++) for (int y = 0; y < nx; y++) h[x * nx + y] += H[x * nx + y] + H[y * nx + x];
         }
         Scope scope;
-        // Both derivatives on the same function
-        double *X = zeroed<double>(4.0 * stride);
-        for (int d = 0; d < 4; d++) multiply<double>(nf, no, np, 1, O[s], no, 1, psi[s] + d * length, np, 1, X + d * stride, np);
-        for (int a = 0; a < na; a++) {
-            double own[9] = {0};
-            samePotentialHessian(nf, np, from[a], from[a + 1], phi, nq, fs, X, own);
-            for (int i = 0; i < 9; i++) h[(3 * a + i / 3) * nx + 3 * a + i % 3] += both * own[i];
-        }
         // The change of the functions: M_mu,nu is the element of the potential between phi_mu
         // and the derivative of phi_nu
         double *Z = temp<double>(stride), *G = zeroed<double>(stride), *M = temp<double>((double)nf * nf);

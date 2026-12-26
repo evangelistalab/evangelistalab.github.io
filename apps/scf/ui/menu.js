@@ -4,19 +4,20 @@
 
 import { el } from './dom.js';
 
-// button, list: elements to fill. items: key → { name, about }, with the first one chosen;
+// button, list: elements to fill. items: key → { name, about }, with initial chosen;
 // groupOf(item) gives the name of its group. With upward, the first is at the bottom. onOpen
 // is called when the list opens. Returns
 //   show(), for when something else changed the choice;
 //   setNotes(notes), with a few words to put next to some names, by key. The button has those
 //   of the choice, or else its group.
-export function createMenu(select, button, list, items, { groupOf, upward = false, onOpen = () => {} }) {
+export function createMenu(select, button, list, items, { groupOf, initial, upward = false, onOpen = () => {} }) {
     const options = new Map();
     let notes = {};
     let active = null;                          // key of the option that the keys are at
 
     const entries = Object.entries(items);
     for (const [key, { name }] of entries) select.append(new Option(name, key));
+    select.value = initial;
     for (const [key, item] of upward ? entries.reverse() : entries) {
         const option = el('div', { id: `${list.id}-${key}`, className: 'qc-option', role: 'option' },
             el('strong', {}, item.name), el('span', { className: 'qc-note' }), el('span', { className: 'qc-about' }, item.about));
