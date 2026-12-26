@@ -216,18 +216,19 @@ export class OrbitalSpace {
 
     // Solve (A + B) U = R for all vectors R together. A functional takes most of the time,
     // so start by leaving out its part, and use this as the preconditioner as well, unless
-    // the exchange is as slow. field: solve (A − B) U = R instead, which has no such part.
+    // the exchange is as slow. field: solve (A − B) U = R instead, which has no such part;
+    // triplet: for opposite changes of the two spins of a closed shell.
     // progress(fraction)
-    async solve(R, { field = false, progress = () => {} } = {}) {
+    async solve(R, { field = false, triplet = false, progress = () => {} } = {}) {
         const target = new Float64Array(R.length / this.size).fill(CONVERGED);
         const byGaps = async r => r.map((x, k) => x / this.gaps[k % this.size]);
         if (field) {
             if (!this.exact) return byGaps(R);
             return this.conjugateGradients(R, target, async X => (await this.multiply(X, { symmetric: false, antisymmetric: true }))[0], byGaps, progress);
         }
-        const full = async X => (await this.multiply(X))[0];
+        const full = async X => (await this.multiply(X, { triplet }))[0];
         if (!this.responseGrid || (this.exact && !this.stored)) return this.conjugateGradients(R, target, full, byGaps, progress);
-        const rough = async X => (await this.multiply(X, { rough: true }))[0];
+        const rough = async X => (await this.multiply(X, { rough: true, triplet }))[0];
         const nearly = r => this.conjugateGradients(r, Array.from({ length: r.length / this.size }, (_, y) => ROUGH * largest(part(r, y, this.size))), rough, byGaps);
         return this.conjugateGradients(R, target, full, nearly, progress);
     }

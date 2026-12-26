@@ -32,7 +32,18 @@ export async function screeningCharges(atoms) {
 // Electrons in the s, p, d and f orbitals of a core of 28, 46 or 60 electrons
 const CORES = { 0: [0, 0, 0, 0], 28: [6, 12, 10, 0], 46: [8, 18, 20, 0], 60: [8, 18, 20, 14] };
 
-// Orbitals of one atom scaled by the square root of half their occupation (n × no)
+// Shells of each l below the valence: those of the noble gas before the element, and d and f shells
+// that are full with p electrons above
+function innerShells(Z) {
+    const before = [2, 10, 18, 36, 54].findLast(noble => noble < Z);
+    const shells = before ? CONFIGURATION[before - 1].map((count, l) => count / (4 * l + 2)) : [0, 0, 0, 0];
+    const [, p, d, f] = CONFIGURATION[Z - 1];
+    if (p % 6 || [36, 54, 86].includes(Z)) [shells[2], shells[3]] = [Math.floor(d / 10), Math.floor(f / 14)];
+    return shells;
+}
+
+// Orbitals of one atom scaled by the square root of half their occupation (n × no), and kinds, for each { l, m,
+// inner }, with the number m of the function and true if it is below the valence
 function atomOrbitals({ symbol, Z, charge }, set, fitting) {
     const atoms = [{ symbol, Z, charge, x: 0, y: 0, z: 0 }];
     return scoped(() => {
@@ -58,9 +69,12 @@ function atomOrbitals({ symbol, Z, charge }, set, fitting) {
             }
             const first = coefs.map((_, c) => start + c * (2 * l + 1));
             const block = M => Float64Array.from(first.flatMap(i => first.map(j => M[i * n + j])));
-            return { l, first, block, X: inverseSqrt(block(S), first.length), occupations: occupations.slice(0, first.length) };
+            const inner = innerShells(Z)[l] - (CORES[Z - charge][l] ?? 0) / (4 * l + 2);
+            return { l, inner, first, block, X: inverseSqrt(block(S), first.length), occupations: occupations.slice(0, first.length) };
         }).filter(s => s.occupations.length);
         const no = shells.reduce((sum, { l, occupations }) => sum + (2 * l + 1) * occupations.length, 0);
+
+        const kinds = shells.flatMap(({ l, inner, occupations }) => occupations.flatMap((_, k) => Array.from({ length: 2 * l + 1 }, (__, m) => ({ l, m, inner: k < inner }))));
 
         let F = H;
         let old = null;
@@ -77,7 +91,7 @@ function atomOrbitals({ symbol, Z, charge }, set, fitting) {
             }
             const D = density(O, n, no);
             // One electron does not repel itself
-            if (it === 60 || Z === 1 || (old && D.every((d, i) => Math.abs(d - old[i]) < 1e-4))) return { O, n, no };
+            if (it === 60 || Z === 1 || (old && D.every((d, i) => Math.abs(d - old[i]) < 1e-4))) return { O, n, no, kinds };
             const { J, Ks } = engine.coulombExchange({ D: packDensity(D, n), Os: [{ O, no }] });
             const next = unpack(J, n).map((j, k) => H[k] + 2 * j - Ks[0][k]);
             F = old ? next.map((f, i) => 0.7 * f + 0.3 * F[i]) : next;
@@ -88,7 +102,7 @@ function atomOrbitals({ symbol, Z, charge }, set, fitting) {
 
 const cache = new Map();
 
-// Orbitals { O, n, no } of the free atoms of a molecule, with O Oᵀ half the density of each.
+// Orbitals { O, n, no, kinds } of the free atoms of a molecule, with O Oᵀ half the density of each.
 // Uses the kernels for other molecules, so call it before loading the one of interest.
 // name: that of set
 export const freeAtoms = (atoms, set, fitting, name) => atoms.map(a => {

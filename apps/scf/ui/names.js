@@ -1,16 +1,17 @@
 // What the 3D view can show, and the names of orbitals, states and methods.
 
-import { fixed, subscript } from './dom.js';
+import { fixed, subscript, superscript } from './dom.js';
 import { BASES } from '../core/elements.js';
 import { METHODS } from '../core/functionals.js';
 import { SOLVENTS } from '../core/solvents.js';
 import { CM, EV } from '../core/units.js';
 
-// Something to show is { orbital, spin }, { density: 'total', 'spin' or 'potential' },
+// Something to show is { orbital, spin }, { local, spin } for a bond orbital, { density: 'total', 'spin' or 'potential' },
 // { mode }, { state, pair }, { state, change: true } or { point } of a reaction path. The key
 // marks the buttons and lines that stand for it; all views of a state have the same.
 export function keyOf(what) {
     if (what.orbital !== undefined) return `orbital-${what.spin}-${what.orbital}`;
+    if (what.local !== undefined) return `local-${what.spin}-${what.local}`;
     if (what.density) return `density-${what.density}`;
     if (what.point !== undefined) return `point-${what.point}`;
     return what.mode !== undefined ? `mode-${what.mode}` : `state-${what.state}`;
@@ -20,6 +21,22 @@ export function keyOf(what) {
 export function orbitalName(k, no) {
     const [d, name, sign] = k < no ? [no - 1 - k, 'HOMO', '−'] : [k - no, 'LUMO', '+'];
     return d === 0 ? name : `${name}${sign}${d}`;
+}
+
+// A bond orbital from bonding.js, such as 'σ bond C1–O2'
+export function bondName({ kind, symmetry, atoms: on }, atoms) {
+    const name = { core: 'Core', lone: 'Lone pair', bond: `${symmetry} bond` }[kind];
+    return `${name} ${on.map(({ atom }) => `${atoms[atom].symbol}${atom + 1}`).join('–')}`;
+}
+
+// Its mixture of s, p and d functions on an atom, such as sp²·⁸
+export function hybridName({ s, p, d }) {
+    const letters = [['s', s], ['p', p], ['d', d]].filter(([, x]) => x > 0.03);
+    const [[, first], ...rest] = letters;
+    return letters[0][0] + rest.map(([letter, x]) => {
+        const ratio = fixed(x / first, 1);
+        return letter + (ratio === '1.0' ? '' : superscript(ratio.replace('.0', '')).replace('.', '·'));
+    }).join('');
 }
 
 export const spinName = (spin, restricted) => (restricted ? '' : spin === 0 ? ' α' : ' β');

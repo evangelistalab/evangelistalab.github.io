@@ -222,6 +222,48 @@ API(void, shielding)(int ia, int ib, const double *D, const double *D1, int poin
     });
 }
 
+// Matrices of what a magnetic moment at some points C does to the electrons, without factors: for
+// each, (e x grad) along x, y, z, with e = (r - C) / |r - C|^3, three antisymmetric blocks, and the
+// second derivatives xx, xy, xz, yy, yz, zz of 1 / |r - C|, whose trace is -4 pi times the
+// product of the functions there
+API(void, nuclearMoments)(int ia, int ib, int points, const double *at, double *out) {
+    Pair q(ia, ib);
+    int nab = q.nab, nh = NH(q.L), nh1 = NH(q.L + 1), la = q.A->l, lb = q.B->l;
+    Scope scope;
+    double *H = temp<double>((double)nab * nh), *G = temp<double>(3.0 * nab * nh1), *prim = temp<double>(9.0 * nab);
+    static E1 D[3];
+    memset(out, 0, sizeof(double) * 9 * points * q.size);
+    eachPrimitive(q, 0, 1, [&](int i, int j, const Product &t, const E1 *E) {
+        int none[3] = {0, 0, 0};
+        expand(q, E[0], E[1], E[2], none, H);
+        for (int m = 0; m < 3; m++) {
+            int up[3] = {m == 0, m == 1, m == 2};
+            derivativeB(la, lb, t.b, E[m], D[m]);
+            expand(q, m == 0 ? D[0] : E[0], m == 1 ? D[1] : E[1], m == 2 ? D[2] : E[2], up, G + m * nab * nh1);
+        }
+        atPoints(q.L + 2, t, points, at, [&](int c, const V *R) {
+            auto with = [&](int d, int ab, int m) {                     // e_m d_d
+                const double *g = G + (d * nab + ab) * nh1;
+                double s = 0;
+                for (int h = 0; h < nh1; h++) s -= g[h] * low(R[UP[h][m]]);
+                return s;
+            };
+            for (int ab = 0; ab < nab; ab++) {
+                for (int k = 0; k < 3; k++) {
+                    int l = (k + 1) % 3, m = (k + 2) % 3;
+                    prim[k * nab + ab] = with(m, ab, l) - with(l, ab, m);
+                }
+                for (int e = 0; e < 6; e++) {
+                    double s = 0;
+                    for (int h = 0; h < nh; h++) s += H[ab * nh + h] * low(R[UP[UP[h][AXES[e][0]]][AXES[e][1]]]);
+                    prim[(3 + e) * nab + ab] = s;
+                }
+            }
+            for (int k = 0; k < 9; k++) q.contract(i, j, prim + k * nab, out + (9 * c + k) * q.size, 1);
+        });
+    });
+}
+
 // The potential of a density at some points and its second derivatives there, xx, xy, xz,
 // yy, yz, zz: adds seven numbers for each. The trace of the latter is -4 pi times the
 // density at the point.

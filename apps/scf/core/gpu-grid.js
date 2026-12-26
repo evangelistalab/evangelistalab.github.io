@@ -9,16 +9,16 @@
 import { OnGpu } from './gpu.js';
 import { alloc64, f64, kernels, read, scoped } from './native.js';
 
-const TILE = 32;                        // points, functions or orbitals that a workgroup shares
+export const TILE = 32;                        // points, functions or orbitals that a workgroup shares
 const MOST_PRIMITIVES = 32;
 const MOST_L = 6;
 const MOST_CONTRACTIONS = 16;
 const MAX_FUNCTIONS = 128e6;            // bytes of functions at a time, for all threads
 const MAX_GROUPS = 65535;               // workgroups in a step
-const [HIGH, LOW] = [20, 38];           // binary digits after the point, of the two parts of a sum
+export const [HIGH, LOW] = [20, 38];           // binary digits after the point, of the two parts of a sum
 
 // A block has functions in rows of 4, padded, for value, x, y and z derivatives
-const BLOCK = `
+export const BLOCK = `
 struct Block { points: u32, np: u32, nf: u32, index: u32, phi: u32, a: u32, b: u32, c: u32 }`;
 
 // For the points (32 in a workgroup) and functions of a group of an atom
@@ -289,18 +289,21 @@ function angularData() {
     return [...starts, count + 1 + terms.length, ...terms];
 }
 
-// Steps of at most MAX_GROUPS workgroups for tasks number first to last
-const stepsFor = (name, [first, last], numbers, buffers) => Array.from({ length: Math.ceil((last - first) / MAX_GROUPS) }, (_, k) => {
+// Steps of at most MAX_GROUPS workgroups for tasks number first to last, with some for each
+export const stepsFor = (name, [first, last], numbers, buffers, each = 1) => Array.from({ length: Math.ceil((last - first) / MAX_GROUPS) }, (_, k) => {
     const from = first + k * MAX_GROUPS;
-    return [name, [from, ...numbers], buffers, [Math.min(MAX_GROUPS, last - from)]];
+    return [name, [from, ...numbers], buffers, [Math.min(MAX_GROUPS, last - from), each]];
 });
 
 export class GpuGrid extends OnGpu {
     // grid: from blocksOf of an Engine, parts: how many of these share the work. Returns null if
     // the functions are not what this can do.
     static make(gpu, atoms, basis, grid, parts) {
-        const fine = basis.groups.every(g => g.l <= MOST_L && g.exps.length <= MOST_PRIMITIVES && g.coefs.length <= MOST_CONTRACTIONS);
-        return fine && grid.length ? new GpuGrid(gpu, atoms, basis, grid, parts) : null;
+        return GpuGrid.fits(basis, grid) ? new GpuGrid(gpu, atoms, basis, grid, parts) : null;
+    }
+
+    static fits(basis, grid) {
+        return grid.length > 0 && basis.groups.every(g => g.l <= MOST_L && g.exps.length <= MOST_PRIMITIVES && g.coefs.length <= MOST_CONTRACTIONS);
     }
 
     constructor(gpu, atoms, basis, grid, parts) {
@@ -322,14 +325,16 @@ export class GpuGrid extends OnGpu {
         const blocks = new Uint32Array(8 * grid.length);
         const index = [];
         const groups = [];
-        const tasks = { evaluate: [], density: [], matrix: [] };
+        const tasks = { evaluate: [], density: [], matrix: [], rows: [] };
         const starts = () => Object.values(tasks).map(list => list.length);
-        this.batches = [];                              // the tasks of each, by name
+        this.batches = [];                              // the tasks of each, by name, and its points
         let before = starts();
+        let firstPoint = 0;
         const endBatch = () => {
             const after = starts();
-            this.batches.push(Object.fromEntries(Object.keys(tasks).map((name, k) => [name, [before[k], after[k]]])));
+            this.batches.push({ ...Object.fromEntries(Object.keys(tasks).map((name, k) => [name, [before[k], after[k]]])), points: [firstPoint, this.points] });
             before = after;
+            firstPoint = this.points;
         };
         let used = 0;                                   // functions of this batch, 4 at a time
         this.most = 0;
@@ -358,6 +363,7 @@ export class GpuGrid extends OnGpu {
             index.push(...block.index);
             for (let t = 0; t < tiles; t++) tasks.density.push(8 * b + t);
             const wide = Math.ceil(nf / TILE);
+            for (let i = 0; i < wide; i++) tasks.rows.push(64 * b + i);
             for (let i = 0; i < wide; i++) for (let j = 0; j <= i; j++) tasks.matrix.push(4096 * b + 64 * i + j);
             this.starts.push(this.points);
             this.points += np;

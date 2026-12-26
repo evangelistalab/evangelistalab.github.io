@@ -2,10 +2,13 @@
 // orbitals and densities of the last one for the 3D view. The page stops a
 // calculation by terminating the worker, which also ends its helpers.
 
+import { bonding } from './bonding.js';
 import { Clock, addTimes } from './clock.js';
 import { interactionEnergy } from './counterpoise.js';
+import { couplings } from './couplings.js';
 import { axialTensors } from './dichroism.js';
 import { excitedStates } from './excited.js';
+import { molden } from './export.js';
 import { evaluateField, fieldsOf } from './fields.js';
 import { nuclearGradient } from './gradient.js';
 import { nuclearHessian } from './hessian.js';
@@ -35,9 +38,9 @@ const keyOf = ({ charge, multiplicity, method, dispersion, solvent, basis, grid,
 
 // input: as in runSCF, with optimize, to move the atoms unless the forces vanish
 // already, or transition, to move them to a transition state unless they are at one, uphill
-// along a direction or null; vibrations, raman, magnetic and path, true or false; excited, null
+// along a direction or null; vibrations, raman, magnetic, couplings and path, true or false; excited, null
 // or the options of excitedStates; and interaction, null or { chosen } for findParts. path needs transition, and that and raman
-// need vibrations. Goes on
+// need vibrations; couplings need magnetic. Goes on
 // from the last result if it is for the same molecule and method. Returns the result of runSCF
 // with its atoms, properties and largest force, and, now or from before, optimization,
 // vibrations, excited, magnetic, interaction and path; the last five are { error } if they failed. With a
@@ -96,6 +99,8 @@ async function calculate(input, report) {
         report('stage', 'Properties');
         const clock = new Clock();
         result.properties = await properties(result.calc);
+        const { Cs, ...found } = bonding(result.calc) ?? {};
+        [result.bonding, result.localized] = [Cs ? found : null, Cs];
         clock.lap('properties');
         addTimes(result.time, clock.time);
     }
@@ -139,7 +144,12 @@ async function calculate(input, report) {
         natural = pairs;
         result.excited = { ...excited, tamm: input.excited.tamm, edge: input.excited.edge, pairs: pairs?.map(some => some.map(({ spin, weight }) => ({ spin, weight }))) };
     }
-    if (input.magnetic) result.magnetic = !ready ? unready : await attempt('magnetic', calc => magneticProperties(calc, report));
+    // The couplings go on from the shieldings
+    if (input.magnetic && !(input.couplings && result.magnetic?.shieldings)) result.magnetic = !ready ? unready : await attempt('magnetic', calc => magneticProperties(calc, report));
+    if (input.couplings && !result.magnetic.error) {
+        const found = await attempt('couplings', calc => couplings(calc, result.stability, report));
+        result.magnetic.couplings = found.error ? found : { list: found };
+    }
     if (input.interaction) {
         result.interaction = !ready ? unready : await attempt('interaction', async () => {
             const parts = findParts(result, input.charge, input.interaction.chosen);
@@ -194,13 +204,18 @@ self.onmessage = async ({ data: { type, id, input, what, box } }) => {
             tellUsage({ ...usage.average(), done: true });
             await last.result.calc.pool.run('freeGpu', () => null);
             tellMemory();
-            const { calc, second, axial, changes, ...result } = last.result;
+            const { calc, second, axial, changes, localized, ...result } = last.result;
             self.postMessage({ type: 'result', id, result });
         } else if (type === 'field' && last) {
-            const { result: { calc }, natural } = last;
-            const fields = fieldsOf(what, { calc, natural }).map(field => evaluateField(calc, field, box));
+            const { result: { calc, localized }, natural } = last;
+            const fields = fieldsOf(what, { calc, natural, localized }).map(field => evaluateField(calc, field, box));
             const potential = what.density === 'potential' ? await potentialGrid(calc, box) : null;
             self.postMessage({ type: 'field', id, fields, potential }, fields.map(f => f.buffer));
+        } else if (type === 'molden' && last) {
+            const { calc, localized, bonding: found } = last.result;
+            const { n } = calc.basis;
+            const orbitals = what === 'bonding' ? localized.map((C, s) => ({ C, eps: found.orbitals[s].map(o => o.energy), m: C.length / n, no: C.length / n })) : null;
+            self.postMessage({ type: 'molden', id, text: molden(calc, orbitals) });
         }
     } catch (err) {
         self.postMessage({ type: 'error', during: type, id, message: describe(err) });

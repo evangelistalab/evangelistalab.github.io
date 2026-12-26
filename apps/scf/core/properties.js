@@ -5,10 +5,9 @@ import { ISOTOPES } from './isotopes.js';
 import { density, dot, eigh, matmul, total } from './linalg.js';
 import { potentialCharges } from './potential.js';
 import { massOf } from './structure.js';
-import { ALPHA, BOHR, DEBYE, G_ELECTRON, MHZ } from './units.js';
+import { ALPHA, BOHR, DEBYE, G_ELECTRON, MHZ, PROTON } from './units.js';
 import { between, norm, plus, position, times } from './vectors.js';
 
-const PROTON = 1836.15267343;           // mass
 const BARN = 234.96478;                 // MHz for a quadrupole moment of 1 barn in a field gradient of 1 atomic unit
 const MOMENTS = [[0, 0], [0, 1], [0, 2], [1, 1], [1, 2], [2, 2]];       // as the kernels order them
 

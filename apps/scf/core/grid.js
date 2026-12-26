@@ -34,8 +34,8 @@ export function lebedev(n) {
     return spheres.get(n);
 }
 
-const BOX = 2.5;            // block size (bohr)
 const BLOCK = 256;          // most points in a block
+const TILE = 32;            // points that the kernels and the graphics processor like to have together
 
 // The points around an atom, as [x, y, z, weight]
 function atomicPoints(atom, level, { shells = 1, larger = false } = {}) {
@@ -79,29 +79,76 @@ function partition(atoms) {
     return { inverse, adjust };
 }
 
+// Put the elements of ids from first to last in order by value[id], as far as the one at k:
+// none before it is larger, and none after it is smaller
+function select(ids, value, first, last, k) {
+    let [lo, hi] = [first, last - 1];
+    while (lo < hi) {
+        const pivot = value[ids[(lo + hi) >> 1]];
+        let [i, j] = [lo, hi];
+        while (i <= j) {
+            while (value[ids[i]] < pivot) i++;
+            while (value[ids[j]] > pivot) j--;
+            if (i <= j) {
+                [ids[i], ids[j]] = [ids[j], ids[i]];
+                i++;
+                j--;
+            }
+        }
+        if (k <= j) hi = j;
+        else if (k >= i) lo = i;
+        else return;
+    }
+}
+
+// Lists of the numbers of at most BLOCK points that are close together: cut in half along the longest side
+// until they are small enough. Boxes of the same size would have few points far from the atoms.
+function gather(points) {
+    const at = [0, 1, 2].map(q => new Float64Array(points.map(p => p[q])));
+    const ids = new Uint32Array(points.length).map((_, k) => k);
+    const found = [];
+    const cut = (first, last) => {
+        const some = ids.subarray(first, last);
+        if (some.length <= BLOCK) {
+            found.push(some);
+            return;
+        }
+        const sides = at.map(value => {
+            let [lo, hi] = [Infinity, -Infinity];
+            for (let k = first; k < last; k++) {
+                const x = value[ids[k]];
+                if (x < lo) lo = x;
+                if (x > hi) hi = x;
+            }
+            return hi - lo;
+        });
+        const middle = first + TILE * Math.round(some.length / (2 * TILE));
+        select(ids, at[sides.indexOf(Math.max(...sides))], first, last, middle);
+        cut(first, middle);
+        cut(middle, last);
+    };
+    if (points.length) cut(0, points.length);
+    return found;
+}
+
 // Grid points gathered into compact blocks in the memory of the kernels:
 // [{ n, range, x, y, z, w }], with the range of each coordinate, and x, y, z, w
 // addresses. accuracy: { shells, larger }, how many times as many radial points as usual, and
 // true for more angular ones. With several parts, only the share of one of them. The molecule
 // must be loaded.
 export function makeGrid(atoms, level, { accuracy, part = 0, parts = 1 } = {}) {
-    const boxes = new Map();
-    atoms.forEach((atom, A) => {
-        for (const point of atomicPoints(atom, level, accuracy)) {
-            const key = point.slice(0, 3).reduce((s, x) => 1000 * s + Math.floor(x / BOX) + 500, 0);
-            let box = boxes.get(key);
-            if (!box) boxes.set(key, box = []);
-            point.push(A);
-            box.push(point);
-        }
+    const everywhere = atoms.flatMap((atom, A) => {
+        const its = atomicPoints(atom, level, accuracy);
+        for (const point of its) point.push(A);
+        return its;
     });
-    const all = [...boxes.values()];
+    const all = gather(everywhere);
     const owner = balance(all.map(b => b.length), parts);
-    const mine = all.filter((_, b) => owner[b] === part);
+    const mine = all.filter((_, b) => owner[b] === part).map(ids => Array.from(ids, id => everywhere[id]));
 
     const points = mine.flat();
     const { inverse, adjust } = partition(atoms);
-    const column = (list, q) => put64(Float64Array.from(list, p => p[q]));
+    const column = (list, q) => put64(new Float64Array(list.map(p => p[q])));
     if (points.length) {
         const weights = scoped(() => {
             const w = column(points, 3);
@@ -116,12 +163,10 @@ export function makeGrid(atoms, level, { accuracy, part = 0, parts = 1 } = {}) {
     for (const box of mine) {
         const keep = box.filter(p => p[3] >= 1e-14);
         total += keep.length;
-        for (let k = 0; k < keep.length; k += BLOCK) {
-            const some = keep.slice(k, k + BLOCK);
-            const range = [0, 1, 2].map(q => some.reduce(([lo, hi], p) => [Math.min(lo, p[q]), Math.max(hi, p[q])], [Infinity, -Infinity]));
-            const [x, y, z, w] = [0, 1, 2, 3].map(q => column(some, q));
-            blocks.push({ n: some.length, range, x, y, z, w });
-        }
+        if (!keep.length) continue;
+        const range = [0, 1, 2].map(q => keep.reduce(([lo, hi], p) => [Math.min(lo, p[q]), Math.max(hi, p[q])], [Infinity, -Infinity]));
+        const [x, y, z, w] = [0, 1, 2, 3].map(q => column(keep, q));
+        blocks.push({ n: keep.length, range, x, y, z, w });
     }
     return { blocks, total };
 }

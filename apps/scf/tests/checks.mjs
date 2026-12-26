@@ -12,11 +12,11 @@ if (build === 'plain') {
 
 const [
     { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors }, { polarizabilityDerivatives },
-    { findStationaryPoint }, { reactionPath }, { findParts }, { interactionEnergy },
-    { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units,
+    { findStationaryPoint }, { reactionPath }, { findParts }, { interactionEnergy }, { bonding }, { reducedCouplings }, { spinLines },
+    { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units, { density, dot },
 ] = await Promise.all([
-    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path', 'parts', 'counterpoise',
-    'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units',
+    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path', 'parts', 'counterpoise', 'bonding', 'couplings', 'spins',
+    'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units', 'linalg',
 ].map(name => import(`../core/${name}.js`)));
 if (buildOfKernels() !== { fma: 'kernels-fma', plain: 'kernels' }[build]) throw new Error(`This program cannot test the build ${build}.`);
 
@@ -269,6 +269,34 @@ const kinds = {
         ];
     },
 
+    // The free atoms of the app are fitted, and not converged as far
+    async bonding(key, expected) {
+        const { calc } = await calculate(key);
+        const { charges, spins, powers, orbitals, Cs } = bonding(calc);
+        const { basis: { n }, S, D } = calc;
+        const again = Cs.map((C, s) => density(C, n, orbitals[s].length)).reduce((a, b) => a.map((x, i) => x + b[i]));
+        return [
+            ['charges', charges, expected.charges, 1e-4],
+            ['spins', spins, expected.spins, 1e-4],
+            ['localization', powers, expected.powers, 1e-4],
+            ['electrons', (Cs.length === 1 ? 2 : 1) * dot(again, S), dot(D, S), 1e-9],
+        ];
+    },
+
+    async couplings(key, expected) {
+        const { calc } = await calculate(key);
+        const found = await reducedCouplings(calc);
+        const mean = M => (M[0][0] + M[1][1] + M[2][2]) / 3;
+        const known = name => found.map(({ atoms: [i, j] }) => mean(expected[name][expected.pairs.findIndex(([K, L]) => K === j && L === i)]));
+        return [
+            ['pairs', found.length, expected.pairs.length, 0],
+            // The grid of the app is coarser close to the nuclei, which matters for the kinetic energy density
+            ['spin', found.map(({ parts }) => parts.fc + parts.sd), known('spin'), looser(key) * 1e-3],
+            ['paramagnetic', found.map(({ parts }) => parts.pso), known('orbit'), 2e-4],
+            ['diamagnetic', found.map(({ parts }) => parts.dso), known('diamagnetic'), 1e-4],
+        ];
+    },
+
     async gshift(key, expected) {
         const { calc } = await calculate(key);
         const { g } = await magnetic.magneticProperties(calc);
@@ -298,6 +326,11 @@ const kinds = {
             ['molecules', ['h2o2', 'ch4-dimer'].map(name => structure.findMolecules(atomsOf(name)).map(atoms => atoms.length)), [[4], [5, 5]], 0],
             ['functions', await Promise.all(['sto-3g', 'def2-tzvpd', 'cc-pvtz'].map(async set => countFunctions(await loadSet(set), atomsOf('ch3cl')))), [17, 110, 106], 0],
             ['missing element', Number(missingFrom(await loadSet('cc-pvtz'), atomsOf('hi')) === 'I'), 1, 0],
+            // Two coupled spins, 10 Hz apart with J = 8 Hz: ½ (±√(10² + 8²) ± 8), and three of which two are the same
+            ['two spins', spinLines([0, 10], [[0, 8], [8, 0]]).flatMap(({ at, weight }) => [at - 5, weight]),
+                [[-1, -1], [-1, 1], [1, -1], [1, 1]].flatMap(([a, b]) => [(a * Math.hypot(10, 8) + b * 8) / 2, (1 - a * b * 8 / Math.hypot(10, 8)) / 2]), 1e-9],
+            ['triplet and doublet', spinLines([0, 0, 1e5], [[0, 12, 7], [12, 0, 7], [7, 7, 0]]).flatMap(({ at, weight }) => [at, weight]),
+                [-3.5, 1, 3.5, 1, 1e5 - 7, 0.25, 1e5, 0.5, 1e5 + 7, 0.25], 1e-2],
             // For 80 kJ/mol and 1000i cm⁻¹ at 298.15 K
             ['logarithm of the rate', Math.log(vibration.rateConstant(80 / units.KJ, -1000, 298.15)), Math.log(0.1181410420), 1e-7],
         ];

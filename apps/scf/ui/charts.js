@@ -1,16 +1,20 @@
 // Plots, drawn into an <svg> of the page at the size it has there.
 
 import { fixed, isPicked, signed, superscript, svg } from './dom.js';
-import { CM, EV } from '../core/units.js';
+import { CM, EV, ROTATORY } from '../core/units.js';
 
 // Each svg, with the function that draws it for a { width, height }
 const drawings = new Map();
+// and its numbers, { curve, lines }, each { names, rows } or missing
+const numbers = new Map();
+export const numbersOf = node => numbers.get(node);
 const sizes = new ResizeObserver(entries => {
     for (const { target, contentRect } of entries) if (contentRect.width) target.replaceChildren(...drawings.get(target)(contentRect));
 });
 
 // Draw a plot before the page is next painted, and again whenever its size changes
-function draw(node, plot) {
+function draw(node, data, plot) {
+    numbers.set(node, data);
     drawings.set(node, plot);
     sizes.unobserve(node);
     sizes.observe(node);
@@ -76,7 +80,7 @@ export function drawConvergence(node, label, data) {
     const [low, high] = [-10, 2];
     const last = Math.max(5, data.length);
     const curves = [1, 2].map(k => data.filter(d => d[k] !== null).map(d => [d[0], Math.max(low, Math.min(high, Math.log10(Math.max(Math.abs(d[k]), 1e-30))))]));
-    draw(node, size => {
+    draw(node, { curve: { names: [label, 'Energy change (Eh)', 'Largest error'], rows: data } }, size => {
         const f = frame(size, [48, 12, 12, 38], [1, last], [low, high]);
         for (let e = low; e <= high; e += 2) f.tickY(e, e === 0 ? '1' : `10${superscript(e)}`);
         for (let i = 1; i <= last; i += Math.ceil(last / 10)) f.tickX(i, i, { line: false });
@@ -117,10 +121,12 @@ export function drawVibrations(node, lines, { width, range, dichroism, raman }, 
     const curve = sample([low, high], v => sticks.reduce((s, l) => s + l.height / (1 + ((v - l.at) / (width / 2)) ** 2), 0), 2500);
     const shown = sticks.filter(l => l.at >= low && l.at <= high);
     const values = rangeOf([...curve.map(c => c[1]), ...shown.map(l => l.height)], raman ? 1e-4 : 0.01, dichroism);
-    draw(node, size => {
+    const unit = raman ? 'dσ/dΩ (10⁻³⁴ cm² sr⁻¹ per cm⁻¹)' : dichroism ? 'Δε (10⁻³ L mol⁻¹ cm⁻¹)' : 'ε (L mol⁻¹ cm⁻¹)';
+    const strength = raman ? 'Cross-section (10⁻³⁴ cm²/sr)' : dichroism ? 'R (10⁻⁴⁴ esu² cm²)' : 'Intensity (km/mol)';
+    draw(node, { curve: { names: ['Wavenumber (cm⁻¹)', unit], rows: curve }, lines: { names: ['Wavenumber (cm⁻¹)', strength], rows: lines.map(l => [l.at, l.strength]) } }, size => {
         // High wavenumbers on the left, as usual, but not in Raman spectra
         const f = frame(size, [52, 12, 24, 40], raman ? [low, high] : [high, low], values);
-        addValues(f, values, raman ? 'dσ/dΩ (10⁻³⁴ cm² sr⁻¹ per cm⁻¹)' : dichroism ? 'Δε (10⁻³ L mol⁻¹ cm⁻¹)' : 'ε (L mol⁻¹ cm⁻¹)');
+        addValues(f, values, unit);
         for (const v of ticks([low, high], size.width / 70)) f.tickX(v, v);
         f.labelX(raman ? 'Raman shift (cm⁻¹)' : 'Wavenumber (cm⁻¹)');
         f.curve(curve, 'qc-absorption');
@@ -136,7 +142,7 @@ export function drawPath(node, points, marks, pick) {
     const size = Math.max(high - low, 1);
     const range = [low - 0.14 * size, high + 0.06 * size];        // with room for the names
     const xs = [points[0].s, Math.max(points.at(-1).s, points[0].s + 0.1)];
-    draw(node, area => {
+    draw(node, { curve: { names: ['Length of the path (bohr √u)', 'Energy (kJ/mol)'], rows: points.map(p => [p.s, p.energy]) } }, area => {
         const f = frame(area, [52, 16, 34, 40], xs, range);
         for (const v of ticks(range, 5)) f.tickY(v, (v || 0).toLocaleString('en-US').replace('-', '−'));
         for (const v of ticks(xs, area.width / 80)) f.tickX(v, fixed(v, Number.isInteger(v) ? 0 : 1), { line: false });
@@ -189,7 +195,13 @@ export function drawElectronic(node, lines, { width, unit, end, dichroism, edge 
     // Lines with opposite signs can cancel, and be higher than the curve
     const shown = sticks.filter(l => l.at > low);
     const values = rangeOf([...curve.map(c => c[1]), ...shown.map(l => l.height)], dichroism ? 0.1 : 1, dichroism);
-    draw(node, size => {
+    const label = unit === 'nm' ? 'Wavelength (nm)' : `Energy (eV)${shift ? `, shifted by ${signed(shift, 1)}` : ''}`;
+    const height = `${dichroism ? 'Δε' : 'ε'} (L mol⁻¹ cm⁻¹)`;
+    const data = {
+        curve: { names: [label, height], rows: curve },
+        lines: { names: ['Energy (eV)', 'Wavelength (nm)', dichroism ? 'R (10⁻⁴⁰ esu² cm²)' : 'Oscillator strength'], rows: sticks.map(l => [l.at, NM_EV / l.at, dichroism ? 3 / 8 * l.strength / l.energy * ROTATORY : l.strength]) },
+    };
+    draw(node, data, size => {
         const f = frame(size, [58, 12, 24, 48], range, values);
         const [bottom, top] = values.map(f.y);
         const strip = (from, to, y, height, more, ...children) => {
@@ -197,9 +209,9 @@ export function drawElectronic(node, lines, { width, unit, end, dichroism, edge 
             f.add('rect', { x: a, width: b - a, y, height, ...more }, ...children);
         };
         strip(last, high, top, bottom - top, { class: 'qc-beyond' }, svg('title', {}, 'Beyond the highest state computed'));
-        addValues(f, values, `${dichroism ? 'Δε' : 'ε'} (L mol⁻¹ cm⁻¹)`);
+        addValues(f, values, height);
         for (const v of ticks(range, size.width / 70)) f.tickX(v, +v.toFixed(3));
-        f.labelX(unit === 'nm' ? 'Wavelength (nm)' : `Energy (eV)${shift ? `, shifted by ${signed(shift, 1)}` : ''}`);
+        f.labelX(label);
         for (let nm = 380; nm < 750; nm += 5) {
             const [from, to] = [NM_EV / (nm + 5), NM_EV / nm];
             if (from >= low && to <= high) strip(from, to, bottom, 5, { fill: colorOf(nm + 2.5), stroke: colorOf(nm + 2.5) });
@@ -210,16 +222,20 @@ export function drawElectronic(node, lines, { width, unit, end, dichroism, edge 
     });
 }
 
-// NMR spectrum of one kind of nucleus, from signals [{ value, atoms, title }], with shifts
-// in ppm. usual: a range to show in any case; highlight(atoms) marks the atoms of a signal
-export function drawResonances(node, lines, { usual, highlight }) {
-    const [low, high] = [Math.min(...lines.map(l => l.value)), Math.max(...lines.map(l => l.value))];
+// NMR spectrum of one kind of nucleus, from signals [{ value, atoms, name, title }], with shifts in ppm,
+// and their lines [{ value, weight }]. usual: a range to show in any case; zoom: { range, width } to
+// show only that part, with this width of the lines (ppm), or null; highlight(atoms) marks the atoms of a
+// signal, and pick(signal) is called when it is clicked
+export function drawResonances(node, signals, lines, { usual, zoom, highlight, pick }) {
+    const [low, high] = [Math.min(...signals.map(l => l.value)), Math.max(...signals.map(l => l.value))];
     const pad = Math.max(0.08 * (high - low), usual ? 0 : 10);
-    const range = [Math.min(low - pad, usual?.[0] ?? Infinity), Math.max(high + pad, usual?.[1] ?? -Infinity)];
-    const half = 0.0025 * (range[1] - range[0]);
-    const curve = sample(range, v => lines.reduce((sum, l) => sum + l.atoms.length / (1 + ((v - l.value) / half) ** 2), 0), 2500);
+    const range = zoom?.range ?? [Math.min(low - pad, usual?.[0] ?? Infinity), Math.max(high + pad, usual?.[1] ?? -Infinity)];
+    const half = (zoom?.width ?? 0.005 * (range[1] - range[0])) / 2;
+    const curve = sample(range, v => lines.reduce((sum, l) => sum + l.weight / (1 + ((v - l.value) / half) ** 2), 0), 2500);
     const top = Math.max(...curve.map(c => c[1])) * 1.05;
-    draw(node, size => {
+    const digits = usual?.[1] < 50 ? 2 : 1;
+    const data = { curve: { names: ['Chemical shift (ppm)', 'Intensity'], rows: curve }, lines: { names: ['Chemical shift (ppm)', 'Number of nuclei'], rows: lines.map(l => [l.value, l.weight]) } };
+    draw(node, data, size => {
         // Large shifts on the left, as usual
         const f = frame(size, [12, 12, 24, 40], [range[1], range[0]], [0, top]);
         for (const v of ticks(range, size.width / 60)) f.tickX(v, +v.toFixed(3));
@@ -227,11 +243,14 @@ export function drawResonances(node, lines, { usual, highlight }) {
         f.curve(curve, 'qc-absorption');
         // Write the numbers where there is room
         let last = Infinity;
-        for (const { value, atoms, title } of lines) {
-            f.stick(value, atoms.length, title, { mouseenter: () => highlight(atoms), mouseleave: () => highlight([]) });
-            if (last - f.x(value) < 40) continue;
+        for (const signal of signals.filter(l => l.value > range[0] && l.value < range[1])) {
+            const { value, atoms, name, title } = signal;
+            const events = { mouseenter: () => highlight(atoms), mouseleave: () => highlight([]), click: () => pick(signal) };
+            if (!zoom) f.stick(value, Math.min(atoms.length, top), title, events);
+            const room = zoom ? 6.5 * name.length : 40;
+            if (last - f.x(value) < room) continue;
             last = f.x(value);
-            f.add('text', { x: Math.min(Math.max(last, 20), size.width - 20), y: 14, 'text-anchor': 'middle', class: 'qc-tick' }, fixed(value, usual?.[1] < 50 ? 2 : 1));
+            f.add('text', { x: Math.min(Math.max(last, 20), size.width - 20), y: 14, 'text-anchor': 'middle', class: 'qc-tick' }, zoom ? name : fixed(value, digits));
         }
         return f.parts;
     });
@@ -247,7 +266,7 @@ export function drawDerivative(node, lines, width) {
         return sum - l.weight * x / (1 + x * x) ** 2;
     }, 0), 2500);
     const top = Math.max(...curve.map(c => Math.abs(c[1]))) * 1.05;
-    draw(node, size => {
+    draw(node, { curve: { names: ['Field from the center (mT)', 'Derivative of the absorption'], rows: curve }, lines: { names: ['Field from the center (mT)', 'Weight'], rows: lines.map(l => [l.at, l.weight]) } }, size => {
         const f = frame(size, [12, 12, 10, 40], [-end, end], [-top, top]);
         for (const v of ticks([-end, end], size.width / 60)) f.tickX(v, fixed(v, end < 0.5 ? 2 : end < 5 ? 1 : 0));
         f.labelX('Magnetic field from the center (mT)');

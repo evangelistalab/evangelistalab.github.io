@@ -8,10 +8,14 @@
 // occupied orbitals.
 
 import { NonlocalEngine } from './engine-nonlocal.js';
-import { rowsOf } from './engine.js';
+import { rowsOf, startGpu } from './engine.js';
+import { GpuResponse } from './gpu-response.js';
 import { alloc64, alloc32, copy, f32, f64, kernels, put32, put64, putSingle, read, scoped, zeros64, zerosSingle } from './native.js';
 import { balance, slice } from './share.js';
 
+// Products of numbers for the density, points × functions × orbitals, that take this engine as long
+// as the overhead of the graphics processor
+const WORTH_GPU = 2e8;
 const BLOCK = 64;                       // rows of a stored block, at least about
 export const SECOND = 56;               // numbers per point of kernels.functionalSecond
 
@@ -31,6 +35,8 @@ export class ResponseEngine extends NonlocalEngine {
     // to keep for it, 0, 1 (for A + B) or 2 (and A − B). If not 0, storeExchange has to follow.
     prepareResponse({ orbitals, Os, exact, level, stored }) {
         if (this.responseMemory !== null) kernels.release(this.responseMemory);
+        this.responseOnGpu?.destroy();
+        this.responseOnGpu = null;
         const grid = level && (this.responseGrids[level] ??= this.blocksOf(level).grid);
         this.responseGrid = grid;
         this.responseMemory = kernels.mark();
@@ -61,6 +67,13 @@ export class ResponseEngine extends NonlocalEngine {
             this.secondDerivatives(block, orbitals.length, rho, response.second);
             orbitals.forEach(({ no }, s) => copy(response.psi[s], this.orbitalValues(index.length, np, no, o[s], phi), 4 * no * np));
         }, { grid });
+        const changing = orbitals.reduce((sum, { no }) => sum + no, 0);
+        this.gridWork = changing * (grid ?? []).reduce((sum, block) => sum + block.n * block.index.length, 0);
+    }
+
+    // Is it worth sending that many changes to the graphics processor?
+    worthGpu(count) {
+        return this.mayUseGpu && count * this.gridWork > WORTH_GPU;
     }
 
     // The fitted integrals of this engine for the matrices of all, in several rounds to
@@ -121,20 +134,95 @@ export class ResponseEngine extends NonlocalEngine {
     // Change of the Fock matrices for count vectors X, as such vectors. For triplet, the
     // two spins of a closed shell change in opposite ways. With antisymmetric, there is a
     // second result, for density changes C1 Oᵀ − O C1ᵀ, which only exchange sees,
-    // or this is the only one, without symmetric. rough: without the functional.
-    response({ X, count, triplet = false, symmetric = true, antisymmetric = false, rough = false }) {
+    // or this is the only one, without symmetric. rough: without the functional. Returns
+    // a promise if the graphics processor does the functional, while this thread does the rest.
+    response(options) {
+        const { X, count, triplet = false, symmetric = true, rough = false } = options;
+        if (!symmetric || rough || !this.worthGpu(count)) return this.responseHere(options);
+        const C1s = scoped(() => {
+            const x = put64(X);
+            return this.changesFrom(x, count).map((C1, s) => read(C1, count * this.basis.n * this.reference[s].no));
+        });
+        return this.withGrid(C1s, count, triplet, () => this.responseHere({ ...options, rough: true }), ([sum], changes) => this.addVirtual(sum, changes, count));
+    }
+
+    // rest() without the functional, and add(result of that, changes) with what it gives, in kernel memory
+    async withGrid(C1s, count, triplet, rest, add) {
+        const doing = this.gridChangeOnGpu(C1s, count, triplet);
+        const found = rest();
+        const changes = await doing;
+        scoped(() => add(found, changes ? changes.map(put64) : this.gridChange(count, C1s.map(put64), triplet)));
+        return found;
+    }
+
+    // As gridChange, but not in kernel memory; or null if it fails
+    async gridChangeOnGpu(C1s, count, triplet) {
+        const { reference, components, responseGrid, basis } = this;
+        let mine = null;
+        try {
+            this.gpu ??= await startGpu();
+            if (!this.gpu) this.mayUseGpu = false;
+            if (!this.mayUseGpu) return null;
+            this.responseOnGpu ??= GpuResponse.make(this.gpu, this.atoms, basis, responseGrid, this.parts, components, reference.map(({ no }) => no));
+            mine = this.responseOnGpu;
+            if (!mine) return null;
+            if (!this.gpu.responseChecked) await this.checkResponse(mine, C1s, triplet);
+            this.gpu.responseChecked = true;
+            return await mine.change(C1s, count, triplet);
+        } catch {
+            this.mayUseGpu = false;                     // go on without it
+            mine?.destroy();
+            this.responseOnGpu = null;
+            return null;
+        }
+    }
+
+    // Compare the first change with the kernels, in case the browser or a driver gets something wrong
+    async checkResponse(mine, C1s, triplet) {
+        const first = C1s.map((C1, s) => C1.slice(0, this.basis.n * this.reference[s].no));
+        const right = scoped(() => this.gridChange(1, first.map(put64), triplet).map((change, s) => read(change, first[s].length)));
+        const found = await mine.change(first, 1, triplet);
+        const largest = Math.max(...right.map(its => its.reduce((m, x) => Math.max(m, Math.abs(x)), 0)));
+        if (!right.every((its, s) => its.every((x, k) => Math.abs(x - found[s][k]) <= 1e-4 * largest))) throw new Error('wrong results');
+    }
+
+    // C1 = V x for each spin, count × n × no, in kernel memory as x
+    changesFrom(x, count) {
+        const { basis: { n }, vectorSize: size } = this;
+        return this.reference.map(({ v, no, nv, start }) => {
+            const C1 = zeros64(count * n * no);
+            for (let y = 0; y < count && no; y++) kernels.gemm(n, nv, no, 1, v, nv, 1, x + 8 * (y * size + start), no, 1, C1 + 8 * y * n * no, no);
+            return C1;
+        });
+    }
+
+    // Add Vᵀ changes to vectors
+    addVirtual(vectors, changes, count) {
+        const to = put64(vectors);
+        this.projectChanges(changes, count, to);
+        vectors.set(f64(to, vectors.length));
+    }
+
+    // The same in kernel memory, and with occupied, Oᵀ changes for matrices of each spin
+    projectChanges(changes, count, virtual, occupied = null) {
+        const { basis: { n }, reference, vectorSize: size } = this;
+        reference.forEach(({ o, v, no, nv, start }, s) => {
+            for (let y = 0; y < count && no; y++) {
+                const from = changes[s] + 8 * y * n * no;
+                if (occupied) kernels.gemm(no, n, no, 1, o, 1, no, from, no, 1, occupied[s] + 8 * y * no * no, no);
+                kernels.gemm(nv, n, no, 1, v, 1, nv, from, no, 1, virtual + 8 * (y * size + start), no);
+            }
+        });
+    }
+
+    responseHere({ X, count, triplet = false, symmetric = true, antisymmetric = false, rough = false }) {
         const { n } = this.basis;
         const { exact, nq, reference, vectorSize: size } = this;
         return scoped(() => {
             const [x, single] = [put64(X), putSingle(X)];
             const results = [symmetric, antisymmetric].map(wanted => (wanted ? zeros64(X.length) : 0));
             const useGrid = this.responseGrid && symmetric && !rough;
-            const C1s = reference.map(({ v, no, nv, start, blocks }) => {
-                if (!useGrid && (!exact || blocks)) return 0;
-                const C1 = zeros64(count * n * no);
-                for (let y = 0; y < count && no; y++) kernels.gemm(n, nv, no, 1, v, nv, 1, x + 8 * (y * size + start), no, 1, C1 + 8 * y * n * no, no);
-                return C1;
-            });
+            const C1s = useGrid || (exact && reference.some(({ no, blocks }) => no && !blocks)) ? this.changesFrom(x, count) : [];
             if (symmetric && !triplet) {
                 const spins = reference.map(({ no, nv, start, Bai }) => ({ pairs: no * nv, B: Bai, x: single + 4 * start, outs: [{ pairs: no * nv, B: Bai, to: results[0] + 8 * start }] }));
                 this.coulombResponse(count, size, spins);
@@ -152,10 +240,7 @@ export class ResponseEngine extends NonlocalEngine {
                     }
                 }
             });
-            if (useGrid) this.gridChange(count, C1s, triplet).forEach((change, s) => {
-                const { v, no, nv, start } = reference[s];
-                for (let y = 0; y < count && no; y++) kernels.gemm(nv, n, no, 1, v, 1, nv, change + 8 * y * n * no, no, 1, results[0] + 8 * (y * size + start), no);
-            });
+            if (useGrid) this.projectChanges(this.gridChange(count, C1s, triplet), count, results[0]);
             return results.filter(Boolean).map(result => read(result, X.length));
         });
     }
@@ -163,32 +248,47 @@ export class ResponseEngine extends NonlocalEngine {
     // The same for changes C1 = O s of the occupied orbitals among each other, with count
     // symmetric matrices s for each spin. Returns { virtual: vectors, occupied: matrices as
     // Ss, between two occupied orbitals }. antisymmetric: for such matrices instead, which
-    // only exchange sees.
-    responseWithin({ Ss, count, antisymmetric = false }) {
+    // only exchange sees. This may also return a promise.
+    responseWithin(options) {
+        const { Ss, count, antisymmetric = false } = options;
+        if (antisymmetric || !this.worthGpu(count)) return this.responseWithinHere(options);
+        const C1s = scoped(() => this.changesWithin(Ss.map(put64), count).map((C1, s) => read(C1, count * this.basis.n * this.reference[s].no)));
+        return this.withGrid(C1s, count, false, () => this.responseWithinHere({ ...options, rough: true }), ({ virtual, occupied }, changes) => {
+            const to = [virtual, ...occupied].map(put64);
+            this.projectChanges(changes, count, to[0], to.slice(1));
+            [virtual, ...occupied].forEach((M, k) => M.set(f64(to[k], M.length)));
+        });
+    }
+
+    // C1 = O s for each spin, in kernel memory as s
+    changesWithin(ss, count) {
         const { n } = this.basis;
+        return this.reference.map(({ o, no }, s) => {
+            const C1 = zeros64(count * n * no);
+            for (let y = 0; y < count && no; y++) kernels.gemm(n, no, no, 1, o, no, 1, ss[s] + 8 * y * no * no, no, 1, C1 + 8 * y * n * no, no);
+            return C1;
+        });
+    }
+
+    responseWithinHere({ Ss, count, antisymmetric = false, rough = false }) {
         const { exact, nq, reference, vectorSize: size } = this;
         return scoped(() => {
             const virtual = zeros64(count * size);
-            const spins = reference.map(({ o, no, nv, start, Bij, Bai }, s) => {
-                const [S, occupied, C1] = [put64(Ss[s]), zeros64(count * no * no), zeros64(count * n * no)];
+            const ss = Ss.map(put64);
+            const spins = reference.map(({ no, nv, start, Bij, Bai }, s) => {
+                const occupied = zeros64(count * no * no);
                 for (let y = 0; y < count && no; y++) {
                     const at = 8 * y * no * no;
-                    kernels.gemm(n, no, no, 1, o, no, 1, S + at, no, 1, C1 + 8 * y * n * no, no);
-                    if (exact) kernels.exchangeWithin(no, nv, nq, this.weights, S + at, Bij, Bai, occupied + at, virtual + 8 * (y * size + start));
+                    if (exact) kernels.exchangeWithin(no, nv, nq, this.weights, ss[s] + at, Bij, Bai, occupied + at, virtual + 8 * (y * size + start));
                 }
-                return { occupied, C1, pairs: no * no, B: Bij, x: putSingle(Ss[s]), outs: [
+                return { occupied, pairs: no * no, B: Bij, x: putSingle(Ss[s]), outs: [
                     { pairs: no * no, B: Bij, to: occupied, ld: no * no }, { pairs: nv * no, B: Bai, to: virtual + 8 * start },
                 ] };
             });
             if (!antisymmetric) this.coulombResponse(count, size, spins.map(spin => ({ ...spin, ld: spin.pairs })));
-            if (!antisymmetric) this.gridChange(count, spins.map(({ C1 }) => C1)).forEach((change, s) => {
-                const { o, v, no, nv, start } = reference[s];
-                for (let y = 0; y < count && no; y++) {
-                    const from = change + 8 * y * n * no;
-                    kernels.gemm(no, n, no, 1, o, 1, no, from, no, 1, spins[s].occupied + 8 * y * no * no, no);
-                    kernels.gemm(nv, n, no, 1, v, 1, nv, from, no, 1, virtual + 8 * (y * size + start), no);
-                }
-            });
+            if (this.responseGrid && !antisymmetric && !rough) {
+                this.projectChanges(this.gridChange(count, this.changesWithin(ss, count)), count, virtual, spins.map(({ occupied }) => occupied));
+            }
             return { virtual: read(virtual, count * size), occupied: spins.map(({ occupied, pairs }) => read(occupied, count * pairs)) };
         });
     }
@@ -266,7 +366,6 @@ export class ResponseEngine extends NonlocalEngine {
     gridChange(count, C1s, triplet = false) {
         const { n } = this.basis;
         const { reference, components } = this;
-        if (!this.responseGrid) return [];
         const out = reference.map(({ no }) => zeros64(count * n * no));
         const spins = reference.length;
         const [nos, from, to] = [reference.map(({ no }) => no), C1s, out].map(put32);

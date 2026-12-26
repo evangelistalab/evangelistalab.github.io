@@ -389,5 +389,11 @@ export function createViewer(container) {
         }
     });
 
-    return { setMolecule, vibrate, setSwing, travel, setTravel, highlight, setLabels, setFields, clearFields, setIsovalue, getBox: () => box };
+    // A picture of what is there now, on a transparent background
+    function takePicture() {
+        render();
+        return new Promise(resolve => { canvas.toBlob(resolve); });
+    }
+
+    return { takePicture, setMolecule, vibrate, setSwing, travel, setTravel, highlight, setLabels, setFields, clearFields, setIsovalue, getBox: () => box };
 }

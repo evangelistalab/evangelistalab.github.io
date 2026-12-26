@@ -8,18 +8,22 @@ import { alloc64, f64, kernels, put64, read, scoped, zeros64 } from './native.js
 const STEP = 8;                         // points along each side of a block
 
 // What to plot, for the last calculation: calc from the result of runSCF, natural from
-// excitedStates. what is one of
-//   { orbital, spin }, { density: 'total', 'spin' or 'potential' }, where the last is the
+// excitedStates, and localized, Cs from bonding. what is one of
+//   { orbital, spin }, { local, spin } for one of the bond orbitals, { density: 'total', 'spin' or 'potential' }, where the last is the
 //     total one, to color by the potential,
 //   { state, pair }: the hole and the electron of a pair of natural orbitals, or
 //   { state, change: true }: the change of the density with the excitation.
 // Returns one field, or two, each { orbital: c } for Σ c_μ χ_μ, or a list of densities
 // { weight, O, no } for Σ weight Σ_k |ψ_k|².
-export function fieldsOf(what, { calc, natural }) {
+export function fieldsOf(what, { calc, natural, localized }) {
     const { basis: { n }, orbitals, Os } = calc;
     if (what.orbital !== undefined) {
         const { C, m } = orbitals[what.spin];
         return [{ orbital: columns(C, n, m, what.orbital, what.orbital + 1) }];
+    }
+    if (what.local !== undefined) {
+        const { no } = Os[what.spin];
+        return [{ orbital: columns(localized[what.spin], n, no, what.local, what.local + 1) }];
     }
     if (what.density) {
         const weights = Os.length === 1 ? [2] : what.density === 'spin' ? [1, -1] : [1, 1];

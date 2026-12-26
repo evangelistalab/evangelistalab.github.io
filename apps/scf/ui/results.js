@@ -3,12 +3,14 @@
 
 import { $, all, center, duration, el, fixed, percent, pickList, plural, scientific, seconds, signed, superscript, wavenumber } from './dom.js';
 import { drawConvergence, drawDerivative, drawElectronic, drawPath, drawResonances, drawVibrations } from './charts.js';
-import { electronvolts, formulaOf, keyOf, nanometers, orbitalName, stateName, transitionNames } from './names.js';
+import { bondName, electronvolts, formulaOf, hybridName, keyOf, nanometers, orbitalName, stateName, transitionNames } from './names.js';
 import { describePoint } from './point.js';
+import { canCouple } from '../core/couplings.js';
 import { METHODS } from '../core/functionals.js';
 import { ISOTOPES } from '../core/isotopes.js';
 import { REFERENCES } from '../core/references.js';
 import { averaged, chemicalShift, hyperfineLines, rotors, signals } from '../core/spectra.js';
+import { averagedCouplings, isDecoupled, splitLines, splits } from '../core/spins.js';
 import { findAngles, findBonds, findDihedrals, findMolecules, isChiral, massOf, momentsOfInertia, rotationalConstants, symmetryNumber } from '../core/structure.js';
 import { EV, G_ELECTRON, KJ, ROTATORY } from '../core/units.js';
 import { between, norm } from '../core/vectors.js';
@@ -21,7 +23,7 @@ const FINGERPRINT = [600, 1800]; // cm⁻¹, where most vibrations are of many a
 // Names of the parts of a calculation, for their times
 const PARTS = {
     guess: 'starting guess', integrals: 'integrals', grid: 'grid', jk: 'Coulomb and exchange', xc: 'exchange–correlation', nonlocal: 'nonlocal correlation', solvent: 'solvent',
-    algebra: 'linear algebra', stability: 'test of the solution', gradient: 'forces', hessian: 'second derivatives', excited: 'excited states', properties: 'properties', magnetic: 'magnetic properties',
+    algebra: 'linear algebra', stability: 'test of the solution', gradient: 'forces', hessian: 'second derivatives', excited: 'excited states', properties: 'properties', magnetic: 'magnetic properties', couplings: 'spin–spin couplings',
     raman: 'Raman scattering', interaction: 'interaction energy', path: 'reaction path',
 };
 
@@ -30,10 +32,10 @@ const GROUPS = {
     energy: { name: 'Energy', tabs: ['energy', 'convergence'], tasks: ['energy'] },
     structure: { name: 'Structure', tabs: ['structure'], tasks: ['optimize'] },
     vibrations: { name: 'Vibrations', tabs: ['vibrations', 'thermo'], tasks: ['vibrations', 'raman'] },
-    orbitals: { name: 'Orbitals', tabs: ['electronic'], tasks: [] },
+    orbitals: { name: 'Orbitals', tabs: ['electronic', 'bonding'], tasks: [] },
     charges: { name: 'Charges', tabs: ['atoms', 'nuclei'], tasks: [] },
     excited: { name: 'Excited states', tabs: ['excited'], tasks: ['excited'] },
-    magnetic: { name: 'NMR', tabs: ['magnetic'], tasks: ['magnetic'] },
+    magnetic: { name: 'NMR', tabs: ['magnetic'], tasks: ['magnetic', 'couplings'] },
     path: { name: 'Reaction', tabs: ['path'], tasks: ['transition', 'path'] },
     interaction: { name: 'Interaction', tabs: ['interaction'], tasks: ['interaction'] },
 };
@@ -109,6 +111,7 @@ export function createResults({ show, getPoint, highlight }) {
             energy: has.energy && result.converged && !result.stability?.own.downhill,
             optimize: current && !['slope', 'unknown'].includes(describePoint(result, input).kind),
             magnetic: current && Boolean(result.magnetic?.shieldings || result.magnetic?.g),       // more than what comes with the energy
+            couplings: !current || !canSplit() || Boolean(result.magnetic?.couplings?.list),
             transition: top, path: current && Boolean(result.path?.points),
         };
         busy = Boolean(running);
@@ -123,6 +126,9 @@ export function createResults({ show, getPoint, highlight }) {
             button.hidden = busy || !button.dataset.for.split(' ').includes(group) || Boolean(done[task]);
         }
     }
+
+    // Are there shieldings, so that couplings are next, and at least two nuclei for them?
+    const canSplit = () => Boolean(result.magnetic?.shieldings) && atoms.filter((a, i) => result.magnetic.shieldings[i] && canCouple(a)).length > 1;
 
     // ------------------------------------------------------------ tables
 
@@ -185,12 +191,13 @@ export function createResults({ show, getPoint, highlight }) {
     }
 
     function showAtoms() {
+        const { bonding } = result;
         const { charges, spin, bonds } = result.properties;
         const { mulliken, lowdin, hirshfeld, potential } = charges;
-        fillTable('charges', atoms.map((_, i) => [atomName(i), [...[mulliken, lowdin, hirshfeld].map(q => signed(q[i], 3)), potential ? signed(potential[i], 2) : '–'], { atoms: [i] }]));
+        fillTable('charges', atoms.map((_, i) => [atomName(i), [...[mulliken, lowdin, hirshfeld].map(q => signed(q[i], 3)), potential ? signed(potential[i], 2) : '–', bonding ? signed(bonding.charges[i], 3) : '–'], { atoms: [i] }]));
         fillTable('orders', bonds.map(([i, j, ...orders]) => [names([i, j]), orders.map(x => fixed(x, 2)), { atoms: [i, j] }]), 'None');
         $('spins-panel').hidden = !spin;
-        if (spin) fillTable('spin-populations', atoms.map((_, i) => [atomName(i), [spin.mulliken, spin.hirshfeld].map(x => signed(x[i], 3)), { atoms: [i] }]));
+        if (spin) fillTable('spin-populations', atoms.map((_, i) => [atomName(i), [spin.mulliken, spin.hirshfeld, ...(bonding ? [bonding.spins] : [])].map(x => signed(x[i], 3)), { atoms: [i] }]));
     }
 
     function showNuclei() {
@@ -240,8 +247,31 @@ export function createResults({ show, getPoint, highlight }) {
         if (s2 !== null) fillTable('spin-state', [['⟨S²⟩', fixed(s2, 4)], ['⟨S²⟩ of a pure spin state', fixed(sz * (sz + 1), 4)]]);
     }
 
+    // Bonds first, then lone pairs and cores, and the highest energies first in each
+    function showBonding() {
+        const { bonding, restricted } = result;
+        $('no-bonding').hidden = Boolean(bonding);
+        $('bonding-lists').hidden = !bonding;
+        if (!bonding) return;
+        const order = ['bond', 'lone', 'core'];
+        const pick = key => {
+            const [, spin, local] = key.split('-').map(Number);
+            if (result) show({ local, spin });
+        };
+        $('bonding-lists').replaceChildren(...bonding.orbitals.map((list, spin) => {
+            const rows = list.map((o, k) => ({ ...o, k })).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.energy - a.energy).map(o => {
+                const parts = o.atoms.map(part => `${atomName(part.atom)}\u00a0${percent(part.share)}\u00a0${hybridName(part)}`);
+                return { key: keyOf({ local: o.k, spin }), className: 'qc-row qc-local', title: parts.join('\n'), cells: [bondName(o, atoms), fixed(o.energy, 3), parts.join(', ')] };
+            });
+            return el('div', {}, ...(restricted ? [] : [el('h3', {}, spin === 0 ? 'α (↑) electrons' : 'β (↓) electrons')]),
+                el('div', { className: 'qc-row qc-local qc-head', ariaHidden: 'true' }, el('span', {}, 'Orbital'), el('span', {}, 'Energy (Eh)'), el('span', {}, 'Made of')),
+                ...pickList(rows, pick));
+        }));
+    }
+
     // ------------------------------------------------------------ magnetic properties
 
+    let zoomed = null;          // the atoms of a signal of the NMR spectrum, to show only that
     let element = null;         // whose NMR spectrum is on the page
     let lines = [];             // of the EPR spectrum
 
@@ -269,12 +299,13 @@ export function createResults({ show, getPoint, highlight }) {
         const known = [...new Set(atoms.filter((_, i) => shifts[i] !== null).map(a => a.symbol))].sort((a, b) => ['C', 'H'].indexOf(b) - ['C', 'H'].indexOf(a));
         if (!known.includes(element)) [element = null] = known;
         const averages = averaged(shifts, rotors(atoms, bonds));
+        showCouplings(bonds);
         const drawElement = () => {
             $('elements').replaceChildren(...known.map(symbol => {
                 const button = el('button', { type: 'button', className: 'qc-chip' }, `${superscript(ISOTOPES[symbol][0])}${symbol}`);
                 button.setAttribute('aria-pressed', symbol === element);
                 button.addEventListener('click', () => {
-                    element = symbol;
+                    [element, zoomed] = [symbol, null];
                     drawElement();
                     $('elements').querySelector('[aria-pressed="true"]').focus();
                 });
@@ -283,13 +314,83 @@ export function createResults({ show, getPoint, highlight }) {
             $('nmr-panel').hidden = !element;
             if (!element) return;
             const mine = atoms.map((_, i) => i).filter(i => atoms[i].symbol === element);
-            const lines = signals(averages, mine, element === 'H' ? 0.03 : 0.3).map(({ value, atoms: some }) => ({ value, atoms: some, title: `${some.map(atomName).join(', ')}: ${fixed(value, 2)} ppm` }));
-            drawResonances($('resonances'), lines, { usual: { H: [0, 10], C: [0, 200] }[element], highlight });
+            const lines = signals(averages, mine, element === 'H' ? 0.03 : 0.3).map(({ value, atoms: some }) => ({ value, atoms: some, name: some.map(atomName).join(', '), title: `${some.map(atomName).join(', ')}: ${fixed(value, 2)} ppm` }));
+            const matrix = couplingMatrix(rotors(atoms, bonds));
+            const megahertz = Number($('spectrometer').value);
+            for (const id of ['spectrometer-label', 'zoom-note']) $(id).hidden = !matrix;
+            const hertz = Math.abs(ISOTOPES.H[1] / ISOTOPES[element][1]) / megahertz;         // in ppm
+            const one = matrix && lines.find(l => zoomed?.join() === l.atoms.join());
+            const reach = one && Math.max(12, ...one.atoms.map(i => 6 + 0.7 * atoms.reduce((sum, a, j) => sum + (one.atoms.includes(j) || !splits(a) || (a.symbol === 'H' && isDecoupled(element)) ? 0 : Math.abs(matrix[i][j])), 0)));
+            drawResonances($('resonances'), lines, matrix ? splitLines(atoms, lines, matrix, megahertz) : lines.map(l => ({ value: l.value, weight: l.atoms.length })), {
+                usual: { H: [0, 10], C: [0, 200] }[element], highlight, zoom: one ? { range: [-1, 1].map(s => one.value + s * reach * hertz), width: 0.8 * hertz } : null,
+                pick: signal => {
+                    if (!matrix) return;
+                    zoomed = signal.atoms;
+                    drawElement();
+                },
+            });
+            $('whole').hidden = !one;
+            $('zoom-note').textContent = one ? describeSignal(one, matrix) : 'Click a signal to see how it is split.';
             const { name, note = '' } = REFERENCES[element];
-            $('nmr-note').textContent = `Relative to ${name}, calculated with the same method and basis set.${note} In vacuum, and without the splitting by couplings between nuclei.`
+            $('nmr-note').textContent = `Relative to ${name}, calculated with the same method and basis set.${note} In vacuum${matrix ? '' : ', and without the splitting by couplings between nuclei'}.`
+                + (matrix && isDecoupled(element) ? ' As in most spectra, hydrogen is decoupled, so it does not split the lines.' : '')
                 + (rotors(atoms, bonds).length && element === 'H' ? ' Hydrogens that turn quickly, as in methyl groups, are averaged.' : '');
         };
+        redrawNMR = drawElement;
         drawElement();
+    }
+
+    let redrawNMR = () => {};
+    $('spectrometer').addEventListener('change', () => result?.magnetic?.shieldings && redrawNMR());
+    $('whole').addEventListener('click', () => {
+        zoomed = null;
+        if (result?.magnetic?.shieldings) redrawNMR();
+    });
+
+    // J between all atoms, with those of groups that turn averaged; null if not calculated
+    function couplingMatrix(groups) {
+        const list = result.magnetic.couplings?.list;
+        if (!list) return null;
+        const J = atoms.map(() => atoms.map(() => 0));
+        for (const { atoms: [i, j], J: value } of list) J[i][j] = J[j][i] = value;
+        return averagedCouplings(J, groups);
+    }
+
+    // What splits a signal, in words
+    function describeSignal({ value, atoms: mine, title }, J) {
+        const [first] = mine;
+        const partners = atoms.flatMap((a, j) => (!mine.includes(j) && Math.abs(J[first][j]) >= 0.5 && splits(a) && !(a.symbol === 'H' && isDecoupled(element))
+            ? [{ j, size: Math.abs(J[first][j]) }] : [])).sort((a, b) => b.size - a.size);
+        const groups = [];
+        for (const { j, size } of partners) {
+            const same = groups.find(g => Math.abs(g.size - size) < 0.1);
+            if (same) same.atoms.push(j);
+            else groups.push({ size, atoms: [j] });
+        }
+        return `${title}, ${plural(mine.length, 'nucleus', 'nuclei')}. ${groups.length ? `Split by ${groups.map(g => `${g.atoms.map(atomName).join(', ')} (${fixed(g.size, 1)} Hz)`).join(', ')}.` : 'Not split.'}`;
+    }
+
+    // Pairs of nuclei, from those with the fewest bonds in between
+    function showCouplings(bonds) {
+        const { couplings } = result.magnetic;
+        $('couplings-panel').hidden = !couplings?.list;
+        $('couplings-error').textContent = couplings?.error ?? '';
+        if (!couplings?.list) return;
+        const next = atoms.map((_, i) => bonds.filter(b => b[0] === i || b[1] === i).map(b => (b[0] === i ? b[1] : b[0])));
+        const distance = (from, to) => {
+            let front = [from];
+            const seen = new Set(front);
+            for (let d = 0; front.length; d++) {
+                if (front.includes(to)) return d;
+                front = [...new Set(front.flatMap(i => next[i]))].filter(i => !seen.has(i));
+                for (const i of front) seen.add(i);
+            }
+            return Infinity;
+        };
+        const rows = couplings.list.map(c => ({ ...c, far: distance(...c.atoms) })).filter(c => Math.abs(c.J) >= 0.05).sort((a, b) => a.far - b.far || Math.abs(b.J) - Math.abs(a.J));
+        const isotope = i => `${superscript(ISOTOPES[atoms[i].symbol][0])}${atomName(i)}`;
+        fillTable('couplings', rows.map(({ atoms: [i, j], J, parts, far }) => [`${Number.isFinite(far) ? superscript(far) : ''}J ${isotope(i)}–${isotope(j)}`,
+            [J, parts.fc, parts.sd, parts.pso, parts.dso].map(x => fixed(x, 1)), { atoms: [i, j] }]), 'None above 0.05 Hz');
     }
 
     function showHyperfine(bonds) {
@@ -678,6 +779,8 @@ export function createResults({ show, getPoint, highlight }) {
             showStructure(bonds);
             showAtoms();
             showElectronic();
+            showBonding();
+            zoomed = null;
             showNuclei();
             showMagnetic(bonds);
             if (result.excited?.states) showExcited();
@@ -695,6 +798,7 @@ export function createResults({ show, getPoint, highlight }) {
         clear() {
             result = null;
             $('levels').replaceChildren();
+            $('bonding-lists').replaceChildren();
         },
 
         drawProfile,

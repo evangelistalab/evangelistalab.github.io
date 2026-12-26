@@ -6,6 +6,7 @@ import { formatGeometry, parseGeometry, sameGeometry } from './geometry.js';
 import { createMenu } from './menu.js';
 import { formulaOf, levelOf } from './names.js';
 import { describePoint, largestForce, showPoint } from './point.js';
+import { createDownloads } from './download.js';
 import { createResults } from './results.js';
 import { createView } from './view.js';
 import { countFunctions, loadSet, missingFrom } from '../core/basis.js';
@@ -31,6 +32,7 @@ const TASKS = {
     excited: { excited: true, warning: 'Excitation energies change with the geometry, so these may not be the ones of the molecule at equilibrium.' },
     interaction: { interaction: true },
     magnetic: { magnetic: true, warning: 'Magnetic fields at the nuclei are sensitive to bond lengths, so these may not be the values of the molecule at equilibrium.' },
+    couplings: { magnetic: true, couplings: true, warning: 'Couplings change with bond lengths and angles, so these may not be the values of the molecule at equilibrium.' },
     raman: { vibrations: true, raman: true, warning: 'Frequencies and Raman intensities are only meaningful at a stationary point.' },
     vibrations: { vibrations: true, warning: 'Frequencies and thermochemistry are only meaningful at a stationary point.' },
 };
@@ -61,6 +63,21 @@ const basisMenu = createMenu($('basis'), $('basis-button'), $('bases'), BASES,
 const sets = {};                // basis sets that the page knows
 const view = createView(message => worker.postMessage({ type: 'field', ...message }), what => results.setMode(what?.mode));
 const results = createResults({ show: what => view.show(what), getPoint: () => view.getPoint(), highlight: atoms => view.highlight(atoms) });
+
+// Files for other programs, of the last result if it belongs to the input
+let moldenReady = null;         // { resolve, reject } for the one that the worker makes
+createDownloads({
+    getState() {
+        const current = isCurrent();
+        const now = readInput({ excited: true });
+        return { input: { ...now, excited: null }, excited: now.excited, result: current ? result : null, formula: formulaOf(now.atoms) };
+    },
+    view,
+    ask: what => new Promise((resolve, reject) => {
+        moldenReady = { resolve, reject };
+        worker.postMessage({ type: 'molden', what });
+    }),
+});
 
 // ---------------------------------------------------------------- input
 
@@ -94,7 +111,7 @@ function readInput(options = {}) {
         method, basis: $('basis').value, dispersion: $('dispersion').value === 'd3', solvent: $('solvent').value || null, grid: $('grid').value, guess: $('guess').value,
         gpu: $('gpu').value === 'use',
         optimize: Boolean(options.optimize), transition: Boolean(options.transition), along: options.along ?? null, path: Boolean(options.path),
-        vibrations: Boolean(options.vibrations), raman: Boolean(options.raman), magnetic: Boolean(options.magnetic),
+        vibrations: Boolean(options.vibrations), raman: Boolean(options.raman), magnetic: Boolean(options.magnetic), couplings: Boolean(options.couplings),
         excited: options.excited ? { count, spins: $('spins').value, tamm: $('theory').value === 'tamm', edge: $('edge').value || null } : null,
         interaction: options.interaction ? { chosen } : null,
     };
@@ -232,9 +249,11 @@ function start(name, { resetView = false, open = null, optimize = false, along =
 }
 
 function receive({ type, id, value, ...data }) {
+    if (type === 'molden') return moldenReady?.resolve(data.text);
     if (type === 'field') return view.receive({ id, ...data });
     if (type === 'memory') return showMemory(value);
     if (type === 'usage') return showUsage(value);
+    if (type === 'error' && data.during === 'molden') return moldenReady?.reject(new Error(data.message));
     if (type === 'error' && data.during === 'field') {
         setStatus(data.message, true);
         return view.receive({ id, fields: [] });
@@ -318,14 +337,14 @@ function summarize(moved) {
     if (!converged) return [`Not converged after ${iterations.length} iterations. The numbers below are not reliable.`, true];
     if (moved && !optimization.converged) return [`The forces do not vanish yet after ${steps.length} steps. Optimize again to go on from here.`, true];
     const error = (input.vibrations && vibrations.error) || (input.raman && vibrations.raman?.error) || (input.excited && excited.error)
-        || (input.magnetic && magnetic.error) || (input.interaction && interaction.error) || (input.path && path.error);
+        || (input.magnetic && (magnetic.error || magnetic.couplings?.error)) || (input.interaction && interaction.error) || (input.path && path.error);
     if (error) return [error, true];
     const done = [
         ...(moved ? [`${input.transition ? 'found the transition state' : 'optimized the geometry'} in ${plural(steps.length, 'step')}`] : []),
         ...(input.path ? [`followed the path to both sides in ${plural(path.points.length - 1, 'point')}`] : []),
         ...(input.vibrations && !input.transition ? [`computed ${plural(vibrations.modes.length, 'vibration')}${input.raman ? ' and their Raman intensities' : ''}`] : []),
         ...(input.excited ? [`found ${plural(excited.states.length, 'excited state')}`] : []),
-        ...(input.magnetic ? [magnetic.g ? 'computed the g-tensor' : 'computed the magnetic shieldings'] : []),
+        ...(input.magnetic ? [input.couplings ? 'computed the spin–spin couplings' : magnetic.g ? 'computed the g-tensor' : 'computed the magnetic shieldings'] : []),
         ...(input.interaction ? ['computed the interaction energy'] : []),
     ];
     const text = done.join(' and ') || (input.optimize ? 'the forces vanish already'
@@ -378,7 +397,7 @@ function load(example) {
 function restart() {
     updateControls();
     if (isRunning()) start(task, { open: opens, optimize: input.optimize });
-    else start(['excited', 'magnetic', 'interaction'].includes(task) ? task : 'energy');
+    else start(['excited', 'magnetic', 'couplings', 'interaction'].includes(task) ? task : 'energy');
 }
 
 // Show the controls that matter for the method
@@ -465,8 +484,8 @@ function showCounts() {
 
 // The build of the kernels depends on the browser
 const BUILDS = {
-    'kernels-fma': ['WASM: relaxed SIMD', 'The calculations run as WebAssembly. This browser has relaxed SIMD, so they use the faster build, with fused multiply-add where the processor has it.'],
-    kernels: ['WASM: SIMD', 'The calculations run as WebAssembly. This browser does not have relaxed SIMD, so they use the build without fused multiply-add, which is slower but as accurate.'],
+    'kernels-fma': ['WASM relaxed SIMD', 'The calculations run as WebAssembly. This browser has relaxed SIMD, so they use the faster build, with fused multiply-add where the processor has it.'],
+    kernels: ['WASM SIMD', 'The calculations run as WebAssembly. This browser does not have relaxed SIMD, so they use the build without fused multiply-add, which is slower but as accurate.'],
     null: ['No WASM SIMD', 'The calculations need WebAssembly with SIMD, which this browser does not have.'],
 };
 [$('build').textContent, $('build').title] = BUILDS[buildOfKernels()];
@@ -477,14 +496,20 @@ if (!navigator.gpu) $('gpu').value = 'no';
 
 // Memory that the workers hold, in bytes
 function showMemory({ memory = 0, gpuMemory = 0 } = {}) {
-    const inMB = bytes => `${Math.round(bytes / 1e6).toLocaleString('en-US')} MB`;
-    $('memory').textContent = `Memory: ${inMB(memory)}${gpuMemory ? ` + ${inMB(gpuMemory)} GPU` : ''}`;
+    for (const [name, bytes] of [['cpu', memory], ['gpu', gpuMemory]]) {
+        $(`load-${name}`).querySelector('.qc-held').textContent = `${Math.round(bytes / 1e6).toLocaleString('en-US')} MB`;
+    }
 }
 
-// The parts of the processors at work, now or, when done, on average over the calculation
+// The parts of the processors at work, now or, when done, on average over the calculation; null
+// if that is not known
 function showUsage(value) {
-    const percent = x => (x === null ? '–' : `${Math.round(100 * x)}%`);
-    $('usage').textContent = value ? `${value.done ? 'Average: ' : ''}CPU ${percent(value.cpu)}, GPU ${percent(value.gpu)}` : '';
+    for (const name of ['cpu', 'gpu']) {
+        const busy = value?.[name] ?? null;
+        const row = $(`load-${name}`);
+        row.style.setProperty('--busy', busy ?? 0);
+        row.querySelector('.qc-busy').textContent = busy === null ? '–' : `${Math.round(100 * busy)}%`;
+    }
 }
 
 const isFirst = example => FIRST.includes(example.formula);

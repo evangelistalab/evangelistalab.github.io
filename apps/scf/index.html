@@ -117,11 +117,35 @@
 
             <section id="qc-tasks" class="qc-panel qc-tasks" aria-label="Results and progress">
                 <div id="qc-groups" class="qc-groups" role="group" aria-label="Results"></div>
+                <div class="qc-actions">
+                    <button type="button" class="qc-task" data-task="energy" data-for="energy orbitals charges" title="Energy, orbitals and forces at this geometry">Calculate energy</button>
+                    <button type="button" class="qc-task" data-task="optimize" data-for="structure" title="Follow the forces to where they vanish">Optimize geometry</button>
+                    <button type="button" class="qc-task" data-task="vibrations" data-for="vibrations" title="Normal modes, infrared spectrum and thermochemistry at this geometry">Calculate vibrations</button>
+                    <button type="button" class="qc-task" data-task="excited" data-for="excited" title="Absorption of light or X-rays at this geometry">Calculate excited states</button>
+                    <button type="button" class="qc-task" data-task="magnetic" data-for="magnetic"></button>
+                    <button type="button" class="qc-task" data-task="couplings" data-for="magnetic" title="Spin–spin couplings between the nuclei, which split the lines of the spectrum">Calculate couplings</button>
+                    <button type="button" class="qc-task" data-task="transition" data-for="path" title="Find the top of the barrier close to this geometry">Find transition state</button>
+                    <button type="button" class="qc-task" data-task="path" data-for="path" id="qc-follow" title="Find the transition state, and go down from it on both sides">Follow reaction path</button>
+                    <button type="button" class="qc-task" data-task="interaction" data-for="interaction" title="How strongly the molecules at this geometry attract each other">Calculate interaction energy</button>
+                </div>
                 <p id="qc-status" class="qc-small" role="status"></p>
                 <button type="button" id="qc-stop" class="qc-chip">Stop</button>
-                <p id="qc-build" class="qc-memory"></p>
-                <p id="qc-usage" class="qc-memory qc-used" title="How busy this calculation keeps all cores of the processor (CPU), and the graphics processor (GPU). Browsers do not tell what other programs use."></p>
-                <p id="qc-memory" class="qc-memory qc-held" title="What the calculations hold, and keep for the next one. The browser needs more for the page, and for what it has not cleaned up yet."></p>
+                <div class="qc-load">
+                    <table aria-label="Use of the computer">
+                        <tr id="qc-load-cpu">
+                            <th scope="row">CPU</th>
+                            <td title="How busy this calculation keeps all cores of the processor, now or on average when it is done. Browsers do not tell what other programs use."><i class="qc-bar"></i><span class="qc-busy"></span></td>
+                            <td class="qc-held" title="What the calculations hold in memory, and keep for the next one. The browser needs more for the page, and for what it has not cleaned up yet."></td>
+                        </tr>
+                        <tr id="qc-load-gpu">
+                            <th scope="row">GPU</th>
+                            <td title="How busy this calculation keeps the graphics processor, now or on average when it is done. Browsers do not tell what other programs use."><i class="qc-bar"></i><span class="qc-busy"></span></td>
+                            <td class="qc-held" title="What the calculations hold for the graphics processor"></td>
+                        </tr>
+                    </table>
+                    <p id="qc-build"></p>
+                </div>
+                <button type="button" class="qc-chip" id="qc-save" title="Files for other programs: input for Psi4 and PySCF, orbitals, fields, spectra and pictures">Export…</button>
                 <progress id="qc-progress" class="qc-progress" max="1" aria-label="Calculation progress"></progress>
             </section>
 
@@ -168,6 +192,7 @@
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-structure" data-tab="structure" aria-controls="qc-pane-structure">Structure</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-atoms" data-tab="atoms" aria-controls="qc-pane-atoms">Atoms &amp; bonds</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-electronic" data-tab="electronic" aria-controls="qc-pane-electronic">Electronic</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-bonding" data-tab="bonding" aria-controls="qc-pane-bonding">Bonds</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-nuclei" data-tab="nuclei" aria-controls="qc-pane-nuclei">Nuclei</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-magnetic" data-tab="magnetic" aria-controls="qc-pane-magnetic">NMR</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-excited" data-tab="excited" aria-controls="qc-pane-excited">Excited states</button>
@@ -176,16 +201,6 @@
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-interaction" data-tab="interaction" aria-controls="qc-pane-interaction">Interaction</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-path" data-tab="path" aria-controls="qc-pane-path">Reaction</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-convergence" data-tab="convergence" aria-controls="qc-pane-convergence">Convergence</button>
-                </div>
-                <div class="qc-actions">
-                    <button type="button" class="qc-task" data-task="energy" data-for="energy orbitals charges" title="Energy, orbitals and forces at this geometry">Calculate energy</button>
-                    <button type="button" class="qc-task" data-task="optimize" data-for="structure" title="Follow the forces to where they vanish">Optimize geometry</button>
-                    <button type="button" class="qc-task" data-task="vibrations" data-for="vibrations" title="Normal modes, infrared spectrum and thermochemistry at this geometry">Calculate vibrations</button>
-                    <button type="button" class="qc-task" data-task="excited" data-for="excited" title="Absorption of light or X-rays at this geometry">Calculate excited states</button>
-                    <button type="button" class="qc-task" data-task="magnetic" data-for="magnetic"></button>
-                    <button type="button" class="qc-task" data-task="transition" data-for="path" title="Find the top of the barrier close to this geometry">Find transition state</button>
-                    <button type="button" class="qc-task" data-task="path" data-for="path" id="qc-follow" title="Find the transition state, and go down from it on both sides">Follow reaction path</button>
-                    <button type="button" class="qc-task" data-task="interaction" data-for="interaction" title="How strongly the molecules at this geometry attract each other">Calculate interaction energy</button>
                 </div>
                 </div>
                 <div role="tabpanel" id="qc-pane-energy" aria-labelledby="qc-tab-energy" class="qc-pane" hidden>
@@ -210,10 +225,10 @@
                 <div role="tabpanel" id="qc-pane-atoms" aria-labelledby="qc-tab-atoms" class="qc-pane" hidden>
                     <div class="qc-columns">
                         <div class="qc-broad"><h3>Charges</h3><table class="qc-table">
-                                <thead><tr><th scope="col">Atom</th><th scope="col">Mulliken</th><th scope="col">Löwdin</th><th scope="col">Hirshfeld</th><th scope="col">ESP</th></tr></thead>
+                                <thead><tr><th scope="col">Atom</th><th scope="col">Mulliken</th><th scope="col">Löwdin</th><th scope="col">Hirshfeld</th><th scope="col">ESP</th><th scope="col" title="From intrinsic atomic orbitals">IAO</th></tr></thead>
                                 <tbody id="qc-charges"></tbody></table></div>
                         <div id="qc-spins-panel" hidden><h3>Unpaired electrons</h3><table class="qc-table">
-                                <thead><tr><th scope="col">Atom</th><th scope="col">Mulliken</th><th scope="col">Hirshfeld</th></tr></thead>
+                                <thead><tr><th scope="col">Atom</th><th scope="col">Mulliken</th><th scope="col">Hirshfeld</th><th scope="col" title="From intrinsic atomic orbitals">IAO</th></tr></thead>
                                 <tbody id="qc-spin-populations"></tbody></table></div>
                         <div><h3>Bond orders</h3><table class="qc-table">
                                 <thead><tr><th scope="col">Bond</th><th scope="col">Mayer</th><th scope="col">Wiberg</th></tr></thead>
@@ -222,7 +237,8 @@
                     <p class="qc-small">Charges depend on how the density is divided among atoms: compare them between
                         molecules, not between schemes. Mulliken and Löwdin divide the basis functions, Hirshfeld the
                         density at each point, and the ESP ones are those that give the electrostatic potential around
-                        the molecule. Point at a row to see its atoms in the 3D view.</p>
+                        the molecule. The IAO ones count the electrons in the orbitals of the free atoms, adapted to the
+                        molecule, and hardly change with the basis set. Point at a row to see its atoms in the 3D view.</p>
                 </div>
                 <div role="tabpanel" id="qc-pane-electronic" aria-labelledby="qc-tab-electronic" class="qc-pane" hidden>
                     <div class="qc-columns">
@@ -234,6 +250,15 @@
                     </div>
                     <p class="qc-small">Electronegativity and electrophilicity are estimates from the energies of the HOMO and
                         LUMO. The quadrupole moment is traceless and relative to the center of mass.</p>
+                </div>
+                <div role="tabpanel" id="qc-pane-bonding" aria-labelledby="qc-tab-bonding" class="qc-pane" hidden>
+                    <p id="qc-no-bonding" hidden>There are more electrons here than places for them in the free atoms, so bond orbitals are not defined.</p>
+                    <div id="qc-bonding-lists" class="qc-columns" role="group" aria-label="Bond orbitals: select one to see it"></div>
+                    <p class="qc-small">These orbitals give the same density and energy as those in the list of orbital energies, but each is on as few
+                        atoms as possible, so they look like the bonds, lone pairs and cores of a Lewis structure.
+                        The numbers tell how the electrons are shared between the atoms, and the
+                        mixture of s and p functions there. Where one structure is not enough, as in benzene,
+                        a pair spreads over three or more atoms. Their energies are averages, not those to remove an electron.</p>
                 </div>
                 <div role="tabpanel" id="qc-pane-nuclei" aria-labelledby="qc-tab-nuclei" class="qc-pane" hidden>
                     <table class="qc-table">
@@ -259,9 +284,28 @@
                                         <tbody id="qc-shifts"></tbody></table></div>
                                 <div id="qc-nmr-panel">
                                     <div id="qc-elements" class="qc-chips" role="group" aria-label="Nuclei in the spectrum"></div>
+                                    <div class="qc-slider">
+                                        <label id="qc-spectrometer-label" hidden>Spectrometer <select id="qc-spectrometer" title="Frequency for ¹H">
+                                                <option value="60">60 MHz</option><option value="300">300 MHz</option><option value="400" selected>400 MHz</option>
+                                                <option value="600">600 MHz</option><option value="800">800 MHz</option>
+                                            </select></label>
+                                        <button type="button" id="qc-whole" class="qc-chip" hidden>Whole spectrum</button>
+                                    </div>
                                     <svg id="qc-resonances" class="qc-plot" role="img" aria-label="Calculated NMR spectrum"></svg>
+                                    <p id="qc-zoom-note" class="qc-small" aria-live="polite"></p>
                                     <p id="qc-nmr-note" class="qc-small"></p>
+                                    <p id="qc-couplings-error" class="qc-small qc-error"></p>
                                 </div>
+                            </div>
+                            <div id="qc-couplings-panel" hidden>
+                                <h3>Spin–spin couplings (Hz)</h3>
+                                <div class="qc-list"><table class="qc-table qc-narrow">
+                                    <thead><tr><th scope="col">Nuclei</th><th scope="col">J</th><th scope="col" title="Fermi contact: electron spins at the nuclei">FC</th><th scope="col" title="Spin–dipole: electron spins around the nuclei">SD</th><th scope="col" title="Paramagnetic spin–orbit: currents of the electrons">PSO</th><th scope="col" title="Diamagnetic spin–orbit">DSO</th></tr></thead>
+                                    <tbody id="qc-couplings"></tbody></table></div>
+                                <p class="qc-small">Each nucleus polarizes the electrons, and the others feel that: mostly by the electron spins at both
+                                    nuclei (FC). The small number is that of the bonds in between. The basis sets here have
+                                    few functions close to the nuclei, so couplings can be off by 10 to 30%, and more with Hartree–Fock.
+                                    Hydrogens in OH and NH groups often change places with others in a solution, and then split nothing.</p>
                             </div>
                             <div id="qc-rings-panel" hidden>
                                 <h3>Aromaticity: shielding inside rings (ppm)</h3>
@@ -535,6 +579,15 @@
             </form>
         </dialog>
 
+        <dialog id="qc-export" class="qc-dialog qc-exports" aria-labelledby="qc-export-title">
+            <form method="dialog">
+                <h2 id="qc-export-title">Export</h2>
+                <div id="qc-export-items"></div>
+                <p id="qc-export-error" class="qc-small qc-error"></p>
+                <div class="qc-chips"><button value="close" class="qc-chip">Close</button></div>
+            </form>
+        </dialog>
+
         <details class="qc-help">
             <summary>How it works</summary>
             <p>This is a small quantum chemistry program that runs entirely on this page: nothing is installed and nothing is
@@ -590,6 +643,10 @@
                 single solvent molecules, and leaves out the energy to make the cavity and the dispersion between solvent
                 and solute. The solvation energy in the table is the electrostatic part alone: the energy of this geometry in the
                 solvent less that in the gas phase. For the complete free energy, those parts are missing.</p>
+            <p>The orbitals that solve the equations spread over the whole molecule. Any mixture of the occupied ones gives the same density, so
+                the program also finds the mixture where each orbital is on as few atoms as possible: the intrinsic bond orbitals,
+                listed under Orbitals. They look like the bonds and lone pairs that chemists draw, but nothing about bonds went
+                into them. They start from the orbitals of the free atoms, polarized by the molecule, which also give the IAO charges.</p>
             <p>Each calculation also gives the forces on the nuclei. Where they all vanish, the geometry is a stationary
                 point of the energy, but only for that method and basis set: another one moves it a little.
                 Optimizing the geometry follows the forces downhill to such a point, usually the nearest minimum. The search keeps any symmetry it starts with, so a flat ammonia molecule stays flat: start from a
@@ -649,6 +706,10 @@
                 <sup>13</sup>C, and of tens of ppm for <sup>19</sup>F, <sup>29</sup>Si and <sup>31</sup>P. Hydrogens in OH
                 and NH groups shift more in solution. Shifts next to heavy atoms such as Br and I are off, because
                 spin–orbit coupling is missing.</p>
+            <p>Spin–spin couplings split the lines of an NMR spectrum, because each nucleus feels the spins of the others through the electrons. The
+                program computes all four parts of them and then solves the quantum mechanics of the coupled spins, so close signals
+                also get the uneven heights that a real spectrum has. Beyond eight spins that are coupled together, it uses the simple rules for multiplets.
+                Hybrid functionals such as B3LYP give much better couplings than Hartree–Fock.</p>
             <p>For molecules with unpaired electrons there is instead the EPR spectrum: the hyperfine couplings to
                 magnetic nuclei split its lines, and the g-tensor gives its place.</p>
             <p>The potential map shows the energy of a small positive charge on a surface around the molecule: red where
@@ -669,13 +730,15 @@
                 <a href="https://doi.org/10.1080/00268977000101561">counterpoise correction</a>, where the grid also has the points of all atoms, and with a solvent each molecule has a cavity of its own; Raman intensities from the change of the forces in electric fields of ±0.0035 atomic units, along six axes, where a solvent follows the field completely; Hirshfeld charges with spherical Hartree–Fock atoms, and ESP charges
                 fitted on four shells around the molecule (Merz–Singh–Kollman); g-tensors with the effective nuclear charges of
                 <a href="https://doi.org/10.1021/j100205a033">Koseki, Schmidt and Gordon</a>, for H to Ar; nuclear moments from
-                N. J. Stone's tables for the IAEA. The integrals and matrix products run in
+                N. J. Stone's tables for the IAEA; <a href="https://doi.org/10.1021/ct400687b">intrinsic atomic and bond orbitals</a> with free atoms in the same basis set as the
+                reference, and localized with the fourth power of the charges; spin–spin couplings from
+                <a href="https://doi.org/10.1103/PhysRev.91.303">Ramsey's theory</a>. The integrals and matrix products run in
                 WebAssembly, never as plain JavaScript, and larger calculations are shared among several web workers. For
-                these, a graphics processor does the exact exchange, and the integration of the functional, if the browser has WebGPU. That only has numbers of 32 bits, so
+                these, a graphics processor does the exact exchange, and the integration of the functional, also for the response of the orbitals, if the browser has WebGPU. That only has numbers of 32 bits, so
                 for the exchange the matrices are split into integers, whose products are exact, and a small rest, much as in the scheme of
                 <a href="https://doi.org/10.1007/s11075-011-9478-1">Ozaki, Ogita, Oishi and Rump</a>. For the functional, it does the first
                 iterations, and later only changes of the matrix; the final density and energy come from the processor, in double precision. This gives energies within
-                about 10<sup>−8</sup> Eh of those without a graphics processor. B3LYP uses the VWN RPA correlation fit, as in most
+                about 10<sup>−8</sup> Eh of those without a graphics processor. The response is in single precision on both processors. B3LYP uses the VWN RPA correlation fit, as in most
                 programs. <a href="https://doi.org/10.1021/acs.jpclett.0c02405">r²SCAN</a>,
                 <a href="https://doi.org/10.1063/1.4952647">ωB97M-V</a> and
                 <a href="https://doi.org/10.1039/b810189b">ωB97X-D</a> get 1.5 times as many grid points along the

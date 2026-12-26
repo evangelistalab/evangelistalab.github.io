@@ -434,8 +434,9 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0 12px;
-    padding: 0 14px 8px;
+    gap: 4px 12px;
+    min-height: 119px;          /* also without buttons */
+    padding: 0 14px 6px;
     overflow: hidden;
 }
 
@@ -443,7 +444,7 @@
 .qc-groups {
     display: flex;
     flex: 1 0 calc(100% + 28px);
-    margin: 0 -14px 6px;
+    margin: 0 -14px 2px;
     overflow-x: auto;
     border-bottom: 1px solid var(--line);
 }
@@ -493,7 +494,6 @@
     align-items: center;
     justify-content: space-between;
     gap: 4px 12px;
-    min-height: 34px;           /* of a button, which is not always there */
     margin: -4px 0 10px;
     border-bottom: 1px solid var(--line);
 }
@@ -502,7 +502,59 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    padding-bottom: 4px;
+}
+
+@media (min-width: 1101px) {
+    .qc-actions:not(:has(> :not([hidden]))) {
+        display: none;          /* with the gap after it */
+    }
+}
+
+/* How hard the computer works */
+.qc-load {
+    flex: none;
+    font: 12px/1.3 ui-monospace, Menlo, Consolas, monospace;
+    color: var(--gray);
+}
+
+.qc-load table {
+    border-collapse: collapse;
+}
+
+.qc-load :is(th, td) {
+    padding: 0;
+    font-weight: 400;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.qc-load th {
+    padding-right: 1ch;
+}
+
+.qc-load :is(th, p) {
+    margin: 0;
+    color: var(--light-gray);
+}
+
+.qc-bar {
+    display: inline-block;
+    width: 10ch;
+    height: 9px;
+    vertical-align: -1px;
+    background: linear-gradient(var(--blue), var(--blue)) 0 0 / calc(100% * var(--busy, 0)) 100% no-repeat var(--line);
+}
+
+/* With room for the longest numbers, so that nothing moves */
+.qc-busy {
+    display: inline-block;
+    width: 6ch;
+    text-align: right;
+}
+
+.qc-load .qc-held {
+    min-width: 11ch;
+    text-align: right;
 }
 
 .qc-task {
@@ -528,31 +580,11 @@
 }
 
 .qc-tasks .qc-small {
-    flex: 1 1 200px;
+    flex: 1 1 150px;
     font-size: 14px;
     margin: 0;
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
-}
-
-.qc-memory {
-    flex: none;
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.3;
-    font-variant-numeric: tabular-nums;
-    color: var(--gray);
-}
-
-.qc-held {
-    min-width: 110px;           /* of four digits, so that Stop does not move */
-    text-align: right;
-}
-
-/* Of the longest text, so that nothing moves */
-.qc-used {
-    min-width: 150px;
-    text-align: right;
 }
 
 #qc-stop {
@@ -657,6 +689,31 @@
 .qc-dialog .qc-chip {
     padding: 4px 14px;
     font-size: 16px;
+}
+
+/* Files to save, by what they are of */
+.qc-exports {
+    width: min(620px, calc(100vw - 32px));
+}
+
+.qc-exports section {
+    margin-bottom: 12px;
+}
+
+.qc-exports h3 {
+    margin: 0 0 4px;
+    font-size: 17px;
+    color: var(--navy);
+}
+
+.qc-exports section .qc-chips {
+    justify-content: flex-start;
+    margin-bottom: 2px;
+}
+
+.qc-exports section .qc-small {
+    margin: 0;
+    font-size: 14px;
 }
 
 /* 3D view */
@@ -816,6 +873,30 @@ button.qc-row[aria-pressed="true"] {
     text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* A bond orbital, and what it is made of */
+.qc-local {
+    grid-template-columns: minmax(8.5em, auto) 5.2em minmax(0, 1fr);
+    align-items: baseline;
+}
+
+.qc-local :is(span:first-child, span:last-child) {
+    text-align: left;
+}
+
+.qc-local span:last-child {
+    padding-left: 6px;
+}
+
+#qc-bonding-lists {
+    grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+}
+
+#qc-bonding-lists > div {
+    max-height: 330px;
+    max-width: 640px;
+    overflow-y: auto;
 }
 
 /* The list of orbitals is as tall as the 3D view */
@@ -1183,6 +1264,21 @@ button.qc-row[aria-pressed="true"] {
         flex: none;
         height: 260px;
     }
+
+    /* The buttons on one line, and how it goes below */
+    .qc-actions {
+        flex: 1 0 calc(100% - 100px);
+        min-height: 30px;
+    }
+
+    .qc-actions,
+    #qc-save {
+        order: -1;
+    }
+
+    .qc-groups {
+        order: -2;
+    }
 }
 
 @media (max-width: 800px) {
@@ -1228,11 +1324,6 @@ button.qc-row[aria-pressed="true"] {
 }
 
 @media (max-width: 700px) {
-    .qc-held,
-    .qc-used {
-        text-align: left;       /* on a line below the buttons */
-    }
-
     .qc {
         padding: 5px 12px 20px;
     }

@@ -179,6 +179,44 @@ export class PropertyEngine extends DerivativeEngine {
         });
     }
 
+    // This part of the matrices of kernels.nuclearMoments for a point [x, y, z], 9 × n × n with
+    // only one side of the diagonal
+    nuclearMoments({ point }) {
+        return scoped(() => {
+            const at = put64(point);
+            return this.blocks(9, (a, b, out) => kernels.nuclearMoments(a, b, 1, at, out));
+        });
+    }
+
+    // This part of ∫ρ e_K · e_L for all pairs of some points, points × points, with e = (r − R) / |r − R|³
+    fieldProducts({ Os, points }) {
+        const count = points.length / 3;
+        const out = new Float64Array(count * count);
+        const both = Os.length === 1 ? 2 : 1;
+        this.eachBlock((block, phi) => {
+            const { index, n: np } = block;
+            const rho = Os.map(orbitals => {
+                const at = alloc64(np);
+                kernels.density(index.length, np, orbitals.no, rowsOf(orbitals, index), phi, 1, at);
+                return read(at, np);
+            });
+            const [x, y, z, w] = [block.x, block.y, block.z, block.w].map(at => f64(at, np));
+            const e = new Float64Array(3 * count);
+            for (let k = 0; k < np; k++) {
+                const weight = w[k] * both * rho.reduce((sum, r) => sum + r[k], 0);
+                for (let K = 0; K < count; K++) {
+                    const d = [x[k] - points[3 * K], y[k] - points[3 * K + 1], z[k] - points[3 * K + 2]];
+                    const r3 = Math.hypot(...d) ** 3;
+                    for (let q = 0; q < 3; q++) e[3 * K + q] = d[q] / r3;
+                }
+                for (let K = 0; K < count; K++) for (let L = 0; L < K; L++) {
+                    out[K * count + L] += weight * (e[3 * K] * e[3 * L] + e[3 * K + 1] * e[3 * L + 1] + e[3 * K + 2] * e[3 * L + 2]);
+                }
+            }
+        }, { grid: this.grid ?? this.blocksOf('medium').grid });
+        return out;
+    }
+
     // This part, for some densities, of their potential at some points with its second
     // derivatives there, 7 numbers for each point, and of their second moments, 6
     momentsAndFields({ Ds, points }) {

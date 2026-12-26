@@ -45,6 +45,9 @@ function normalize([l, exps, coefs]) {
     return c.map(x => x / Math.sqrt(s));
 }
 
+// The same for normalized primitives, as in most files
+export const contractionOf = shell => normalize(shell).map((c, i) => c * Math.sqrt(radial(shell[0], 2 * shell[1][i])));
+
 // Orbital basis. All shells with the same l on an atom form a group that shares
 // its primitives: coefs is contraction × primitive. Functions are ordered by
 // group, contraction, and m; atomOf has the atom of each.

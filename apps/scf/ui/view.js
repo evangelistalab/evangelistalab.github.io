@@ -1,7 +1,7 @@
 // The panel with the 3D view: what it shows, its caption, and its controls.
 
 import { $, el, fixed, markPicked, percent, signed, wavenumber } from './dom.js';
-import { electronvolts, keyOf, nanometers, orbitalName, spinName, stateName } from './names.js';
+import { bondName, electronvolts, keyOf, nanometers, orbitalName, spinName, stateName } from './names.js';
 import { createViewer } from './viewer.js';
 import { KJ } from '../core/units.js';
 
@@ -18,6 +18,7 @@ export function createView(request, tell) {
     const viewer = createViewer($('viewer'));
     let result = null;
     let shown = null;
+    let drawn = null;               // the fields in the view, with what they are and the box
     let latest = 0;                 // id of the latest field asked for
     let waiting = false;            // for the worker
     let next = null;                // only the newest request waits its turn
@@ -75,6 +76,7 @@ export function createView(request, tell) {
     }
 
     function clearFields() {
+        drawn = null;
         viewer.clearFields();
         $('halves').hidden = true;
         $('scale').hidden = true;
@@ -96,7 +98,7 @@ export function createView(request, tell) {
         tell(shown);
     }
 
-    function caption({ orbital, spin, density, mode, state, point }) {
+    function caption({ orbital, local, spin, density, mode, state, point }) {
         if (point !== undefined) {
             const { points } = result.path;
             const where = { 0: 'Start', [points.length - 1]: 'End', [points.findIndex(p => p.s === 0)]: 'Transition state' }[point] ?? 'On the path';
@@ -108,6 +110,10 @@ export function createView(request, tell) {
             const { energy, strength, spin: kind } = result.excited.states[state];
             return `State ${stateName(result.excited, state)} · ${electronvolts(energy)} eV · ${nanometers(energy)} nm`
                 + (kind === 'triplet' ? '' : ` · f = ${fixed(strength, result.excited.edge ? 4 : 3)}`);
+        }
+        if (local !== undefined) {
+            const found = result.bonding.orbitals[spin][local];
+            return `${bondName(found, result.atoms)}${spinName(spin, result.restricted)} · ${fixed(found.energy, 4)} Eh`;
         }
         const { eps, no } = result.orbitals[spin];
         return `Orbital ${orbital + 1}${spinName(spin, result.restricted)} · ${orbitalName(orbital, no)} · ${fixed(eps[orbital], 4)} Eh`;
@@ -178,6 +184,9 @@ export function createView(request, tell) {
     return {
         show,
         highlight: viewer.highlight,
+        takePicture: viewer.takePicture,
+        // { what, fields, potential, box, caption }, or null
+        getFields: () => drawn && { ...drawn, caption: caption(drawn.what) },
         setMolecule: viewer.setMolecule,
 
         // What is shown of a path or the vibrations: a number, or undefined
@@ -206,6 +215,7 @@ export function createView(request, tell) {
         receive({ id, fields, potential }) {
             waiting = false;
             if (id === latest) {
+                drawn = fields.length ? { what: shown, fields, potential, box: viewer.getBox() } : null;
                 const range = viewer.setFields(fields, isovalues[kindOf(shown)], potential);
                 $('scale').hidden = !range;
                 range?.forEach((v, k) => { $('scale').querySelectorAll('span')[k].textContent = `${signed(v * KJ, 0)}${k ? ' kJ/mol' : ''}`; });

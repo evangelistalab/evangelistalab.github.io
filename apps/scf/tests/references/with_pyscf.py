@@ -628,6 +628,125 @@ def shieldings(key):
 
 
 # Principal values of the shift of the g-tensor
+# Charges and spins from intrinsic atomic orbitals, with free atoms in the same basis as the reference, and
+# the sum over all intrinsic bond orbitals of the fourth powers of their electrons on each atom
+def bonding(key):
+    from pyscf import gto, lo, scf
+    mf = converged(key)
+    mol = mf.mol
+    minimal = {}
+    for symbol in {mol.atom_symbol(i) for i in range(mol.natm)}:
+        atom = gto.M(atom=symbol, basis={symbol: mol._basis[symbol]}, ecp={k: v for k, v in mol._ecp.items() if k == symbol}, spin=None, verbose=0)
+        free = scf.atom_hf.get_atm_nrhf(atom)[symbol]
+        C, occupations = free[2], free[3]
+        shells = []
+        for i in np.flatnonzero(occupations > 1e-6):
+            column = C[:, i]
+            l, first = next((atom.bas_angular(b), atom.ao_loc_nr()[b]) for b in range(atom.nbas)
+                            if abs(column[atom.ao_loc_nr()[b]:atom.ao_loc_nr()[b + 1]]).max() > 1e-6)
+            m = int(np.argmax([abs(column[[atom.ao_loc_nr()[b] + c * (2 * l + 1) + q for b in range(atom.nbas) if atom.bas_angular(b) == l
+                                           for c in range(atom.bas_nctr(b))]]).max() for q in range(2 * l + 1)]))
+            if m:                           # one function of each shell is enough
+                continue
+            terms = {}
+            for b in range(atom.nbas):
+                if atom.bas_angular(b) != l:
+                    continue
+                for c, contraction in enumerate(atom.bas_ctr_coeff(b).T):
+                    for x, k in zip(atom.bas_exp(b), contraction):
+                        terms[x] = terms.get(x, 0) + k * column[atom.ao_loc_nr()[b] + c * (2 * l + 1)]
+            shells.append([l, *([x, k] for x, k in terms.items())])
+        minimal[symbol] = shells
+    reference = lo.iao.reference_mol(mol, minimal)
+    S = mol.intor('int1e_ovlp')
+    electrons, powers = [], 0
+    for C, occupied in ([mf.mo_coeff, mf.mo_occ],) if not mol.spin else zip(mf.mo_coeff, mf.mo_occ):
+        O = C[:, occupied > 0]
+        if not O.shape[1]:
+            electrons.append(np.zeros(mol.natm))
+            continue
+        iaos = lo.iao.iao(mol, O, minao=minimal)
+        iaos = lo.orth.vec_lowdin(iaos, S)
+        atoms = [range(*reference.aoslice_by_atom()[i][2:]) for i in range(mol.natm)]
+        shares = lambda M: np.array([((iaos.T @ S @ M)[some]**2).sum(0) for some in atoms])
+        electrons.append(shares(O).sum(1))
+        lo.ibo.MakeAtomIbOffsets = lambda _: ([0, *(some.stop for some in atoms)], None)    # it only knows its own reference
+        ibos = lo.ibo.ibo(mol, O, iaos=iaos, exponent=4, minao=minimal)
+        powers += (shares(ibos)**4).sum()
+    up, down = electrons if mol.spin else electrons * 2
+    return {'charges': mol.atom_charges() - up - down, 'spins': up - down if mol.spin else None, 'powers': powers}
+
+
+# Reduced indirect spin–spin coupling tensors ∂²E/∂m_K∂m_L of closed shells between the nuclei of a pair, by
+# the magnetic moments in atomic units and divided by α⁴, from Ramsey's theory: fc + sd, pso and dso
+def couplings(key):
+    mf = converged(key)
+    mol = mf.mol
+    n = mol.nao
+    occupied = mf.mo_occ > 0
+    O, V = mf.mo_coeff[:, occupied], mf.mo_coeff[:, ~occupied]
+    gaps = mf.mo_energy[~occupied][:, None] - mf.mo_energy[occupied]
+    X = mol.atom_coords()
+    triplet = mf.gen_response(singlet=False, hermi=1)
+    imaginary = mf.gen_response(singlet=None, hermi=2)
+
+    def respond(h, change, sign):           # (ε_a − ε_i) u + V†F[u]O = h
+        u = h / gaps
+        size = u.size
+        columns = []
+        for k in range(size):
+            unit = np.zeros(size)
+            unit[k] = 1
+            columns.append(unit)
+        some = np.array(columns).reshape(size, *u.shape)
+        D = np.einsum('ma,xai,ni->xmn', V, some, O, optimize=True)
+        D = 2 * (D + sign * D.transpose(0, 2, 1))
+        F = change(D)
+        M = np.einsum('ma,xmn,ni->xai', V, F, O, optimize=True).reshape(size, size).T
+        return M
+
+    size = gaps.size
+    zero = np.zeros_like(gaps)
+    A = np.diag(gaps.ravel()) + respond(zero, triplet, 1)
+    B = np.diag(gaps.ravel()) + respond(zero, imaginary, -1)
+    spin = []
+    for R in X:
+        with mol.with_rinv_origin(R):
+            second = mol.intor('int1e_ipiprinv', comp=9).reshape(3, 3, n, n)
+            both = mol.intor('int1e_iprinvip', comp=9).reshape(3, 3, n, n)
+        # ∂_k ∂_l (1/r) as a distribution, by partial integration
+        W = second + second.transpose(0, 1, 3, 2) + both + both.transpose(0, 1, 3, 2)
+        W = (W + W.transpose(1, 0, 2, 3)) / 2
+        trace = W[0, 0] + W[1, 1] + W[2, 2]
+        W = W - np.einsum('kl,mn->klmn', np.eye(3), trace)
+        spin.append(np.einsum('ma,klmn,ni->klai', V, W, O, optimize=True).reshape(3, 3, size))
+    out = {'pairs': [], 'spin': [], 'orbit': [], 'diamagnetic': []}
+    # (r_K × ∇) / r_K³ on a grid, which also checks the integrals of the app; and the diamagnetic part
+    from pyscf import dft
+    grid = dft.gen_grid.Grids(mol)
+    grid.level = 7
+    grid.prune = None
+    grid.build()
+    phi = dft.numint.eval_ao(mol, grid.coords, deriv=1)
+    e = []
+    for R in X:
+        d = grid.coords - R
+        e.append(d / np.linalg.norm(d, axis=1)[:, None]**3)
+    orbit = [[np.einsum('g,gm,gn->mn', grid.weights, phi[0], e[K][:, (q + 1) % 3, None] * phi[1 + (q + 2) % 3] - e[K][:, (q + 2) % 3, None] * phi[1 + (q + 1) % 3], optimize=True)
+              for q in range(3)] for K in range(mol.natm)]
+    orbit = [np.array([V.T @ M @ O for M in Ms]).reshape(3, size) for Ms in orbit]
+    rho = np.einsum('gm,mn,gn->g', phi[0], mf.make_rdm1(), phi[0], optimize=True) * grid.weights
+    U = [np.linalg.solve(A, W.reshape(9, size).T).T.reshape(3, 3, size) for W in spin]
+    P = [np.linalg.solve(B, M.T).T for M in orbit]
+    for K in range(mol.natm):
+        for L in range(K):
+            out['pairs'].append([K, L])
+            out['spin'].append(-np.einsum('klx,mlx->km', spin[K], U[L]))
+            out['orbit'].append(-4 * np.einsum('kx,lx->kl', orbit[K], P[L]))
+            out['diamagnetic'].append(np.einsum('g,gq,gq->', rho, e[K], e[L]) * np.eye(3) - np.einsum('g,gk,gl->kl', rho, e[L], e[K]))
+    return out
+
+
 def gshift(key):
     mf = converged(key)
     mol = mf.mol
@@ -780,6 +899,8 @@ CASES = {
     solvent: ['h2o def2-svp hf water', 'h2o+ def2-svp hf water', 'hi def2-svp hf toluene', 'h2o def2-svp b3lyp water', 'ch2o def2-svp cam-b3lyp chloroform'],
     interaction: ['h2o-dimer def2-svp hf', 'h2o-dimer def2-svp b3lyp', 'h2o-dimer def2-svp wb97x-v', 'cl-h2o def2-svpd pbe', 'o2-h2o def2-svp b3lyp',
                   'hi-h2o def2-svp hf', 'ch4-dimer cc-pvtz hf'],
+    bonding: ['h2o def2-svp hf', 'ch2o def2-tzvp pbe', 'ch3cl def2-svp b3lyp', 'hi def2-tzvp hf', 'o2 def2-svp hf', 'nh4+ sto-3g hf', 'cn def2-svp pbe', 'n2 cc-pvtz b3lyp'],
+    couplings: ['h2o def2-svp hf', 'h2o def2-svp b3lyp', 'h2o def2-svp pbe', 'h2o cc-pvtz hf', 'ch2o def2-svp b3lyp', 'n2 def2-svp cam-b3lyp', 'h2o def2-svp r2scan'],
     gshift: ['no2 def2-svp hf', 'no2 def2-svp pbe0', 'h2o+ def2-svp b3lyp', 'cn def2-svp pbe', 'o2 def2-svp hf', 'h2o+ def2-svp cam-b3lyp'],
 }
 

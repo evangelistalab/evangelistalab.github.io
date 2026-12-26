@@ -16,6 +16,7 @@ import { evaluateBlock, makeGrid, reach } from './grid.js';
 import { loadGpu } from './gpu.js';
 import { EXCHANGE_SHADERS, GpuExchange, checkExchange } from './gpu-exchange.js';
 import { GRID_SHADERS, GpuGrid } from './gpu-grid.js';
+import { RESPONSE_SHADERS } from './gpu-response.js';
 import { alloc64, f64, kernels, put64, read, scoped, zeros64 } from './native.js';
 import { balance, cut, slice } from './share.js';
 
@@ -32,7 +33,7 @@ const WORTH_GPU = 5e7;
 const WORTH_GPU_GRID = 5e7;             // and those for the potential, points × functions²
 const SMALL_CHANGE = 0.03;
 
-const startGpu = () => loadGpu({ ...EXCHANGE_SHADERS, ...GRID_SHADERS }, checkExchange);
+export const startGpu = () => loadGpu({ ...EXCHANGE_SHADERS, ...GRID_SHADERS, ...RESPONSE_SHADERS }, checkExchange);
 
 export class Engine {
     constructor(part = 0, parts = 1) {
@@ -41,6 +42,7 @@ export class Engine {
         this.gpu = null;                                // from loadGpu
         this.onGpu = null;                              // B there, if it is used for this molecule
         this.gridOnGpu = null;                          // and the grid
+        this.responseOnGpu = null;                      // and what gives its response
     }
 
     // Returns this part of S, T, V and the dipole x, y, z, each n × n with only
@@ -50,6 +52,7 @@ export class Engine {
         for (const held of [...this.gpu?.owners ?? []]) held.destroy();     // also what failed halfway
         this.onGpu = null;
         this.gridOnGpu = null;
+        this.responseOnGpu = null;
         this.mayUseGpu = gpu;
         this.atoms = atoms;
         this.set = set;
@@ -193,7 +196,9 @@ export class Engine {
     // Free it, until it is needed again
     freeGpu() {
         this.onGpu?.destroy();
+        this.responseOnGpu?.destroy();
         this.onGpu = null;
+        this.responseOnGpu = null;
     }
 
     // Contributions to J (packed) of the density D, from packDensity, and to K of each
