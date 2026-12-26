@@ -17,6 +17,7 @@ import { loadGpu } from './gpu.js';
 import { EXCHANGE_SHADERS, GpuExchange, checkExchange } from './gpu-exchange.js';
 import { GRID_SHADERS, GpuGrid } from './gpu-grid.js';
 import { HESSIAN_SHADERS } from './gpu-hessian.js';
+import { PAIR_SHADERS } from './gpu-pairs.js';
 import { RESPONSE_SHADERS } from './gpu-response.js';
 import { alloc64, f64, kernels, put64, read, scoped, zeros64 } from './native.js';
 import { balance, cut, slice } from './share.js';
@@ -34,7 +35,7 @@ const WORTH_GPU = 5e7;
 const WORTH_GPU_GRID = 5e7;             // and those for the potential, points × functions²
 const SMALL_CHANGE = 0.03;
 
-export const startGpu = () => loadGpu({ ...EXCHANGE_SHADERS, ...GRID_SHADERS, ...RESPONSE_SHADERS, ...HESSIAN_SHADERS }, checkExchange);
+export const startGpu = () => loadGpu({ ...EXCHANGE_SHADERS, ...GRID_SHADERS, ...RESPONSE_SHADERS, ...HESSIAN_SHADERS, ...PAIR_SHADERS }, checkExchange);
 
 export class Engine {
     constructor(part = 0, parts = 1) {

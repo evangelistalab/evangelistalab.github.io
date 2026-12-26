@@ -9,14 +9,19 @@
 
 import { NonlocalEngine } from './engine-nonlocal.js';
 import { rowsOf, startGpu } from './engine.js';
+import { GpuPairs } from './gpu-pairs.js';
 import { GpuResponse } from './gpu-response.js';
+import { largest } from './linalg.js';
 import { alloc64, alloc32, copy, f32, f64, kernels, put32, put64, putSingle, read, scoped, zeros64, zerosSingle } from './native.js';
 import { balance, slice } from './share.js';
 
 // Products of numbers for the density, points × functions × orbitals, that take this engine as long
 // as the overhead of the graphics processor
 const WORTH_GPU = 2e8;
+// and the same for the integrals of pairs
+const WORTH_GPU_PAIRS = 2e8;
 const BLOCK = 64;                       // rows of a stored block, at least about
+const ROWS = 48;                        // virtual orbitals to compute pairs for at a time
 export const SECOND = 56;               // numbers per point of kernels.functionalSecond
 
 // The pairs a ≥ b of virtual orbitals in blocks from ≤ a < to, b < to, each with the part
@@ -26,6 +31,16 @@ function virtualBlocks(no, nv, parts) {
     const blocks = Array.from({ length: Math.ceil(nv / size) }, (_, k) => ({ from: k * size, to: Math.min((k + 1) * size, nv) }));
     const owner = balance(blocks.map(({ from, to }) => (to - from) * to), parts);
     return blocks.map((block, k) => ({ ...block, owner: owner[k] }));
+}
+
+// Neighbors among these with about ROWS rows, as products of matrices with few rows are slow
+function together(blocks) {
+    const out = [];
+    for (const block of blocks) {
+        if (out.length && block.to - out.at(-1)[0].from <= ROWS) out.at(-1).push(block);
+        else out.push([block]);
+    }
+    return out;
 }
 
 export class ResponseEngine extends NonlocalEngine {
@@ -103,27 +118,84 @@ export class ResponseEngine extends NonlocalEngine {
             const Y = alloc32(n * nv * width);
             if (no) kernels.halfTransformSingle(n, nv, width, this.B + 8 * first, nq, v, Y);
             weigh(n * nv, Y);
-            const own = Array.from({ length: this.parts }, (_, part) => (blocks ?? []).filter(b => b.owner === part).map(({ from, to }) => scoped(() => {
-                const size = (to - from) * to * width;
-                const Bab = alloc32(size);
-                kernels.virtualPairs(n, nv, width, from, to, v, Y, Bab);
-                return f32(Bab, size).slice();
-            })));
+            const own = Array.from({ length: this.parts }, () => []);
+            for (const some of together(blocks ?? [])) scoped(() => {
+                const [start, end] = [some[0].from, some.at(-1).to];
+                const Bab = alloc32((end - start) * end * width);
+                kernels.virtualPairs(n, nv, width, start, end, v, Y, Bab);
+                for (const { from, to, owner } of some) {
+                    const block = new Float32Array((to - from) * to * width);
+                    for (let a = from; a < to; a++) block.set(f32(Bab + 4 * (a - start) * end * width, to * width), (a - from) * to * width);
+                    own[owner].push(block);
+                }
+            });
             return { shared, own };
         }));
     }
 
     // Add what these give to the blocks of this engine. pieces: for each spin and part
-    // { width, Bij, Bai, own }
+    // { width, Bij, Bai, own }. This may return a promise.
     storeExchange({ pieces }) {
-        this.reference.forEach(({ no, blocks }, s) => scoped(() => {
-            const parts = pieces[s].map(({ width, Bij, Bai, own }) => ({ width, Bij: putSingle(Bij), Bai: putSingle(Bai), own: own.map(putSingle) }));
-            (blocks ?? []).filter(b => b.matrices).forEach(({ from, to, size, matrices }, k) => scoped(() => {
-                const [parallel, crossed] = [zerosSingle((to - from) * to * no * (no + 1) / 2), zerosSingle(size)];
-                for (const { width, Bij, Bai, own } of parts) kernels.addPairs(no, from, to, width, own[k], Bij, Bai, parallel, crossed);
-                kernels.storePairs(no, from, to, parallel, crossed, matrices[0], matrices[1] ?? 0);
+        const jobs = this.reference.map(({ no, blocks }, s) => ({ no, blocks: (blocks ?? []).filter(b => b.matrices), parts: pieces[s] })).filter(({ blocks }) => blocks.length);
+        const work = jobs.reduce((sum, { blocks, parts }) => sum + blocks.reduce((all, { size }) => all + 1.5 * size, 0) * parts.reduce((all, { width }) => all + width, 0), 0);
+        if (this.mayUseGpu && work > WORTH_GPU_PAIRS) return this.storeOnGpu(jobs);
+        jobs.forEach(job => this.storeHere(job));
+        return null;
+    }
+
+    storeHere({ no, blocks, parts }) {
+        scoped(() => {
+            const all = parts.map(({ width, Bij, Bai, own }) => ({ width, Bij: putSingle(Bij), Bai: putSingle(Bai), own: own.map(putSingle) }));
+            blocks.forEach((block, k) => scoped(() => {
+                const { from, to } = block;
+                const [parallel, crossed] = [zerosSingle((to - from) * to * no * (no + 1) / 2), zerosSingle(block.size)];
+                for (const { width, Bij, Bai, own } of all) kernels.addPairs(no, from, to, width, own[k], Bij, Bai, parallel, crossed);
+                this.storeBlock(no, block, parallel, crossed);
             }));
-        }));
+        });
+    }
+
+    storeBlock(no, { from, to, matrices }, parallel, crossed) {
+        kernels.storePairs(no, from, to, parallel, crossed, matrices[0], matrices[1] ?? 0);
+    }
+
+    // The main processor does what is left if the graphics processor fails
+    async storeOnGpu(jobs) {
+        for (const { no, blocks, parts } of jobs) {
+            const left = new Set(blocks.keys());
+            let mine = null;
+            try {
+                this.gpu ??= await startGpu();
+                if (!this.gpu) throw new Error('no graphics processor');
+                mine = new GpuPairs(this.gpu, no, blocks, parts);
+                for (const some of mine.batches()) {
+                    const found = await mine.compute(some);
+                    if (!this.gpu.pairsChecked) this.checkPairs(no, blocks[some[0]], some[0], parts, found[0]);
+                    this.gpu.pairsChecked = true;
+                    some.forEach((k, i) => scoped(() => {
+                        this.storeBlock(no, blocks[k], ...found[i].map(putSingle));
+                        left.delete(k);
+                    }));
+                }
+            } catch {
+                this.mayUseGpu = false;                 // go on without it
+                const rest = [...left];
+                this.storeHere({ no, blocks: rest.map(k => blocks[k]), parts: parts.map(part => ({ ...part, own: rest.map(k => part.own[k]) })) });
+            } finally {
+                mine?.destroy();
+            }
+        }
+    }
+
+    // Compare a block with the kernels, in case the browser or a driver gets something wrong
+    checkPairs(no, { from, to }, k, parts, found) {
+        const right = scoped(() => {
+            const at = found.map(({ length }) => zerosSingle(length));
+            for (const { width, Bij, Bai, own } of parts) scoped(() => kernels.addPairs(no, from, to, width, putSingle(own[k]), putSingle(Bij), putSingle(Bai), ...at));
+            return at.map((to, i) => f32(to, found[i].length).slice());
+        });
+        const most = 1e-4 * Math.max(...right.map(largest));
+        if (!right.every((its, i) => its.every((x, e) => Math.abs(x - found[i][e]) <= most))) throw new Error('wrong results');
     }
 
     // Weighted second derivatives of the functional on a block, out (SECOND × points)
