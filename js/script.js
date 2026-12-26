@@ -5,6 +5,7 @@
 
 document.addEventListener('DOMContentLoaded', function() {
     document.body.insertAdjacentHTML('beforeend', createFooter());
+    openWithTaps(document.querySelector('footer p:last-child'));
 
     // Slim the sticky header down once the page has scrolled
     const header = document.getElementById('main-header');
@@ -13,14 +14,33 @@ document.addEventListener('DOMContentLoaded', function() {
     update();
 });
 
-// Typing FF on any page opens an app that nothing links to yet
+// An app that nothing links to yet: typing DFT, in capitals, on any page opens it, and so do
+// five quick taps on the last line of the footer, for phones
+const openApp = () => {
+    if (!location.pathname.startsWith('/apps/scf/')) location.href = '/apps/scf/';
+};
+
+const SECRET = 'DFT';
 let typed = '';
 document.addEventListener('keydown', event => {
     const writing = event.target.closest?.('input, textarea, select, [contenteditable]');
     if (event.key === 'Shift' || event.repeat || writing) return;
-    typed = event.key === 'F' && !event.ctrlKey && !event.metaKey && !event.altKey ? typed + 'F' : '';
-    if (typed === 'FF' && !location.pathname.startsWith('/apps/scf/')) location.href = '/apps/scf/';
+    const letter = !event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1;
+    typed = letter ? (typed + event.key).slice(-SECRET.length) : '';
+    if (typed === SECRET) openApp();
 });
+
+function openWithTaps(line) {
+    let taps = 0;
+    let last = -Infinity;
+    // No zoom, selection or flash
+    line.style.cssText = 'touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent';
+    line.addEventListener('click', event => {
+        taps = event.timeStamp - last < 600 ? taps + 1 : 1;
+        last = event.timeStamp;
+        if (taps === 5) openApp();
+    });
+}
 
 function createFooter() {
     const year = new Date().getFullYear();
