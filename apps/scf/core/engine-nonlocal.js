@@ -16,8 +16,8 @@ export function addSpins(count, spins, size, drho, d) {
 }
 
 export class NonlocalEngine extends Engine {
-    makeGrid({ method, level }) {
-        const total = super.makeGrid({ method, level });
+    async makeGrid({ method, level }) {
+        const total = await super.makeGrid({ method, level });
         this.nonlocal = null;
         if (this.method.vv10) {
             const { grid } = this.blocksOf(GRIDS[level]);

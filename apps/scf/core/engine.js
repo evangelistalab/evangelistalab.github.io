@@ -13,7 +13,9 @@ import { loadMolecule, makeBasis, makeFitting } from './basis.js';
 import { toFitted } from './fit.js';
 import { METHODS } from './functionals.js';
 import { evaluateBlock, makeGrid, reach } from './grid.js';
-import { GpuExchange, loadGpu } from './gpu.js';
+import { loadGpu } from './gpu.js';
+import { EXCHANGE_SHADERS, GpuExchange, checkExchange } from './gpu-exchange.js';
+import { GRID_SHADERS, GpuGrid } from './gpu-grid.js';
 import { alloc64, f64, kernels, put64, read, scoped, zeros64 } from './native.js';
 import { balance, cut, slice } from './share.js';
 
@@ -27,6 +29,10 @@ export function rowsOf({ O, no }, index) {
 // Products of numbers for exchange, n² no nq, that take this engine as long as the overhead of the
 // graphics processor
 const WORTH_GPU = 5e7;
+const WORTH_GPU_GRID = 5e7;             // and those for the potential, points × functions²
+const SMALL_CHANGE = 0.03;
+
+const startGpu = () => loadGpu({ ...EXCHANGE_SHADERS, ...GRID_SHADERS }, checkExchange);
 
 export class Engine {
     constructor(part = 0, parts = 1) {
@@ -34,14 +40,17 @@ export class Engine {
         this.parts = parts;
         this.gpu = null;                                // from loadGpu
         this.onGpu = null;                              // B there, if it is used for this molecule
+        this.gridOnGpu = null;                          // and the grid
     }
 
     // Returns this part of S, T, V and the dipole x, y, z, each n × n with only
-    // the blocks of its pairs filled, on one side of the diagonal. occupied: the number of orbitals if
-    // there is exact exchange and the graphics processor may do it, or 0
-    setup({ atoms, set, fitting, occupied = 0 }) {
-        this.onGpu?.destroy();
+    // the blocks of its pairs filled, on one side of the diagonal. gpu: may it use the graphics
+    // processor? occupied: the number of orbitals if there is exact exchange, or 0
+    setup({ atoms, set, fitting, gpu = false, occupied = 0 }) {
+        for (const held of [...this.gpu?.owners ?? []]) held.destroy();     // also what failed halfway
         this.onGpu = null;
+        this.gridOnGpu = null;
+        this.mayUseGpu = gpu;
         this.atoms = atoms;
         this.set = set;
         this.basis = makeBasis(atoms, set);
@@ -64,8 +73,8 @@ export class Engine {
         this.nq = last - first;
         this.B = alloc64(n * (n + 1) / 2 * this.nq);
         this.weights = alloc64(this.nq);
-        this.wantsGpu = n * n * this.nq * occupied > WORTH_GPU;
-        if (this.wantsGpu) loadGpu();                   // which takes a moment
+        this.wantsGpu = gpu && n * n * this.nq * occupied > WORTH_GPU;
+        if (this.wantsGpu) startGpu();                  // which takes a moment
         return this.blocks(6, kernels.oneElectron);
     }
 
@@ -166,13 +175,25 @@ export class Engine {
             for (let r = 0; r < rows.length; r++) B.set(piece.subarray(r * nq, (r + 1) * nq), rows[r] * nq);
         }
         if (!this.wantsGpu) return;
-        this.gpu = await loadGpu();
-        if (!this.gpu || this.basis !== basis) return;  // there may be another molecule by now
+        this.gpu = await startGpu();
+        if (this.basis === basis) this.sendToGpu();     // there may be another molecule by now
+    }
+
+    // B for the graphics processor, unless it is there
+    sendToGpu() {
+        if (this.onGpu || !this.gpu || !this.wantsGpu) return;
         try {
-            this.onGpu = GpuExchange.make(this.gpu, n, nq, this.B, this.weights);
+            this.onGpu = GpuExchange.make(this.gpu, this.basis.n, this.nq, this.B, this.weights);
         } catch {
-            this.onGpu = null;                          // not enough memory
+            // Not enough memory
         }
+        this.wantsGpu = Boolean(this.onGpu);
+    }
+
+    // Free it, until it is needed again
+    freeGpu() {
+        this.onGpu?.destroy();
+        this.onGpu = null;
     }
 
     // Contributions to J (packed) of the density D, from packDensity, and to K of each
@@ -183,6 +204,7 @@ export class Engine {
         const { n } = this.basis;
         const { nq } = this;
         const np = n * (n + 1) / 2;
+        this.sendToGpu();
         const Ks = this.onGpu ? Promise.all(Os.map(orbitals => this.exchangeOnGpu(orbitals, single))) : Os.map(orbitals => this.exchange(orbitals, single));
         const J = scoped(() => {
             const [d, j] = [this.fittedDensity(D), zeros64(np)];
@@ -208,6 +230,7 @@ export class Engine {
         } catch {
             onGpu.destroy();                            // go on without it
             if (this.onGpu === onGpu) this.onGpu = null;
+            this.wantsGpu = false;
         }
         return this.exchange(orbitals, single);
     }
@@ -234,13 +257,25 @@ export class Engine {
         return d;
     }
 
-    // Returns the number of points in this part
-    makeGrid({ method, level }) {
+    // Resolves to the number of points in this part
+    async makeGrid({ method, level }) {
         this.method = METHODS[method];
         this.components = this.method.tau ? 5 : 4;      // the density, its gradient, and that of the kinetic energy
         const { grid, total } = this.blocksOf(level);
         this.grid = grid;
         this.responseGrids[level] = grid;
+        const { basis } = this;
+        const work = grid.reduce((sum, b) => sum + b.n * b.index.length ** 2, 0);
+        if (this.mayUseGpu && work > WORTH_GPU_GRID) {
+            this.gpu = await startGpu();
+            if (this.gpu && this.basis === basis) {     // there may be another molecule by now
+                try {
+                    this.gridOnGpu = GpuGrid.make(this.gpu, this.atoms, basis, grid, this.parts);
+                } catch {
+                    this.gridOnGpu = null;              // not enough memory
+                }
+            }
+        }
         return total;
     }
 
@@ -267,12 +302,19 @@ export class Engine {
     potentialOnBlock(block, phi, o, Os) {
         const { n: np, index } = block;
         const size = np * this.components;
-        const [rho, f] = [alloc64(Os.length * size), alloc64(Os.length * size)];
-        const sums = zeros64(2);
+        const rho = alloc64(Os.length * size);
         Os.forEach(({ no }, s) => kernels.density(index.length, np, no, o[s], phi, this.components, rho + 8 * s * size));
-        kernels.functional(np, put64(this.method.terms), this.components, Os.length, block.w, rho, f, sums);
+        return { rho, ...this.functionalOnBlock(block, rho, Os.length) };
+    }
+
+    // f, energy and electrons from these densities
+    functionalOnBlock(block, rho, spins) {
+        const size = block.n * this.components;
+        const f = alloc64(spins * size);
+        const sums = zeros64(2);
+        kernels.functional(block.n, put64(this.method.terms), this.components, spins, block.w, rho, f, sums);
         const [energy, electrons] = read(sums, 2);
-        return { rho, f, size, energy, electrons };
+        return { f, size, energy, electrons };
     }
 
     // Values of orbitals with coefficients C (nf × no) and their gradients, from those of
@@ -293,8 +335,101 @@ export class Engine {
     }
 
     // Exchange–correlation energy, electrons, and half of a potential matrix for each
-    // spin, to add to its transpose, from one set of orbitals (restricted) or two
-    exchangeCorrelation({ Os, single = false }) {
+    // spin, to add to its transpose, from one set of orbitals (restricted) or two. single: is
+    // single precision enough for the matrices? The graphics processor always uses that, but its errors are
+    // small unless roughMatrix; and with roughDensity, it also computes the densities, with errors
+    // around 1e-7 of the energy. Then this returns a promise, with rough: true for such densities.
+    exchangeCorrelation({ Os, single = false, roughMatrix = false, roughDensity = false }) {
+        return this.gridOnGpu ? this.exchangeCorrelationOnGpu(Os, roughMatrix, roughDensity) : this.exchangeCorrelationHere(Os, single);
+    }
+
+    async exchangeCorrelationOnGpu(Os, roughMatrix, roughDensity) {
+        const { gridOnGpu, components, grid } = this;
+        try {
+            const spins = Os.length;
+            if (!this.gpu.gridChecked) await this.checkGrid(Os);
+            this.gpu.gridChecked = true;
+            const found = roughDensity ? await gridOnGpu.density(Os) : null;
+            const potentials = gridOnGpu.potentials(spins);
+            let [energy, electrons] = [0, 0];
+            const add = (block, b, xc) => {
+                energy += xc.energy;
+                electrons += xc.electrons;
+                potentials.set(b, components, f64(xc.f, spins * xc.size));
+            };
+            if (found) {
+                grid.forEach((block, b) => scoped(() => add(block, b, this.functionalOnBlock(block, put64(found(b, components)), spins))));
+            } else {
+                let b = 0;
+                this.eachBlock((block, phi) => add(block, b++, this.potentialOnBlock(block, phi, Os.map(orbitals => rowsOf(orbitals, block.index)), Os)));
+            }
+            const matrices = f => gridOnGpu.matrices(f, spins, components > 4);
+            const Vs = roughMatrix ? await matrices(potentials.f) : await this.matricesFromChange(potentials.f, spins, matrices);
+            return { energy, electrons, Vs, rough: roughDensity };
+        } catch {
+            gridOnGpu.destroy();                        // go on without it
+            if (this.gridOnGpu === gridOnGpu) this.gridOnGpu = null;
+        }
+        return this.exchangeCorrelationHere(Os, true);
+    }
+
+    // The matrices are linear in the potentials f, so this does some f in double precision, and then only
+    // needs matrices(change of f), with errors that are as much smaller as the change is
+    async matricesFromChange(f, spins, matrices) {
+        const { gridOnGpu, grid, components } = this;
+        const { n } = this.basis;
+        const { reference } = gridOnGpu;
+        const size = array => array.reduce((sum, x) => sum + Math.abs(x), 0);
+        if (reference?.f.length === f.length) {
+            const change = f.map((x, k) => x - reference.f[k]);
+            if (size(change) < SMALL_CHANGE * size(f)) return (await matrices(change)).map((V, s) => V.map((x, k) => x + reference.Vs[s][k]));
+        }
+        const Vs = Array.from({ length: spins }, () => new Float64Array(n * n));
+        let b = 0;
+        this.eachBlock((block, phi) => {
+            const { index, n: np } = block;
+            const nf = index.length;
+            const own = put64(gridOnGpu.potentialsOf(f, b++, components, spins));
+            Vs.forEach((V, s) => {
+                const v = zeros64(nf * nf);
+                kernels.potentialMatrix(0, nf, np, phi, components, own + 8 * s * components * np, v);
+                this.addBlock(v, index, V);
+            });
+        });
+        gridOnGpu.reference = { f, Vs: Vs.map(V => V.slice()) };        // a worker gives its results away
+        return Vs;
+    }
+
+    // Compare the densities and the matrix for a block with the kernels, in case the browser or a driver gets
+    // something wrong
+    async checkGrid(Os) {
+        const { gridOnGpu, components, grid } = this;
+        const { n } = this.basis;
+        const b = grid.reduce((most, { n: np, index }, k) => (np * index.length > grid[most].n * grid[most].index.length ? k : most), 0);
+        const block = grid[b];
+        const found = (await gridOnGpu.density(Os))(b, components);
+        const potentials = gridOnGpu.potentials(Os.length);
+        const right = scoped(() => {
+            const phi = evaluateBlock(block, 1);
+            const xc = this.potentialOnBlock(block, phi, Os.map(orbitals => rowsOf(orbitals, block.index)), Os);
+            potentials.set(b, components, f64(xc.f, Os.length * xc.size));
+            const V = new Float64Array(n * n);
+            const nf = block.index.length;
+            const v = zeros64(nf * nf);
+            kernels.potentialMatrix(0, nf, block.n, phi, components, xc.f, v);
+            this.addBlock(v, block.index, V);
+            return { rho: read(xc.rho, Os.length * xc.size), V };
+        });
+        const [V] = await gridOnGpu.matrices(potentials.f, Os.length, components > 4);
+        const whole = (M, k) => M[k] + M[k % n * n + Math.floor(k / n)];
+        const close = (mine, its) => {
+            const largest = its.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+            return its.every((x, k) => Math.abs(x - mine[k]) <= 1e-4 * largest);
+        };
+        if (!close(found, right.rho) || !close(V.map((_, k) => whole(V, k)), right.V.map((_, k) => whole(right.V, k)))) throw new Error('wrong results');
+    }
+
+    exchangeCorrelationHere(Os, single) {
         const { n } = this.basis;
         const Vs = Os.map(() => new Float64Array(n * n));
         let [energy, electrons] = [0, 0];

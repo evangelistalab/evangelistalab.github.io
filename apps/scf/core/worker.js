@@ -192,6 +192,8 @@ self.onmessage = async ({ data: { type, id, input, what, box } }) => {
                 clearInterval(timer);
             }
             tellUsage({ ...usage.average(), done: true });
+            await last.result.calc.pool.run('freeGpu', () => null);
+            tellMemory();
             const { calc, second, axial, changes, ...result } = last.result;
             self.postMessage({ type: 'result', id, result });
         } else if (type === 'field' && last) {

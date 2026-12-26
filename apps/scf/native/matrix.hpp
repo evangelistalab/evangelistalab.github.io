@@ -392,9 +392,9 @@ API(void, exchange)(int single, int n, int no, int nq, const double *B, const do
     else exchangeMatrix<double>(n, no, nq, B, w, O, K);
 }
 
-// The same on a graphics processor (core/gpu.js) needs B, times the roots of the weights, as
-// integers and a rest, in some unit. squares (n x nq) becomes sum_nu w_Q (B_munu^Q)^2. Returns the largest
-// element of B with these roots.
+// The same on a graphics processor (core/gpu-exchange.js) needs B, times the roots of the weights, as
+// integers in some unit. squares (n x nq) becomes sum_nu w_Q (B_munu^Q)^2.
+// Returns the largest element of B with these roots.
 API(double, sizeOfIntegrals)(int n, int nq, const double *B, const double *w, double *squares) {
     double most = 0;
     memset(squares, 0, sizeof(double) * n * nq);
@@ -410,17 +410,14 @@ API(double, sizeOfIntegrals)(int n, int nq, const double *B, const double *w, do
     return sqrt(most);
 }
 
-// Rows of nq elements become rows of stride
-API(void, splitIntegrals)(int rows, int nq, int stride, const double *B, const double *w, double unit, int *__restrict whole, float *__restrict rest) {
+// The rows of nq elements for one mu become rows of stride
+API(void, wholeIntegrals)(int mu, int nq, int stride, const double *B, const double *w, double unit, int *__restrict out) {
     Scope scope;
     double *c = temp<double>(nq);
     for (int q = 0; q < nq; q++) c[q] = sqrt(w[q]) / unit;
-    memset(whole, 0, sizeof(int) * rows * stride);
-    memset(rest, 0, sizeof(float) * rows * stride);
-    for (int r = 0; r < rows; r++, B += nq, whole += stride, rest += stride) for (int q = 0; q < nq; q++) {
-        double x = B[q] * c[q], y = __builtin_rint(x);
-        whole[q] = (int)y;
-        rest[q] = (float)(x - y);
+    memset(out, 0, sizeof(int) * (mu + 1) * stride);
+    for (int nu = 0; nu <= mu; nu++, B += nq, out += stride) {
+        for (int q = 0; q < nq; q++) out[q] = (int)__builtin_rint(B[q] * c[q]);
     }
 }
 

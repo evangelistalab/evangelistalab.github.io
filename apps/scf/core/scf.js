@@ -33,8 +33,9 @@ const MAX_FIT_MEMORY = 1.5e9;           // bytes for the fitted integrals
 const MAX_ITERATIONS = 100;
 const MAX_DIIS = 30;                    // iterations before the second-order method
 const DIFFICULT = 12;                   // iterations after which to give up some shortcuts
-const SINGLE = { exchange: true, functional: true };
-const DOUBLE = { exchange: false, functional: false };
+const SINGLE = { exchange: true, functional: true, matrix: true, density: true };
+const DOUBLE = { exchange: false, functional: false, matrix: false, density: false };
+const MORE_NOISE = 100;                 // on a graphics processor, for the matrix of the functional
 // The response of the orbitals does not need as many points as the energy
 const IN_FIELD = 1e-8;                   // tolerance in an electric field, for differences of the forces
 const RESPONSE_GRIDS = { coarse: 'coarse', medium: 'coarse', fine: 'medium' };
@@ -60,7 +61,7 @@ async function classicalParts(atoms, method, optional) {
 // input: { atoms: [{ symbol, x, y, z }] in Å, charge, multiplicity, method, basis,
 //   grid: 'coarse', 'medium' or 'fine', and responseGrid,
 //   that for the response of the orbitals, if not the usual one; guess: 'sap' or 'sad';
-//   gpu, true to use the graphics processor for exact exchange if there is one and it helps;
+//   gpu, true to use the graphics processor if there is one and it helps;
 //   dispersion, true to add the D3 correction if the method has one; solvent, a key of
 //   SOLVENTS or null;
 //   and vibrations, excited and magnetic, set if these will follow }
@@ -112,7 +113,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
     }
     loadMolecule(atoms, basis, aux, set);
     pool ??= await choosePool(n * n * naux * (method.terms ? 4 : 1) * (input.vibrations || input.excited || input.magnetic ? 10 : 1));
-    const setup = pool.run('setup', () => ({ atoms, set, fitting, occupied: input.gpu && hasExchange(method) ? Math.max(...counts) : 0 }));
+    const setup = pool.run('setup', () => ({ atoms, set, fitting, gpu: Boolean(input.gpu), occupied: hasExchange(method) ? Math.max(...counts) : 0 }));
     const integrals = pool.run('integrals', () => null, { progress: f => report('progress', f) });
     // While the engines work, this thread factors the metric
     const fit = makeFit(naux, method);
@@ -150,6 +151,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
     const first = usable ? near : await firstOrbitals(problem, X, counts, charges, free);
     const { found, stability, lowered } = await settle(problem, X, counts, first, tolerance, report, check);
     const { converged, history, Os, state, orbitals } = found;
+    await pool.run('freeGpu', () => null);                     // what follows may take long, without it
     const solvation = async () => {
         const alone = await iterate({ ...problem, solvent: null, clock: new Clock() }, X, counts, orbitals, tolerance, () => {});
         if (!alone.converged) throw new Error('The calculation without the solvent did not converge.');
@@ -241,7 +243,9 @@ export const summary = curvatures => Object.fromEntries(Object.entries(curvature
 
 // Fock matrices Fs of the spin densities Ds = O Oᵀ, the total density D, and the parts
 // of the energy. single: use single precision for the exchange, with errors around
-// 1e-6 Eh, and for the matrix of the functional, where they do not affect the energy
+// 1e-6 Eh, and for the functional, which means its matrix, where they do not affect the energy. Only on
+// a graphics processor, matrix allows larger errors in that, and density single precision for the
+// density on the grid, with errors around 1e-5 Eh: rough is true if that was used.
 async function fockMatrices({ n, T, V, H, classical, method, pool, clock, solvent }, Os, single) {
     const Ds = Os.map(({ O, no }) => density(O, n, no));
     const D = Ds.length === 1 ? Ds[0].map(x => 2 * x) : Ds[0].map((x, i) => x + Ds[1][i]);
@@ -251,7 +255,7 @@ async function fockMatrices({ n, T, V, H, classical, method, pool, clock, solven
     // Queue the next task for the workers right away; without workers, wait to time
     // the two separately
     if (pool.parts === 1) await jk;
-    const xc = method.terms ? pool.run('exchangeCorrelation', () => ({ Os, single: single.functional })) : null;
+    const xc = method.terms ? pool.run('exchangeCorrelation', () => ({ Os, single: single.functional, roughMatrix: single.matrix, roughDensity: single.density })) : null;
     const nonlocal = method.vv10 ? nonlocalPotential(pool, Os) : null;
     const fitted = solvent ? pool.run('densityOfFit', () => ({ D: packed })) : null;
     const parts = await jk;
@@ -268,6 +272,7 @@ async function fockMatrices({ n, T, V, H, classical, method, pool, clock, solven
     });
     clock.lap('jk');
     let electrons = 0;
+    let rough = false;
     const addHalf = (half, F) => {
         for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) F[i * n + j] += half[i * n + j] + half[j * n + i];
     };
@@ -277,6 +282,7 @@ async function fockMatrices({ n, T, V, H, classical, method, pool, clock, solven
         for (const p of done) {
             energy.xc += p.energy;
             electrons += p.electrons;
+            rough ||= Boolean(p.rough);
         }
         clock.lap('xc');
     }
@@ -297,7 +303,7 @@ async function fockMatrices({ n, T, V, H, classical, method, pool, clock, solven
         clock.lap('solvent');
     }
     energy.total = Object.values(energy).reduce((a, b) => a + b, 0);
-    return { D, Fs, energy, electrons };
+    return { D, Fs, energy, electrons, rough };
 }
 
 // Repeat until the orbitals and the Fock matrices they make agree. Returns converged,
@@ -314,15 +320,18 @@ async function iterate(problem, X, counts, orbitals, tolerance, report, { near =
     const noise = 1e-7 * largest(X.X);
     let rotate = true;                                          // instead of diagonalizing
     let single = near ? DOUBLE : SINGLE;
+    let rough = false;
     let best = { energy: Infinity };
     for (let iteration = 1; ; iteration++) {
         const Os = orbitals.map(({ C }, s) => ({ O: columns(C, n, m, 0, counts[s]), no: counts[s] }));
         // Single precision is enough to approach the solution, but the last iterations
         // need more
-        const previous = single;
+        const [previous, wasRough] = [single, rough];
         const before = iteration <= DIFFICULT ? history.at(-1)?.error ?? 1 : 0;
-        single = near ? DOUBLE : { exchange: hasExchange(method) && before > 10 * Math.max(tolerance, noise), functional: before > noise };
+        const far = before > 10 * Math.max(tolerance, noise);
+        single = near ? DOUBLE : { exchange: hasExchange(method) && far, functional: before > noise, matrix: before > MORE_NOISE * noise, density: far };
         const state = await fockMatrices(problem, Os, single);
+        rough = state.rough;
         const errors = state.Fs.map((F, s) => commutator(F, S, Os[s], X));
         const error = Math.max(...errors.map(largest));
         const energy = state.energy.total;
@@ -331,8 +340,8 @@ async function iterate(problem, X, counts, orbitals, tolerance, report, { near =
         const change = history.length ? energy - history.at(-1).energy : null;
         history.push({ iteration, energy, change, error });
         report('iteration', history.at(-1));
-        let converged = !single.exchange && error < tolerance
-            && (previous.exchange || Math.abs(change ?? 1) < Math.max(1e-7, 10 * tolerance ** 2));
+        let converged = !single.exchange && !state.rough && error < tolerance
+            && (previous.exchange || wasRough || Math.abs(change ?? 1) < Math.max(1e-7, 10 * tolerance ** 2));
 
         const rotated = rotate;
         const join = Ms => (Ms.length === 1 ? Ms[0] : Float64Array.from([...Ms[0], ...Ms[1]]));

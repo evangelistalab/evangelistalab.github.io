@@ -108,6 +108,14 @@ API(void, evaluate)(int ng, const int *list, int n, const double *x, const doubl
     }
 }
 
+// The terms c x^i y^j z^k of the m-th angular part for l, as c, i, j, k, ... (at most 28), for the graphics
+// processor (core/gpu-grid.js). Returns their number.
+API(int, angularTerms)(int l, int m, double *out) {
+    const Solid &S = solid[l][m];
+    for (int t = 0; t < S.n; t++, out += 4) { out[0] = S.c[t]; for (int k = 0; k < 3; k++) out[k + 1] = S.p[t][k]; }
+    return S.n;
+}
+
 // ---------------------------------------------------------------- energy and gradient
 
 // psi += the orbitals from the functions, for one quantity

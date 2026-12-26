@@ -101,9 +101,9 @@
                             <option value="medium" selected>Medium</option>
                             <option value="fine">Fine</option>
                         </select></label>
-                    <label class="qc-wide">Exact exchange <select id="qc-gpu" title="A graphics processor needs WebGPU, and is only used for molecules that are large enough to gain from it">
-                            <option value="use">On the GPU if it helps</option>
-                            <option value="no">On the CPU</option>
+                    <label class="qc-wide">Graphics processor (GPU) <select id="qc-gpu" title="A graphics processor needs WebGPU, and is only used for molecules that are large enough to gain from it">
+                            <option value="use">Use it if it helps</option>
+                            <option value="no">Do not use it</option>
                         </select></label>
                 </div>
             </section>
@@ -663,10 +663,11 @@
                 <a href="https://doi.org/10.1021/j100205a033">Koseki, Schmidt and Gordon</a>, for H to Ar; nuclear moments from
                 N. J. Stone's tables for the IAEA. The integrals and matrix products run in
                 WebAssembly, never as plain JavaScript, and larger calculations are shared among several web workers. For
-                these, a graphics processor does the exact exchange if the browser has WebGPU. That only has numbers of 32 bits, so
-                the matrices are split into integers, whose products are exact, and a small rest, much as in the scheme of
-                <a href="https://doi.org/10.1007/s11075-011-9478-1">Ozaki, Ogita, Oishi and Rump</a>. This gives energies within
-                about 10<sup>−9</sup> Eh of those in double precision. B3LYP uses the VWN RPA correlation fit, as in most
+                these, a graphics processor does the exact exchange, and the integration of the functional, if the browser has WebGPU. That only has numbers of 32 bits, so
+                for the exchange the matrices are split into integers, whose products are exact, and a small rest, much as in the scheme of
+                <a href="https://doi.org/10.1007/s11075-011-9478-1">Ozaki, Ogita, Oishi and Rump</a>. For the functional, it does the first
+                iterations, and later only changes of the matrix; the final density and energy come from the processor, in double precision. This gives energies within
+                about 10<sup>−8</sup> Eh of those without a graphics processor. B3LYP uses the VWN RPA correlation fit, as in most
                 programs. <a href="https://doi.org/10.1021/acs.jpclett.0c02405">r²SCAN</a>,
                 <a href="https://doi.org/10.1063/1.4952647">ωB97M-V</a> and
                 <a href="https://doi.org/10.1039/b810189b">ωB97X-D</a> get 1.5 times as many grid points along the
