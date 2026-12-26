@@ -44,17 +44,21 @@
     <main class="qc">
         <div class="qc-intro">
             <h1>Hartree–Fock and DFT in Your Browser <span class="qc-tag">Experimental</span></h1>
-            <p>A small quantum chemistry program that runs entirely on this page: nothing is installed and nothing is
-                sent to a server. Pick a molecule or type your own geometry, choose a method, and calculate its
-                energy, structure, spectra and other properties.</p>
         </div>
 
         <div class="qc-app">
             <section class="qc-panel qc-input" aria-labelledby="qc-input-heading">
+                <div class="qc-brief">
+                    <strong id="qc-formula"></strong> <span id="qc-level"></span>
+                    <button type="button" id="qc-change" class="qc-chip" aria-expanded="false">Change</button>
+                </div>
                 <h2 id="qc-input-heading">Molecule</h2>
                 <div id="qc-examples" class="qc-chips" role="group" aria-label="Example molecules"></div>
-                <p id="qc-reactions-label" class="qc-small">Reactions, close to the transition state:</p>
-                <div id="qc-reactions" class="qc-chips" role="group" aria-labelledby="qc-reactions-label"></div>
+                <div id="qc-more" hidden>
+                    <div id="qc-more-examples" class="qc-chips" role="group" aria-label="More example molecules"></div>
+                    <p id="qc-reactions-label" class="qc-small">Reactions, close to the transition state:</p>
+                    <div id="qc-reactions" class="qc-chips" role="group" aria-labelledby="qc-reactions-label"></div>
+                </div>
                 <div class="qc-panel-head">
                     <label for="qc-geometry">Geometry (symbol x y z, in Å)</label>
                     <button type="button" id="qc-copy" class="qc-icon" title="Copy as an xyz file" aria-label="Copy as an xyz file"><svg
@@ -77,11 +81,6 @@
                             aria-expanded="false" aria-controls="qc-methods"></button>
                         <div id="qc-methods" class="qc-options" role="listbox" aria-label="Methods, on Jacob's ladder" hidden></div>
                     </div>
-                    <label class="qc-wide">Dispersion correction <select id="qc-dispersion">
-                            <option value="none">None</option>
-                            <option value="d3">D3(BJ)</option>
-                            <option value="own" hidden>Part of the method</option>
-                        </select></label>
                     <div class="qc-wide qc-menu">
                         <label for="qc-basis-button">Basis set</label>
                         <select id="qc-basis" hidden></select>
@@ -91,6 +90,13 @@
                     </div>
                     <label class="qc-wide">Solvent <select id="qc-solvent">
                             <option value="">None (gas phase)</option>
+                        </select></label>
+                    <details class="qc-wide qc-advanced">
+                        <summary>Advanced <span id="qc-advanced" class="qc-hint"></span></summary>
+                    <label class="qc-wide">Dispersion correction <select id="qc-dispersion">
+                            <option value="none">None</option>
+                            <option value="d3">D3(BJ)</option>
+                            <option value="own" hidden>Part of the method</option>
                         </select></label>
                     <label class="qc-wide">Starting guess <select id="qc-guess">
                             <option value="sap">Atomic potentials (SAP)</option>
@@ -105,18 +111,12 @@
                             <option value="use">Use it if it helps</option>
                             <option value="no">Do not use it</option>
                         </select></label>
+                    </details>
                 </div>
             </section>
 
-            <section id="qc-tasks" class="qc-panel qc-tasks" aria-label="Calculate">
-                <button type="button" class="qc-task" data-task="energy" title="Energy, orbitals and forces at this geometry">Energy</button>
-                <button type="button" class="qc-task" data-task="optimize" title="Follow the forces to where they vanish">Optimize geometry</button>
-                <button type="button" class="qc-task" data-task="transition" data-open="path" title="Find the top of the barrier close to this geometry">Transition state</button>
-                <button type="button" class="qc-task" data-task="path" data-open="path" title="Find the transition state, and go down from it on both sides">Reaction path</button>
-                <button type="button" class="qc-task" data-task="excited" data-open="excited" title="Absorption of light or X-rays at this geometry">Excited states</button>
-                <button type="button" class="qc-task" data-task="magnetic" data-open="magnetic"></button>
-                <button type="button" class="qc-task" data-task="vibrations" data-open="vibrations" title="Normal modes, infrared spectrum and thermochemistry at this geometry">Vibrations</button>
-                <button type="button" class="qc-task" data-task="interaction" data-open="interaction" title="How strongly the molecules at this geometry attract each other" hidden>Interaction</button>
+            <section id="qc-tasks" class="qc-panel qc-tasks" aria-label="Results and progress">
+                <div id="qc-groups" class="qc-groups" role="group" aria-label="Results"></div>
                 <p id="qc-status" class="qc-small" role="status"></p>
                 <button type="button" id="qc-stop" class="qc-chip">Stop</button>
                 <p id="qc-build" class="qc-memory"></p>
@@ -162,8 +162,8 @@
             </section>
 
             <section id="qc-results" class="qc-panel qc-results" aria-label="Results">
+                <div class="qc-results-head">
                 <div class="qc-tabs" role="tablist" aria-label="Kinds of results">
-                    <button type="button" role="tab" class="qc-tab" id="qc-tab-summary" data-tab="summary" aria-controls="qc-pane-summary">Summary</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-energy" data-tab="energy" aria-controls="qc-pane-energy">Energy</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-structure" data-tab="structure" aria-controls="qc-pane-structure">Structure</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-atoms" data-tab="atoms" aria-controls="qc-pane-atoms">Atoms &amp; bonds</button>
@@ -177,13 +177,25 @@
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-path" data-tab="path" aria-controls="qc-pane-path">Reaction</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-convergence" data-tab="convergence" aria-controls="qc-pane-convergence">Convergence</button>
                 </div>
-                <div role="tabpanel" id="qc-pane-summary" aria-labelledby="qc-tab-summary" class="qc-pane" hidden>
-                    <div id="qc-tiles" class="qc-tiles"></div>
-                    <p id="qc-solution-warning" class="qc-small"></p>
-                    <p id="qc-sizes" class="qc-small"></p>
+                <div class="qc-actions">
+                    <button type="button" class="qc-task" data-task="energy" data-for="energy orbitals charges" title="Energy, orbitals and forces at this geometry">Calculate energy</button>
+                    <button type="button" class="qc-task" data-task="optimize" data-for="structure" title="Follow the forces to where they vanish">Optimize geometry</button>
+                    <button type="button" class="qc-task" data-task="vibrations" data-for="vibrations" title="Normal modes, infrared spectrum and thermochemistry at this geometry">Calculate vibrations</button>
+                    <button type="button" class="qc-task" data-task="excited" data-for="excited" title="Absorption of light or X-rays at this geometry">Calculate excited states</button>
+                    <button type="button" class="qc-task" data-task="magnetic" data-for="magnetic"></button>
+                    <button type="button" class="qc-task" data-task="transition" data-for="path" title="Find the top of the barrier close to this geometry">Find transition state</button>
+                    <button type="button" class="qc-task" data-task="path" data-for="path" id="qc-follow" title="Find the transition state, and go down from it on both sides">Follow reaction path</button>
+                    <button type="button" class="qc-task" data-task="interaction" data-for="interaction" title="How strongly the molecules at this geometry attract each other">Calculate interaction energy</button>
+                </div>
                 </div>
                 <div role="tabpanel" id="qc-pane-energy" aria-labelledby="qc-tab-energy" class="qc-pane" hidden>
-                    <table class="qc-table qc-narrow"><tbody id="qc-energies"></tbody></table>
+                    <div class="qc-columns">
+                        <table class="qc-table"><tbody id="qc-energies"></tbody></table>
+                        <div>
+                            <p id="qc-solution-warning" class="qc-small qc-error"></p>
+                            <p id="qc-sizes" class="qc-small"></p>
+                        </div>
+                    </div>
                 </div>
                 <div role="tabpanel" id="qc-pane-structure" aria-labelledby="qc-tab-structure" class="qc-pane" hidden>
                     <p class="qc-point-status"><svg viewBox="0 0 30 24" aria-hidden="true"></svg><strong></strong><span></span></p>
@@ -239,7 +251,6 @@
                         <div data-without="magnetic">
                             <p>Electrons shield each nucleus from a magnetic field. How much sets its place in an NMR spectrum.</p>
                             <p class="qc-small qc-error" data-error="magnetic"></p>
-                            <button type="button" class="qc-chip" data-task="magnetic">Compute NMR shifts</button>
                         </div>
                         <div data-with="magnetic">
                             <div class="qc-split">
@@ -284,7 +295,6 @@
                         <h3>g-tensor</h3>
                         <div data-without="magnetic">
                             <p class="qc-small qc-error" data-error="magnetic"></p>
-                            <button type="button" class="qc-chip" data-task="magnetic">Compute g-tensor</button>
                         </div>
                         <div data-with="magnetic"><table class="qc-table qc-narrow"><tbody id="qc-g"></tbody></table>
                             <p class="qc-small">The change from the free electron comes mostly from spin–orbit coupling, here with
@@ -309,7 +319,6 @@
                         <p>Which light does the molecule absorb, and which electrons move when it does? Visible and
                             ultraviolet light excite the valence electrons, and X-rays the 1s electrons of an element.</p>
                         <p class="qc-small qc-error" data-error="excited"></p>
-                        <button type="button" class="qc-chip" data-task="excited">Compute excited states</button>
                     </div>
                     <div data-with="excited">
                         <p id="qc-excited-warning" class="qc-small qc-error"></p>
@@ -356,7 +365,6 @@
                     <div data-without="vibrations">
                         <p>These need the second derivatives of the energy, at a geometry where the forces vanish.</p>
                         <p class="qc-small qc-error" data-error="vibrations"></p>
-                        <button type="button" class="qc-chip" data-task="vibrations">Compute vibrations</button>
                     </div>
                     <div data-with="vibrations">
                         <p id="qc-modes-warning" class="qc-small qc-error"></p>
@@ -416,7 +424,6 @@
                     <div data-without="vibrations">
                         <p>These need the second derivatives of the energy, at a geometry where the forces vanish.</p>
                         <p class="qc-small qc-error" data-error="vibrations"></p>
-                        <button type="button" class="qc-chip" data-task="vibrations">Compute vibrations</button>
                     </div>
                     <div data-with="vibrations">
                         <div class="qc-conditions">
@@ -436,7 +443,6 @@
                         <p id="qc-one-molecule" class="qc-small">This needs a geometry with two or more molecules that are not
                             bonded to each other, such as the example (H₂O)₂.</p>
                         <p class="qc-small qc-error" data-error="interaction"></p>
-                        <button type="button" class="qc-chip" data-task="interaction" data-open="interaction" hidden>Compute interaction energy</button>
                     </div>
                     <div data-with="interaction">
                         <div class="qc-split qc-even">
@@ -464,10 +470,8 @@
                                 highest point on the way. The program finds it from a geometry close to it, such as those of
                                 the example reactions. Or start from a minimum: compute its vibrations, select the one that
                                 goes in the direction of the reaction, and go uphill along it.</p>
-                            <button type="button" class="qc-chip" data-task="transition" data-open="path">Find the transition state</button>
                         </div>
                         <p class="qc-small qc-error" data-error="path"></p>
-                        <button type="button" class="qc-chip" data-task="path" data-open="path">Follow the reaction path</button>
                     </div>
                     <div class="qc-split qc-even">
                         <div id="qc-path-plot" hidden>
@@ -533,6 +537,10 @@
 
         <details class="qc-help">
             <summary>How it works</summary>
+            <p>This is a small quantum chemistry program that runs entirely on this page: nothing is installed and nothing is
+                sent to a server. Pick a molecule or type your own geometry, choose a method, and calculate its
+                energy, structure, spectra and other properties. A change of the molecule or the settings calculates the energy
+                again; everything else waits until you ask for it.</p>
             <p>Both Hartree–Fock and Kohn–Sham DFT find the best single determinant for an effective Hamiltonian that
                 depends on its own orbitals, so the equations are solved over and over until nothing changes: the
                 self-consistent field (SCF). Closed shells use the same orbitals for ↑ and ↓ electrons; everything

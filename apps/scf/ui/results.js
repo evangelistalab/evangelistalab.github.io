@@ -1,4 +1,5 @@
-// The results panel: a tab for each kind of result, and the list of orbitals.
+// The results: a tile for each group of them with the most important number, their tabs, and the
+// list of orbitals.
 
 import { $, all, center, duration, el, fixed, percent, pickList, plural, scientific, seconds, signed, superscript, wavenumber } from './dom.js';
 import { drawConvergence, drawDerivative, drawElectronic, drawPath, drawResonances, drawVibrations } from './charts.js';
@@ -8,10 +9,10 @@ import { METHODS } from '../core/functionals.js';
 import { ISOTOPES } from '../core/isotopes.js';
 import { REFERENCES } from '../core/references.js';
 import { averaged, chemicalShift, hyperfineLines, rotors, signals } from '../core/spectra.js';
-import { findAngles, findBonds, findDihedrals, findFragments, findMolecules, isChiral, massOf, momentsOfInertia, rotationalConstants, symmetryNumber } from '../core/structure.js';
+import { findAngles, findBonds, findDihedrals, findMolecules, isChiral, massOf, momentsOfInertia, rotationalConstants, symmetryNumber } from '../core/structure.js';
 import { EV, G_ELECTRON, KJ, ROTATORY } from '../core/units.js';
 import { between, norm } from '../core/vectors.js';
-import { crossSection, rateConstant, thermochemistry, zeroPointEnergy } from '../core/vibrations.js';
+import { crossSection, rateConstant, thermochemistry } from '../core/vibrations.js';
 
 const ATM = 101325;             // Pa
 const ROOM = 298.15;            // K
@@ -24,6 +25,20 @@ const PARTS = {
     raman: 'Raman scattering', interaction: 'interaction energy', path: 'reaction path',
 };
 
+// Results that share a tile, with their tabs, and the tasks that calculate them
+const GROUPS = {
+    energy: { name: 'Energy', tabs: ['energy', 'convergence'], tasks: ['energy'] },
+    structure: { name: 'Structure', tabs: ['structure'], tasks: ['optimize'] },
+    vibrations: { name: 'Vibrations', tabs: ['vibrations', 'thermo'], tasks: ['vibrations', 'raman'] },
+    orbitals: { name: 'Orbitals', tabs: ['electronic'], tasks: [] },
+    charges: { name: 'Charges', tabs: ['atoms', 'nuclei'], tasks: [] },
+    excited: { name: 'Excited states', tabs: ['excited'], tasks: ['excited'] },
+    magnetic: { name: 'NMR', tabs: ['magnetic'], tasks: ['magnetic'] },
+    path: { name: 'Reaction', tabs: ['path'], tasks: ['transition', 'path'] },
+    interaction: { name: 'Interaction', tabs: ['interaction'], tasks: ['interaction'] },
+};
+const groupOf = tab => Object.keys(GROUPS).find(key => GROUPS[key].tabs.includes(tab));
+
 // How much exact exchange there is, at short and at long distances if that differs
 const share = ({ exx, long }) => (long ? `${Math.round(100 * exx)}–${percent(exx + long)}` : percent(exx));
 
@@ -34,29 +49,80 @@ export function createResults({ show, getPoint, highlight }) {
     let input = null;
     let atoms = null;           // of the result
 
-    // ------------------------------------------------------------ tabs
+    // ------------------------------------------------------------ tiles and tabs
 
     const tabs = all('.qc-tab');
+    const recent = {};          // the last tab of each group
+    let done = {};              // tasks with nothing left to calculate
+    let busy = false;           // is one running?
+
+    const tiles = Object.fromEntries(Object.entries(GROUPS).map(([key, { name, tabs: [first] }]) => {
+        const tile = el('button', { type: 'button', className: 'qc-tile', dataset: { group: key } }, el('strong', {}, name), el('span'));
+        tile.addEventListener('click', () => openTab(recent[key] ?? first));
+        return [key, tile];
+    }));
+    $('groups').append(...Object.values(tiles));
 
     function openTab(name, focus = false) {
+        const group = groupOf(name);
+        recent[group] = name;
         for (const tab of tabs) {
             const on = tab.dataset.tab === name;
             tab.setAttribute('aria-selected', on);
             tab.tabIndex = on ? 0 : -1;
+            tab.hidden = groupOf(tab.dataset.tab) !== group;
             $(`pane-${tab.dataset.tab}`).hidden = !on;
-            if (on) {
-                center(tab.parentElement, tab);
-                if (focus) tab.focus({ preventScroll: true });
-            }
+            if (on && focus) tab.focus({ preventScroll: true });
         }
+        for (const [key, tile] of Object.entries(tiles)) tile.setAttribute('aria-pressed', key === group);
+        center($('groups'), tiles[group]);
+        showActions();
     }
-    tabs.forEach((tab, k) => {
+    for (const tab of tabs) {
         tab.addEventListener('click', () => openTab(tab.dataset.tab));
         tab.addEventListener('keydown', e => {
             const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-            if (step) openTab(tabs[(k + step + tabs.length) % tabs.length].dataset.tab, true);
+            const { tabs: mine } = GROUPS[groupOf(tab.dataset.tab)];
+            if (step) openTab(mine[(mine.indexOf(tab.dataset.tab) + step + mine.length) % mine.length], true);
         });
-    });
+    }
+
+    // What the tiles say: by group, [text, kind], for the results that there are. The kind is
+    // done, or warning if something is not as it should be.
+    let values = {};
+
+    // current: do the results belong to the input? running: the task that runs now, or null
+    function setState({ current, running = null }) {
+        if (!running && !result) values = {};
+        for (const [key, tile] of Object.entries(tiles)) {
+            const [text, kind] = values[key] ?? ['Not calculated', 'none'];
+            const mine = GROUPS[key].tasks.includes(running);
+            const old = kind !== 'none' && !current && !running;
+            tile.lastChild.textContent = mine ? 'Calculating…' : old ? 'Out of date' : text;
+            tile.dataset.kind = mine ? 'busy' : old ? 'old' : kind;
+        }
+        // Offer to calculate what is missing or out of date
+        const has = Object.fromEntries(Object.keys(GROUPS).map(key => [key, current && Boolean(values[key])]));
+        const top = current && describePoint(result, input).kind === 'transition';
+        done = {
+            ...has,
+            energy: has.energy && result.converged && !result.stability?.own.downhill,
+            optimize: current && !['slope', 'unknown'].includes(describePoint(result, input).kind),
+            magnetic: current && Boolean(result.magnetic?.shieldings || result.magnetic?.g),       // more than what comes with the energy
+            transition: top, path: current && Boolean(result.path?.points),
+        };
+        busy = Boolean(running);
+        $('follow').classList.toggle('qc-second', !top);
+        showActions();
+    }
+
+    function showActions() {
+        const group = Object.keys(tiles).find(key => tiles[key].getAttribute('aria-pressed') === 'true');
+        for (const button of all('[data-for]')) {
+            const { dataset: { task } } = button;
+            button.hidden = busy || !button.dataset.for.split(' ').includes(group) || Boolean(done[task]);
+        }
+    }
 
     // ------------------------------------------------------------ tables
 
@@ -181,7 +247,6 @@ export function createResults({ show, getPoint, highlight }) {
 
     function showMagnetic(bonds) {
         const open = !result.restricted;
-        $('tab-magnetic').textContent = open ? 'EPR' : 'NMR';
         $('nmr').hidden = open;
         $('epr').hidden = !open;
         const { magnetic } = result;
@@ -467,7 +532,7 @@ export function createResults({ show, getPoint, highlight }) {
             ['Rate constant (1/s)', rates.map(k => (Number.isFinite(k) ? scientific(k) : '–'))],
             ['Half-life', rates.map(k => (Number.isFinite(k) ? duration(Math.LN2 / k) : '–'))],
         ]);
-        $('barriers-note').textContent = `At ${temperature} K and ${pressure} atm, as set in the Thermochemistry tab.`;
+        $('barriers-note').textContent = `At ${temperature} K and ${pressure} atm, as set for Vibrations, under Thermochemistry.`;
     }
 
     // The same path in the other direction
@@ -505,58 +570,41 @@ export function createResults({ show, getPoint, highlight }) {
 
     const largestOf = values => values.reduce((m, v, k) => (Math.abs(v) > Math.abs(values[m]) + 1e-6 ? k : m), 0);
 
-    function showSummary() {
-        const { energy, properties, vibrations, excited, magnetic, interaction } = result;
+    // The main number of each group
+    function describeGroups() {
+        const { energy, properties, vibrations, excited, magnetic, interaction, path } = result;
         const { gap } = frontier();
-        const { charges: { hirshfeld }, dipole, s2, nuclei } = properties;
-        const tiles = [
-            ['energy', 'Total energy', `${fixed(energy.total, 6)} Eh`],
-            ...(gap ? [['electronic', 'HOMO–LUMO gap', gap]] : []),
-            ...(input.charge ? [] : [['electronic', 'Dipole moment', `${fixed(Math.hypot(...dipole), 2)} D`]]),
-            ...(s2 === null ? [] : [['electronic', '⟨S²⟩', fixed(s2, 3)]]),
-            ['structure', 'Geometry', describePoint(result, input).kind === 'slope' ? 'Not stationary' : describePoint(result, input).name.split(',')[0]],
-        ];
-        if (atoms.length > 1) {
-            const i = largestOf(hirshfeld);
-            tiles.push(['atoms', 'Largest charge', `${atomName(i)} ${signed(hirshfeld[i], 2)}`]);
+        const { charges: { hirshfeld }, nuclei } = properties;
+        const point = describePoint(result, input);
+        const found = { energy: result.converged ? [`${fixed(energy.total, 4)} Eh`, describeSolution()[1] ? 'warning' : 'done'] : ['Not converged', 'warning'] };
+        const short = { slope: 'Not stationary', unknown: 'Forces unknown', stationary: atoms.length > 1 ? 'Stationary' : 'Single atom', saddle: 'Saddle point' };
+        found.structure = [short[point.kind] ?? point.name, ['slope', 'unknown', 'saddle'].includes(point.kind) ? 'warning' : 'done'];
+        if (vibrations?.modes) {
+            const imaginary = vibrations.modes.filter(m => m.frequency < 0).length;
+            found.vibrations = [imaginary ? `${imaginary} imaginary` : plural(vibrations.modes.length, 'mode'), ['slope', 'saddle'].includes(point.kind) ? 'warning' : 'done'];
         }
+        found.orbitals = [gap ? `Gap ${gap}` : 'No gap', 'done'];
+        const i = largestOf(hirshfeld);
+        found.charges = [`${atoms[i].symbol} ${signed(hirshfeld[i], 2)}`, 'done'];
+        if (excited?.states) found.excited = [excited.states.length ? `${electronvolts(excited.states[0].energy)} eV` : 'None found', excited.unstable.length ? 'warning' : 'done'];
         if (!result.restricted) {
             const couplings = nuclei.map(nucleus => nucleus?.hyperfine?.isotropic ?? 0);
-            const i = largestOf(couplings);
-            if (couplings[i]) tiles.push(['magnetic', 'Hyperfine coupling', `${atomName(i)} ${signed(couplings[i], 0)} MHz`]);
-        } else {
-            const shifts = ['H', 'C'].filter(symbol => magnetic?.shieldings && atoms.some(a => a.symbol === symbol)).map(symbol => {
-                const values = atoms.flatMap((a, i) => (a.symbol === symbol ? [chemicalShift(symbol, magnetic.shieldings[i].isotropic, input)] : []));
-                const [low, high] = [Math.min(...values), Math.max(...values)].map(v => fixed(v, symbol === 'H' ? 1 : 0));
-                return [`${superscript(ISOTOPES[symbol][0])}${symbol} shifts`, `${low === high ? low : `${low} to ${high}`} ppm`];
-            });
-            tiles.push(...(shifts.length ? shifts.map(([label, value]) => ['magnetic', label, value]) : [['magnetic', 'NMR', magnetic?.shieldings ? 'Computed' : 'Not computed']]));
+            const k = largestOf(couplings);
+            if (couplings[k]) found.magnetic = [`${atomName(k)} ${signed(couplings[k], 0)} MHz`, 'done'];
+            else if (magnetic?.g) found.magnetic = [`g = ${fixed(G_ELECTRON + magnetic.shift, 4)}`, 'done'];
+        } else if (magnetic?.shieldings) {
+            const symbol = ['H', 'C'].find(s => atoms.some(a => a.symbol === s));
+            const shifts = atoms.flatMap((a, k) => (a.symbol === symbol ? [chemicalShift(symbol, magnetic.shieldings[k].isotropic, input)] : []));
+            const [low, high] = [Math.min(...shifts), Math.max(...shifts)].map(v => fixed(v, symbol === 'H' ? 1 : 0));
+            found.magnetic = [symbol ? `δ(${symbol}) ${low === high ? low : `${low} to ${high}`}` : 'Calculated', 'done'];
         }
-        if (excited?.states?.length) {
-            const { states, edge } = excited;
-            const brightest = states.reduce((m, s, k) => (s.strength > states[m].strength ? k : m), 0);
-            tiles.push(['excited', edge ? `First state, ${edge} K-edge` : 'First excited state', `${edge ? '' : `${stateName(excited, 0)}, `}${electronvolts(states[0].energy)} eV`]);
-            if (states[brightest].strength > 1e-3) tiles.push(['excited', 'Strongest absorption', edge ? `${electronvolts(states[brightest].energy)} eV` : `${stateName(excited, brightest)}, ${nanometers(states[brightest].energy)} nm`]);
-        } else {
-            tiles.push(['excited', 'Excited states', excited ? 'None found' : 'Not computed']);
-        }
-        if (vibrations?.modes?.length) {
-            const frequencies = vibrations.modes.map(m => m.frequency);
-            if (result.path?.points) tiles.push(['path', 'Barrier', `${fixed((energy.total - result.path.ends[0].energy) * KJ, 1)} kJ/mol`]);
-            tiles.push(['vibrations', 'Lowest vibration', `${wavenumber(frequencies[0])} cm⁻¹`], ['thermo', 'Zero-point energy', `${fixed(zeroPointEnergy(frequencies) * KJ, 1)} kJ/mol`]);
-        } else if (atoms.length > 1) {
-            tiles.push(['vibrations', 'Vibrations', 'Not computed']);
-        }
-        if (findFragments(atoms).length > 1) {
-            tiles.push(['interaction', 'Interaction energy', interaction?.parts ? `${fixed(interaction.energy * KJ, 1)} kJ/mol` : 'Not computed']);
-        }
-        tiles.push(['convergence', 'SCF', result.converged ? plural(result.history.length, 'iteration') : 'Not converged']);
-        $('tiles').replaceChildren(...tiles.map(([tab, label, value]) => {
-            const button = el('button', { type: 'button', className: 'qc-tile' }, label, el('strong', {}, value));
-            button.addEventListener('click', () => openTab(tab, true));
-            return button;
-        }));
+        if (path?.points) found.path = [`${fixed((energy.total - path.ends[0].energy) * KJ, 1)} kJ/mol`, 'done'];
+        else if (point.kind === 'transition') found.path = ['Top found', 'done'];
+        if (interaction?.parts) found.interaction = [`${fixed(interaction.energy * KJ, 1)} kJ/mol`, 'done'];
+        return found;
+    }
 
+    function showSizes() {
         const { electrons, core, size, time } = result;
         const times = Object.entries(time).filter(([, t]) => t >= 1).map(([part, t]) => `${PARTS[part]} ${seconds(t)}`);
         $('sizes').textContent = `${[
@@ -604,10 +652,23 @@ export function createResults({ show, getPoint, highlight }) {
         }
     }
 
-    openTab('summary');
+    openTab('energy');
     updateNeeds();
     return {
         openTab,
+        setState,
+
+        // Some only make sense for some molecules
+        offer(group, on) {
+            tiles[group].hidden = !on;
+            if (!on && tiles[group].getAttribute('aria-pressed') === 'true') openTab('energy');
+        },
+
+        // For electrons without a partner, the magnetic properties are others
+        nameMagnetic(name) {
+            $('tab-magnetic').textContent = name;
+            tiles.magnetic.firstChild.textContent = name;
+        },
 
         // input: that of the calculation; molecule: its atoms, after any optimization
         setResult(value, calculated, molecule) {
@@ -623,10 +684,11 @@ export function createResults({ show, getPoint, highlight }) {
             if (result.interaction?.parts) showInteraction();
             if (result.path?.points) showPath();
             if (result.vibrations?.modes) showVibrations();
-            showSummary();
+            showSizes();
             showSolution();
             showOrbitals();
             updateNeeds();
+            values = describeGroups();
         },
 
         // The numbers stay on the page, but there is nothing behind them to plot

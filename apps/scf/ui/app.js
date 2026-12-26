@@ -4,7 +4,7 @@ import { $, all, el, fixed, plural, seconds } from './dom.js';
 import { EXAMPLES, REACTIONS } from './examples.js';
 import { formatGeometry, parseGeometry, sameGeometry } from './geometry.js';
 import { createMenu } from './menu.js';
-import { levelOf } from './names.js';
+import { formulaOf, levelOf } from './names.js';
 import { describePoint, largestForce, showPoint } from './point.js';
 import { createResults } from './results.js';
 import { createView } from './view.js';
@@ -18,6 +18,7 @@ import { findFragments } from '../core/structure.js';
 import { KJ } from '../core/units.js';
 
 const DECIMALS = 5;             // of optimized geometries
+const FIRST = ['H₂O', 'NH₃', 'H₂CO', 'C₂H₄', 'C₆H₆', '(H₂O)₂'];      // examples that are always there
 const EDGES = [3, 36];          // atomic numbers with 1s electrons below the valence, and in all basis sets
 
 // What the buttons calculate, at the geometry in the box. Those with a warning depend on
@@ -113,10 +114,12 @@ function isCurrent() {
 // Tell what is known about the geometry, and if the results are of something else
 function compare() {
     offerInteraction();
+    showBrief();
     if (isRunning()) return;
     const current = isCurrent();
     showPoint(describePoint(current ? result : null, input));
     $('results').classList.toggle('qc-stale', !current);
+    results.setState({ current });
 }
 
 // ---------------------------------------------------------------- the calculation
@@ -132,7 +135,7 @@ function setRunning(running) {
     $('tasks').classList.toggle('qc-running', running);
     $('results').classList.toggle('qc-stale', running);
     $('progress').removeAttribute('value');
-    for (const button of all('.qc-task')) button.classList.toggle('qc-busy', running && button.dataset.task === task);
+    if (running) results.setState({ current: false, running: task });
 }
 
 // Forget the last result: its orbitals go with the next calculation
@@ -338,7 +341,30 @@ function setOriginal(text, label = '') {
 
 // ---------------------------------------------------------------- controls
 
+// Mark the button of an example, or none
+function markExample(example) {
+    for (const button of all('.qc-example')) button.setAttribute('aria-pressed', button.title === example?.name);
+}
+
+// The input in a few words, for narrow screens
+function showBrief() {
+    try {
+        $('formula').textContent = formulaOf(parseGeometry($('geometry').value));
+    } catch {
+        $('formula').textContent = 'Molecule';
+    }
+    $('level').textContent = levelOf({ method: $('method').value, dispersion: $('dispersion').value === 'd3', basis: $('basis').value, solvent: $('solvent').value });
+}
+
+function setOpen(open) {
+    $('change').closest('.qc-input').classList.toggle('qc-open', open);
+    $('change').setAttribute('aria-expanded', open);
+    $('change').textContent = open ? 'Done' : 'Change';
+}
+
 function load(example) {
+    markExample(example);
+    setOpen(false);
     $('geometry').value = example.xyz;
     $('charge').value = example.charge ?? 0;
     $('multiplicity').value = example.multiplicity ?? 1;
@@ -366,13 +392,21 @@ function updateControls() {
     $('dispersion').value = d3 ? correction : 'own';
     updateEdges();
     offerInteraction();
+    showBrief();
+    // What is not as usual, in case the list is closed
+    const special = [
+        ...($('dispersion').value === 'd3' ? ['D3(BJ)'] : []), ...($('guess').value === 'sap' ? [] : ['SAD guess']),
+        ...(!dft || $('grid').value === 'medium' ? [] : [`${$('grid').value} grid`]), ...(!navigator.gpu || $('gpu').value === 'use' ? [] : ['no GPU']),
+    ];
+    $('advanced').textContent = special.join(', ') || 'dispersion, guess, grid, GPU';
     methodMenu.show();
     basisMenu.show();
     loadSets([$('basis').value]);
     const closed = Number($('multiplicity').value) === 1;
     $('spins').disabled = !closed;
     const [button] = all('.qc-task[data-task="magnetic"]');
-    button.textContent = closed ? 'NMR' : 'EPR';
+    results.nameMagnetic(closed ? 'NMR' : 'EPR');
+    button.textContent = closed ? 'Calculate NMR shifts' : 'Calculate g-tensor';
     button.title = closed ? 'Magnetic shielding of the nuclei and chemical shifts at this geometry' : 'Coupling of the unpaired electrons to magnetic fields and nuclei at this geometry';
     const [full, tamm] = $('theory').options;
     [full.textContent, tamm.textContent] = dft ? ['Full TDDFT', 'Tamm–Dancoff (TDA)'] : ['Full TDHF', 'CIS'];
@@ -386,7 +420,7 @@ function offerInteraction() {
     } catch {
         // the next calculation tells what is wrong
     }
-    for (const button of all('[data-task="interaction"]')) button.hidden = !several;
+    results.offer('interaction', several);
     $('one-molecule').hidden = several;
 }
 
@@ -453,13 +487,22 @@ function showUsage(value) {
     $('usage').textContent = value ? `${value.done ? 'Average: ' : ''}CPU ${percent(value.cpu)}, GPU ${percent(value.gpu)}` : '';
 }
 
-for (const [id, list] of [['examples', EXAMPLES], ['reactions', REACTIONS]]) {
+const isFirst = example => FIRST.includes(example.formula);
+for (const [id, list] of [['examples', EXAMPLES.filter(isFirst)], ['more-examples', EXAMPLES.filter(e => !isFirst(e))], ['reactions', REACTIONS]]) {
     $(id).append(...list.map(example => {
-        const button = el('button', { type: 'button', className: 'qc-chip', title: example.name, ariaLabel: example.name }, example.formula);
+        const button = el('button', { type: 'button', className: 'qc-chip qc-example', title: example.name, ariaLabel: example.name }, example.formula);
         button.addEventListener('click', () => load(example));
         return button;
     }));
 }
+const more = el('button', { type: 'button', className: 'qc-chip', ariaExpanded: 'false' }, 'More…');
+more.addEventListener('click', () => {
+    $('more').hidden = !$('more').hidden;
+    more.ariaExpanded = String(!$('more').hidden);
+    more.textContent = $('more').hidden ? 'More…' : 'Fewer';
+});
+$('examples').append(more);
+$('change').addEventListener('click', () => setOpen($('change').ariaExpanded !== 'true'));
 $('solvent').append(...Object.entries(SOLVENTS).map(([key, { name, epsilon }]) => new Option(`${name} (ε = ${epsilon.toFixed(1)})`, key)));
 for (const id of ['method', 'dispersion', 'solvent', 'basis', 'guess', 'grid', 'gpu']) $(id).addEventListener('change', restart);
 for (const id of ['edge', 'spins', 'theory', 'count']) {
@@ -499,6 +542,7 @@ $('geometry').addEventListener('keydown', e => {
 $('geometry').addEventListener('change', tidyGeometry);         // on leaving the box
 $('geometry').addEventListener('input', e => {
     if (e.inputType === 'insertFromPaste') tidyGeometry();
+    markExample(null);
     updateEdges();
     showCounts();
     compare();

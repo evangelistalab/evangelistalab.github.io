@@ -26,12 +26,9 @@
 }
 
 .qc-intro h1 {
-    margin: 6px 0 4px;
-}
-
-.qc-intro p {
-    margin: 0 0 14px;
-    max-width: 100ch;
+    margin: 4px 0 10px;
+    font-size: 28px;
+    line-height: 1.25;
 }
 
 .qc-tag {
@@ -209,6 +206,42 @@
 
 .qc-wide {
     grid-column: 1 / -1;
+}
+
+.qc-advanced summary {
+    padding: 2px 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--navy);
+    cursor: pointer;
+}
+
+.qc-advanced summary .qc-hint {
+    margin-left: 4px;
+    font-weight: 400;
+}
+
+.qc-advanced label {
+    display: block;
+    margin-bottom: 6px;
+}
+
+/* The input in one line, on narrow screens */
+.qc-brief {
+    display: none;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 16px;
+    color: var(--gray);
+}
+
+.qc-brief strong {
+    color: var(--navy);
+}
+
+.qc-brief .qc-chip {
+    margin-left: auto;
+    padding: 2px 14px;
 }
 
 /* Menus of methods and basis sets: a button, and a list with groups of options */
@@ -401,29 +434,102 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 8px;
-    min-height: 62px;           /* of two lines of status, so that nothing below moves */
+    gap: 0 12px;
+    padding: 0 14px 8px;
     overflow: hidden;
+}
+
+/* A tile for each group of results, with its main number */
+.qc-groups {
+    display: flex;
+    flex: 1 0 calc(100% + 28px);
+    margin: 0 -14px 6px;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--line);
+}
+
+.qc-tile {
+    flex: 1 0 auto;
+    padding: 6px 11px 4px;
+    font: 14px/1.4 var(--font);
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+    white-space: nowrap;
+    color: var(--light-gray);
+    background: none;
+    border: 0;
+    border-bottom: 4px solid transparent;
+    cursor: pointer;
+}
+
+.qc-tile + .qc-tile {
+    box-shadow: -1px 0 var(--line);
+}
+
+.qc-tile:hover,
+.qc-tile[aria-pressed="true"] {
+    background: var(--hover);
+}
+
+.qc-tile[aria-pressed="true"] {
+    border-bottom-color: var(--gold);
+}
+
+.qc-tile strong {
+    display: block;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--navy);
+}
+
+.qc-tile[data-kind="done"] span { color: var(--green); }
+.qc-tile:is([data-kind="warning"], [data-kind="old"]) span { color: #a85d00; }
+.qc-tile[data-kind="busy"] span { color: var(--blue); }
+.qc-running .qc-tile:not([data-kind="busy"]) span { opacity: 0.45; }
+
+.qc-results-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    min-height: 34px;           /* of a button, which is not always there */
+    margin: -4px 0 10px;
+    border-bottom: 1px solid var(--line);
+}
+
+.qc-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-bottom: 4px;
 }
 
 .qc-task {
     flex: none;
-    padding: 5px 16px;
-    font: 600 16px/1.4 var(--font);
+    padding: 2px 14px;
+    font: 600 15px/1.5 var(--font);
     color: #ffffff;
     background: var(--blue);
-    border: none;
+    border: 1px solid var(--blue);
     border-radius: 999px;
     cursor: pointer;
 }
 
-.qc-task:hover,
-.qc-task.qc-busy {
+.qc-task.qc-second {
+    color: var(--navy);
+    background: none;
+    border-color: var(--edge);
+}
+
+.qc-task:hover {
+    color: #ffffff;
     background: var(--navy);
 }
 
 .qc-tasks .qc-small {
     flex: 1 1 200px;
+    font-size: 14px;
     margin: 0;
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
@@ -432,20 +538,20 @@
 .qc-memory {
     flex: none;
     margin: 0;
-    font-size: 14px;
+    font-size: 13px;
     line-height: 1.3;
     font-variant-numeric: tabular-nums;
     color: var(--gray);
 }
 
 .qc-held {
-    min-width: 118px;           /* of four digits, so that Stop does not move */
+    min-width: 110px;           /* of four digits, so that Stop does not move */
     text-align: right;
 }
 
 /* Of the longest text, so that nothing moves */
 .qc-used {
-    min-width: 176px;
+    min-width: 150px;
     text-align: right;
 }
 
@@ -489,6 +595,16 @@
         background-position: 50% 0;
         animation: none;
     }
+}
+
+#qc-status {
+    display: flex;
+    align-items: center;
+    min-height: 23px;           /* of Stop, which is not always there */
+}
+
+.qc-tasks:not(.qc-running) #qc-stop {
+    display: none;
 }
 
 /* Not for calculations that end right away */
@@ -546,7 +662,7 @@
 /* 3D view */
 .qc-viewer {
     position: relative;
-    height: clamp(290px, 43vh, 520px);
+    height: clamp(260px, 36vh, 500px);
 }
 
 .qc-viewer canvas {
@@ -771,9 +887,7 @@ button.qc-row[aria-pressed="true"] {
 /* Results */
 .qc-tabs {
     display: flex;
-    margin: -4px 0 10px;
-    overflow-x: auto;
-    border-bottom: 1px solid var(--line);
+    margin-bottom: -1px;
 }
 
 .qc-tab {
@@ -808,34 +922,6 @@ button.qc-row[aria-pressed="true"] {
 .qc-pane h3 {
     margin: 0 0 4px;
     font-size: 17px;
-    color: var(--navy);
-}
-
-.qc-tiles {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-    gap: 10px;
-}
-
-.qc-tile {
-    padding: 6px 12px;
-    font: 15px/1.4 var(--font);
-    text-align: left;
-    color: var(--gray);
-    background: #f6f8fa;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    cursor: pointer;
-}
-
-.qc-tile:hover {
-    border-color: var(--blue);
-}
-
-.qc-tile strong {
-    display: block;
-    font-size: 20px;
-    font-variant-numeric: tabular-nums;
     color: var(--navy);
 }
 
@@ -1107,7 +1193,27 @@ button.qc-row[aria-pressed="true"] {
     }
 
     .qc-viewer {
-        height: 260px;
+        height: 230px;
+    }
+
+    .qc-tasks {
+        order: 1;               /* below the 3D view */
+    }
+
+    :is(.qc-results, .qc-orbitals) {
+        order: 2;
+    }
+
+    .qc-brief {
+        display: flex;
+    }
+
+    .qc-open .qc-brief {
+        margin-bottom: 8px;
+    }
+
+    .qc-input:not(.qc-open) > :not(.qc-brief) {
+        display: none;
     }
 }
 
@@ -1129,5 +1235,13 @@ button.qc-row[aria-pressed="true"] {
 
     .qc {
         padding: 5px 12px 20px;
+    }
+
+    .qc-intro h1 {
+        font-size: 22px;
+    }
+
+    .qc-tag {
+        margin-left: 0;
     }
 }
