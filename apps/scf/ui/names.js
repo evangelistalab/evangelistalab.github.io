@@ -7,7 +7,8 @@ import { SOLVENTS } from '../core/solvents.js';
 import { CM, EV } from '../core/units.js';
 
 // Something to show is { orbital, spin }, { local, spin } for a bond orbital, { density: 'total', 'spin' or 'potential' },
-// { mode }, { state, pair }, { state, change: true } or { point } of a reaction path. The key
+// { mode }, { state, pair }, { state, change: true } or { point } of a reaction path, with flow, the number of an orbital
+// that moves along it, or null. The key
 // marks the buttons and lines that stand for it; all views of a state have the same.
 export function keyOf(what) {
     if (what.orbital !== undefined) return `orbital-${what.spin}-${what.orbital}`;
@@ -28,6 +29,9 @@ export function bondName({ kind, symmetry, atoms: on }, atoms) {
     const name = { core: 'Core', lone: 'Lone pair', bond: `${symmetry} bond` }[kind];
     return `${name} ${on.map(({ atom }) => `${atoms[atom].symbol}${atom + 1}`).join('–')}`;
 }
+
+// What becomes of an orbital from flow.js along a path, such as 'π bond C1–C2 → σ bond C1–C6'
+export const flowName = ({ from, to }, atoms) => [...new Set([from, to].map(o => bondName({ ...o, atoms: [...o.atoms].sort((a, b) => a.atom - b.atom) }, atoms)))].join(' → ');
 
 // Its mixture of s, p and d functions on an atom, such as sp²·⁸
 export function hybridName({ s, p, d }) {

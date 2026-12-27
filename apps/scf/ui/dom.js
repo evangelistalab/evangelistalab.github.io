@@ -36,11 +36,11 @@ export function pickList(items, pick) {
     });
 }
 
-// Mark everything on the page that stands for what the 3D view shows, or null
-let picked = null;
-export const isPicked = key => key === picked;
-export function markPicked(key) {
-    picked = key;
+// Mark everything on the page that stands for what the 3D view shows
+let picked = [];
+export const isPicked = key => picked.includes(key);
+export function markPicked(...keys) {
+    picked = keys;
     for (const node of all('[data-key]')) {
         const on = isPicked(node.dataset.key);
         if (node instanceof HTMLButtonElement) node.setAttribute('aria-pressed', on);

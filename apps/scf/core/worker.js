@@ -64,11 +64,12 @@ self.onmessage = async ({ data: { type, id, input, about, what, box } }) => {
             tellUsage({ ...usage.average(), done: true });
             await last.result.calc.pool.run('freeGpu', () => null);
             tellMemory();
-            const { calc, second, axial, changes, localized, ...result } = last.result;
+            const { calc, second, axial, changes, localized, flow, ...result } = last.result;
             self.postMessage({ type: 'result', id, result });
         } else if (type === 'field' && last) {
-            const { result: { calc, localized }, natural } = last;
-            const fields = fieldsOf(what, { calc, natural, localized }).map(field => evaluateField(calc, field, box));
+            const { result: { calc, localized, flow, path }, natural } = last;
+            const fields = [];
+            for (const field of fieldsOf(what, { calc, natural, localized, flow, path })) fields.push(await evaluateField(calc, field, box));
             const potential = what.density === 'potential' ? await potentialGrid(calc, box) : null;
             self.postMessage({ type: 'field', id, fields, potential }, fields.map(f => f.buffer));
         } else if (type === 'molden' && last) {

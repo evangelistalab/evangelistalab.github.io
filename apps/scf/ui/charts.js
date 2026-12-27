@@ -54,6 +54,14 @@ function frame({ width, height }, [left, right, top, bottom], xs, ys) {
             group.addEventListener('click', () => pick(key));
             parts.push(group);
         },
+        // The same for a whole curve
+        line(points, key, title, pick) {
+            const shape = { points: points.map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(' ') };
+            const group = svg('g', { class: `qc-line${isPicked(key) ? ' qc-picked' : ''}`, 'data-key': key }, svg('title', {}, title),
+                svg('polyline', { ...shape, class: 'qc-near' }), svg('polyline', shape));
+            group.addEventListener('click', () => pick(key));
+            parts.push(group);
+        },
         // The same for a line of a spectrum
         choice(at, to, key, title, pick) {
             this.stick(at, to, title, { click: () => pick(key) }, { class: `qc-stick${isPicked(key) ? ' qc-picked' : ''}`, 'data-key': key });
@@ -159,6 +167,24 @@ export function drawPath(node, points, marks, pick) {
                 'text-anchor': first ? 'start' : last ? 'end' : 'middle', class: 'qc-mark',
             }, name);
         }
+        return f.parts;
+    });
+}
+
+// How many electrons of some orbitals have moved to other atoms along the same path. lines: [{ key, title, rows:
+// [[s, electrons]] }]
+export function drawFlow(node, lines, pick) {
+    const ends = lines[0].rows;
+    const xs = [ends[0][0], Math.max(ends.at(-1)[0], ends[0][0] + 0.1)];
+    const range = [0, 1.05 * Math.max(...lines.flatMap(l => l.rows.map(r => r[1])))];
+    draw(node, { curve: { names: ['Length of the path (bohr √u)', ...lines.map(l => l.title)], rows: ends.map(([s], k) => [s, ...lines.map(l => l.rows[k][1])]) } }, area => {
+        const f = frame(area, [52, 16, 24, 40], xs, range);
+        for (const v of ticks(range, 3)) f.tickY(v, fixed(v, 1));
+        for (const v of ticks(xs, area.width / 80)) f.tickX(v, fixed(v, Number.isInteger(v) ? 0 : 1), { line: false });
+        f.labelX('Length of the path (bohr √u)');
+        f.add('text', { x: 2, y: 13, class: 'qc-axis-label' }, 'Electrons on other atoms');
+        f.add('line', { x1: f.x(0), x2: f.x(0), y1: f.y(range[0]), y2: f.y(range[1]), class: 'qc-zero' });
+        for (const l of lines) f.line(l.rows, l.key, l.title, pick);
         return f.parts;
     });
 }

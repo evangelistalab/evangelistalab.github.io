@@ -4,6 +4,7 @@
 
 import { DerivativeEngine } from './engine-derivatives.js';
 import { rowsOf } from './engine.js';
+import { evaluateLayers } from './fields.js';
 import { axpy, density, part as partOf, stack } from './linalg.js';
 import { position } from './vectors.js';
 import { alloc64, f64, kernels, put64, read, scoped, zeros64 } from './native.js';
@@ -13,6 +14,11 @@ export class PropertyEngine extends DerivativeEngine {
     // the diagonal
     momentum() {
         return this.blocks(12, kernels.momentum);
+    }
+
+    // Some layers of a field to plot (see fields.js)
+    field({ field, box, layers }) {
+        return evaluateLayers(this, field, box, layers);
     }
 
     // From this part's pairs: derivatives by a magnetic field of the overlap S and of the

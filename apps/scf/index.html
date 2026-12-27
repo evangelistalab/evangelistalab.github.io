@@ -530,6 +530,12 @@
                             <svg id="qc-profile" class="qc-plot" role="img" aria-label="Energy along the reaction path"></svg>
                             <p class="qc-small" data-with="path">Select a point to see it in the 3D view, or play the reaction there.
                                 <button type="button" id="qc-turn" class="qc-chip">Reverse direction</button></p>
+                            <div id="qc-flow-panel" data-with="path">
+                                <h3>Electrons that move</h3>
+                                <div id="qc-flows" role="group" aria-label="Electrons that move: select some to follow them in the 3D view"></div>
+                                <svg id="qc-flow" class="qc-plot" role="img" aria-label="Electrons that move along the reaction path"></svg>
+                                <p id="qc-flow-note" class="qc-small"></p>
+                            </div>
                         </div>
                         <div data-with="path">
                             <h3>Energies (kJ/mol)</h3>
@@ -675,6 +681,9 @@
                 an error of 6 kJ/mol in the barrier changes the rate by a factor of ten. Hartree–Fock makes most barriers too high and GGAs
                 make them too low, with hybrids in between. No method here can describe a closed shell
                 that comes apart into two radicals, or a double bond twisted by 90°.</p>
+            <p>The bond orbitals can be followed along the path. Most stay the same bond or lone pair from start to end, and those that
+                do not are the electrons that move: what the curly arrows of a mechanism stand for. The plot under Reaction
+                tells when they do, before or after the transition state, and together or one after the other.</p>
             <p>Excited states come from the response of the density to light: at some frequencies even a weak field
                 changes it strongly, and these are the energies of the excitations. This is linear-response
                 time-dependent DFT (TDDFT), or TDHF for Hartree–Fock. The oscillator strength <i>f</i> tells how much

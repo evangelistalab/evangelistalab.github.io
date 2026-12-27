@@ -170,7 +170,8 @@ export function createViewer(container) {
     let rest = [];              // positions of the atoms
     let motion = null;          // displacement of every atom
     const swing = { playing: true, phase: 0, amplitude: 0.7, arrows: false };
-    let route = null;           // { stops, at, forward, wait, playing, tell, closer }: see travel
+    let route = null;           // { stops, at, forward, wait, playing, tell, closer, all, box, frames, isovalue }: see travel and setFrames
+    const blend = new Float32Array(SIZE ** 3);
     let showLabels = false;
     let dirty = true;           // is there anything new to draw?
 
@@ -189,6 +190,7 @@ export function createViewer(container) {
             mesh.position.copy(at[i]).add(at[j]).multiplyScalar(0.5);
             mesh.quaternion.setFromUnitVectors(UP, at[j].clone().sub(at[i]).normalize());
         }
+        if (route?.frames) drawFrame();
         for (const arrow of arrows.children) arrow.position.copy(at[arrow.userData.atom]);
         dirty = true;
     }
@@ -264,7 +266,8 @@ export function createViewer(container) {
             const { center, half } = box;
             const stops = geometries.map(list => list.map(a => new THREE.Vector3(...['x', 'y', 'z'].map((k, q) => a[k] / BOHR - center[q]))));
             const reach = Math.max(...stops.flat().map(r => r.length()));
-            route = { stops, at: 0, forward: true, wait: 0, playing: false, tell, closer: Math.min(CLOSER, Math.max(...half) / (reach + 1)) };
+            const wide = ['x', 'y', 'z'].map(k => Math.max(...stops.flat().map(r => Math.abs(r[k]))) + PAD);
+            route = { box: { center, half: wide, size: SIZE }, frames: null, drawn: null, stops, at: 0, forward: true, wait: 0, playing: false, tell, closer: Math.min(CLOSER, Math.max(...half) / (reach + 1)), all: Math.min(1, Math.max(...half) / Math.max(...wide)) };
             const pairs = new Map(geometries.flatMap(findBonds).map(([i, j]) => [`${i} ${j}`, [i, j]]));
             bond(pairs.values(), (i, j) => bondLimit(atoms[i], atoms[j]) / BOHR);
         } else {
@@ -278,6 +281,30 @@ export function createViewer(container) {
         if (!route) return;
         Object.assign(route, changes, { wait: 0 });
         place();
+    }
+
+    // Show an orbital that changes along the path: its field in the box of getBox() for each geometry, or
+    // null while there is none yet
+    function setFrames(list, isovalue) {
+        if (!route) return;
+        Object.assign(route, { frames: list, isovalue, drawn: null });
+        drawFrame();
+    }
+
+    // The orbital where the atoms are now, between those of the two points around them
+    function drawFrame() {
+        const { frames, at, isovalue, box: { half } } = route;
+        const from = Math.min(Math.floor(at), frames.length - 2);
+        const [a, b] = [frames[from], frames[from + 1]];
+        const part = Math.round(8 * (at - from)) / 8;           // a surface takes some time
+        const name = a && b ? from + part : null;
+        if (name !== null && name === route.drawn) return;
+        route.drawn = name;
+        const field = part === 0 ? a : part === 1 ? b : a && b ? blend : null;
+        if (field === blend) for (let q = 0; q < blend.length; q++) blend[q] = a[q] + part * (b[q] - a[q]);
+        fields = field ? 1 : 0;
+        if (field) surfaces[0].set(field, isovalue, half);
+        dirty = true;
     }
 
     // Swing the atoms along a normal mode (3 numbers per atom), or stop with null
@@ -325,10 +352,12 @@ export function createViewer(container) {
 
     function clearFields() {
         fields = 0;
+        if (route) route.frames = null;
         dirty = true;
     }
 
     function setIsovalue(value) {
+        if (route) route.isovalue = value;
         for (const pair of surfaces.slice(0, fields)) pair.setIsovalue(value);
         dirty = true;
     }
@@ -349,7 +378,7 @@ export function createViewer(container) {
         const width = size.width / parts;
         camera.aspect = width / size.height;
         // Keep all of the molecule in a narrow view
-        camera.zoom = Math.min(1, 0.72 * camera.aspect) * (route ? route.closer : motion ? CLOSER : 1);
+        camera.zoom = Math.min(1, 0.72 * camera.aspect) * (route ? (route.frames ? route.all : route.closer) : motion ? CLOSER : 1);
         camera.updateProjectionMatrix();
         renderer.setScissorTest(true);
         for (let k = 0; k < parts; k++) {
@@ -395,5 +424,5 @@ export function createViewer(container) {
         return new Promise(resolve => { canvas.toBlob(resolve); });
     }
 
-    return { takePicture, setMolecule, vibrate, setSwing, travel, setTravel, highlight, setLabels, setFields, clearFields, setIsovalue, getBox: () => box };
+    return { takePicture, setMolecule, vibrate, setSwing, travel, setTravel, highlight, setLabels, setFields, setFrames, clearFields, setIsovalue, getBox: () => route?.box ?? box };
 }

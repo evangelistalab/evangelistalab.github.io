@@ -181,11 +181,12 @@ function extent(g) {
 }
 
 // The groups that reach a box [[x0, x1], [y0, y1], [z0, z1]]: their numbers, and
-// the indices of their functions
-export function reach(atoms, basis, range) {
+// the indices of their functions. only: the number of an atom, to leave out the others
+export function reach(atoms, basis, range, only = null) {
     const list = [];
     const index = [];
     basis.groups.forEach((g, k) => {
+        if (only !== null && g.atom !== only) return;
         g.extent ??= extent(g);
         const away = position(atoms[g.atom]).map((c, q) => Math.max(range[q][0] - c, 0, c - range[q][1]));
         if (norm(away) > g.extent) return;

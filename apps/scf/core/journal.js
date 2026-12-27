@@ -6,7 +6,7 @@
 //
 // The results of the last calculations stay too, to go on from them later.
 
-const VERSION = 1;                      // change this if old steps do not fit new code
+const VERSION = 2;                      // change this if old steps do not fit new code
 const USUAL = { soon: 2000, every: 4000 };      // ms at work before anything goes to disk, and between notes
 const HEAVY = 4;                        // steps of a name that keep their large parts
 const LARGEST = 2e8;                    // bytes of an entry

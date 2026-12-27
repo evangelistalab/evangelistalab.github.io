@@ -14,7 +14,7 @@ import { inner, minus, norm, position, unit } from './vectors.js';
 
 const CONVERGED = 1e-10;                // largest angle of a rotation in the last round
 const MAX_ROUNDS = 200;
-const WHOLE = 0.98;                     // the same if mixing it with others there makes no difference
+export const WHOLE = 0.98;                     // the same if mixing it with others there makes no difference
 const PRESENT = 0.1;                    // smallest share of an atom in an orbital to be part of it
 const ALONE = 0.8;                      // smallest share of an orbital that belongs to one atom
 
@@ -48,7 +48,7 @@ function intrinsicOrbitals(O, no, A, m, S, n) {
 
 // Rotate the orbitals c (m × no) in pairs until they are localized on groups of functions, the
 // ranges [from, to] of each atom, in place, and U (rows × no) with them
-function localize(c, no, ranges, U) {
+export function localize(c, no, ranges, U) {
     const turn = (M, i, j, cos, sin) => {
         for (let k = 0; k < M.length; k += no) {
             const [a, b] = [M[k + i], M[k + j]];
@@ -127,14 +127,30 @@ function symmetryOf(parts, [a, b], atoms) {
     return across > along ? 'π' : 'σ';
 }
 
-// calc: from the result of runSCF. Returns null if there are no such orbitals, or
-//   charges, of the atoms, and spins, the unpaired electrons on each, or null;
-//   orbitals: for each spin, by increasing energy, { kind: 'core', 'lone' or 'bond'; symmetry: 'σ' or
-//     'π' of a bond; energy, the diagonal element of the Fock matrix in Eh; atoms: [{ atom, share, s, p, d }],
-//     those that matter by decreasing share of its electrons, with the parts of it in functions of each l };
-//   powers: the sum of n_A(i)⁴ for all of them;
-//   Cs: the coefficients of these for each spin, n × no, to plot them.
-export function bonding({ atoms, basis: { n }, S, Os, Fs, free }) {
+// An orbital, number i of those with coefficients c (m × no) of the functions of free atoms, in words and numbers:
+// { kind: 'core', 'lone' or 'bond'; symmetry: 'σ' or 'π' of a bond; atoms: [{ atom, share, s, p, d }], those that matter by
+// decreasing share of its electrons, with the parts of it in functions of each l }
+export function describeOrbital(c, no, i, { ranges, kinds }, atoms) {
+    const parts = ranges.map(([from, to], atom) => {
+        const own = Array.from({ length: to - from }, (_, k) => c[(from + k) * no + i]);
+        const share = own.reduce((sum, x) => sum + x * x, 0);
+        return { atom, share, ...partOnAtom(own.map(x => x / Math.sqrt(share || 1)), kinds[atom]) };
+    });
+    const sorted = [...parts].sort((p, q) => q.share - p.share);
+    const [first] = sorted;
+    const alone = first.share > ALONE || sorted.length === 1;
+    const mine = alone ? [first] : sorted.filter((p, k) => k < 2 || p.share > PRESENT);
+    return {
+        kind: !alone ? 'bond' : first.core > 0.5 ? 'core' : 'lone', symmetry: alone ? null : symmetryOf(parts, mine.map(p => p.atom), atoms),
+        atoms: mine.map(({ atom, share, byL: [s, p, d] }) => ({ atom, share, s, p, d })),
+    };
+}
+
+// The bond orbitals for calc from the result of runSCF, or null if there are none:
+//   ranges: [from, to] of the functions of each free atom among the m for all, and kinds of these (see guess.js);
+//   spins: for each, { no, C, c }, with the coefficients C (n × no) of the functions of the basis set and c (m × no) of the
+//     IAOs, by increasing energy.
+export function bondOrbitals({ basis: { n }, S, Os, Fs, free }) {
     if (free.some(f => !f.no)) return null;
     const both = atomsGuess(free);
     const m = both.no;
@@ -146,11 +162,10 @@ export function bonding({ atoms, basis: { n }, S, Os, Fs, free }) {
     both.O.forEach((x, k) => { sizes[k % m] += x * SA[k]; });
     const A = both.O.map((x, k) => x / Math.sqrt(sizes[k % m]));
 
-    const electrons = Os.map(() => atoms.map(() => 0));
-    const found = [];
+    const spins = [];
     for (const [s, { O, no }] of Os.entries()) {
         if (!no) {
-            found.push({ orbitals: [], C: new Float64Array(0), powers: 0 });
+            spins.push({ no, C: new Float64Array(0), c: new Float64Array(0), energies: [] });
             continue;
         }
         const X = intrinsicOrbitals(O, no, A, m, S, n);
@@ -159,35 +174,46 @@ export function bonding({ atoms, basis: { n }, S, Os, Fs, free }) {
         const L = O.slice();
         localize(c, no, ranges, L);
         settle(c, no, ranges, L, matmul(L, matmul(Fs[s], L, n, n, no), no, n, no, { ta: true }));
-        ranges.forEach(([from, to], atom) => { electrons[s][atom] = dot(c.subarray(from * no, to * no), c.subarray(from * no, to * no)); });
         const FL = matmul(Fs[s], L, n, n, no);
-        let powers = 0;
-        const orbitals = Array.from({ length: no }, (_, i) => {
-            const parts = ranges.map(([from, to], atom) => {
-                const own = Array.from({ length: to - from }, (__, k) => c[(from + k) * no + i]);
-                const share = own.reduce((sum, x) => sum + x * x, 0);
-                return { atom, share, ...partOnAtom(own.map(x => x / Math.sqrt(share || 1)), free[atom].kinds) };
-            });
-            powers += parts.reduce((sum, p) => sum + p.share ** 4, 0);
-            const sorted = [...parts].sort((p, q) => q.share - p.share);
-            const [first] = sorted;
-            const alone = first.share > ALONE || sorted.length === 1;
-            const mine = alone ? [first] : sorted.filter((p, k) => k < 2 || p.share > PRESENT);
+        const energies = Array.from({ length: no }, (_, i) => {
             let energy = 0;
             for (let k = i; k < L.length; k += no) energy += L[k] * FL[k];
-            return {
-                i, energy, kind: !alone ? 'bond' : first.core > 0.5 ? 'core' : 'lone', symmetry: alone ? null : symmetryOf(parts, mine.map(p => p.atom), atoms),
-                atoms: mine.map(({ atom, share, byL: [sPart, pPart, dPart] }) => ({ atom, share, s: sPart, p: pPart, d: dPart })),
-            };
-        }).sort((p, q) => p.energy - q.energy);
-        const C = new Float64Array(L.length);
-        orbitals.forEach(({ i }, k) => { for (let row = 0; row < L.length; row += no) C[row + k] = L[row + i]; });
-        found.push({ orbitals: orbitals.map(({ i, ...rest }) => rest), C, powers });
+            return energy;
+        });
+        const order = energies.map((_, i) => i).sort((i, j) => energies[i] - energies[j]);
+        const [C, sorted] = [L, c].map(M => M.map((_, k) => M[k - k % no + order[k % no]]));
+        spins.push({ no, C, c: sorted, energies: order.map(i => energies[i]) });
     }
+    return { ranges, kinds: free.map(f => f.kinds), spins };
+}
+
+// Σ n_A(i)⁴ over all atoms A and orbitals i, for c (m × no)
+export function powersOf(c, no, ranges) {
+    let powers = 0;
+    for (const [from, to] of ranges) for (let i = 0; i < no; i++) {
+        let share = 0;
+        for (let k = from; k < to; k++) share += c[k * no + i] ** 2;
+        powers += share ** 4;
+    }
+    return powers;
+}
+
+// calc: from the result of runSCF. Returns null if there are no such orbitals, or
+//   charges, of the atoms, and spins, the unpaired electrons on each, or null;
+//   orbitals: for each spin, by increasing energy, what describeOrbital returns and energy, the diagonal element of the
+//     Fock matrix in Eh;
+//   powers: the sum of n_A(i)⁴ for all of them;
+//   Cs: the coefficients of these for each spin, n × no, to plot them.
+export function bonding(calc) {
+    const found = bondOrbitals(calc);
+    if (!found) return null;
+    const { ranges, spins } = found;
+    const { atoms } = calc;
+    const electrons = spins.map(({ c, no }) => ranges.map(([from, to]) => (no ? dot(c.subarray(from * no, to * no), c.subarray(from * no, to * no)) : 0)));
     const [up, down = up] = electrons;
     return {
-        powers: found.reduce((sum, f) => sum + f.powers, 0),
-        charges: atoms.map((a, i) => a.charge - up[i] - down[i]), spins: Os.length === 1 ? null : atoms.map((_, i) => up[i] - down[i]),
-        orbitals: found.map(f => f.orbitals), Cs: found.map(f => f.C),
+        powers: spins.reduce((sum, { c, no }) => sum + powersOf(c, no, ranges), 0),
+        charges: atoms.map((a, i) => a.charge - up[i] - down[i]), spins: spins.length === 1 ? null : atoms.map((_, i) => up[i] - down[i]),
+        orbitals: spins.map(({ c, no, energies }) => energies.map((energy, i) => ({ ...describeOrbital(c, no, i, found, atoms), energy }))), Cs: spins.map(({ C }) => C),
     };
 }

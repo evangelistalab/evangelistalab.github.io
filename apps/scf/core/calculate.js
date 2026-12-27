@@ -2,12 +2,13 @@
 // last result, or the steps of the same calculation that were saved before something stopped it (see
 // journal.js).
 
-import { bonding } from './bonding.js';
+import { bondOrbitals, bonding } from './bonding.js';
 import { Clock, addTimes } from './clock.js';
 import { interactionEnergy } from './counterpoise.js';
 import { couplings } from './couplings.js';
 import { axialTensors } from './dichroism.js';
 import { excitedStates } from './excited.js';
+import { electronFlow } from './flow.js';
 import { nuclearGradient } from './gradient.js';
 import { nuclearHessian } from './hessian.js';
 import { remember, savedResult } from './journal.js';
@@ -46,7 +47,8 @@ const unpackLast = (saved, input) => (saved?.result
 // before. It goes on from that, or from a saved one, if it is for the same molecule and method. The
 // result is that of runSCF with its atoms, properties and largest force, and, now or from before,
 // optimization, vibrations, excited, magnetic, interaction and path; the last five are { error } if
-// they failed. With a solvent also solvation, the energy it wins, or { error }.
+// they failed. The points of a path have their index, as the page can turn it around, and orbitals from
+// electronFlow, with their coefficients in flow. With a solvent also solvation, the energy it wins, or { error }.
 export async function calculate(input, report, last = null) {
     const response = Boolean(input.vibrations || input.excited || input.magnetic);
     const more = input.optimize || input.interaction || input.restore || response;
@@ -174,7 +176,12 @@ export async function calculate(input, report, last = null) {
         });
     }
     if (input.path) {
-        result.path = await attempt('path', () => reactionPath(input, result, report));
+        result.path = await attempt('path', async () => {
+            const { points, ends } = await reactionPath(input, result, report, { also: bondOrbitals });
+            const flow = electronFlow(points);
+            result.flow = flow?.Cs ?? null;
+            return { points: points.map(({ more, ...point }, index) => ({ ...point, index })), ends, orbitals: flow?.orbitals ?? null };
+        });
         await goBack();
     }
     return { key: keyOf(input, result.atoms), tight, result, natural };

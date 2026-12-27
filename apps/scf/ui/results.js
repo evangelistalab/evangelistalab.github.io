@@ -1,9 +1,9 @@
 // The results: a tile for each group of them with the most important number, their tabs, and the
 // list of orbitals.
 
-import { $, all, center, duration, el, fixed, percent, pickList, plural, scientific, seconds, signed, superscript, wavenumber } from './dom.js';
-import { drawConvergence, drawDerivative, drawElectronic, drawPath, drawResonances, drawVibrations } from './charts.js';
-import { bondName, electronvolts, formulaOf, hybridName, keyOf, nanometers, orbitalName, stateName, transitionNames } from './names.js';
+import { $, all, center, duration, el, fixed, isPicked, percent, pickList, plural, scientific, seconds, signed, superscript, wavenumber } from './dom.js';
+import { drawConvergence, drawDerivative, drawElectronic, drawFlow, drawPath, drawResonances, drawVibrations } from './charts.js';
+import { bondName, electronvolts, flowName, formulaOf, hybridName, keyOf, nanometers, orbitalName, spinName, stateName, transitionNames } from './names.js';
 import { describePoint } from './point.js';
 import { canCouple } from '../core/couplings.js';
 import { METHODS } from '../core/functionals.js';
@@ -608,11 +608,28 @@ export function createResults({ show, getPoint, highlight }) {
         const lengthsOf = pair => three.map(list => fixed(norm(between(...pair.map(i => list[i]))), 2));
         fillTable('changes', changes.map(([key, pair]) => [`${names(pair)} ${before.has(key) ? 'breaks' : 'forms'}`, lengthsOf(pair), { atoms: pair }]), 'None');
 
+        showFlow();
+
         const lost = ends.flatMap((e, k) => (e.converged ? [] : [['start', 'end'][k]]));
         $('path-note').textContent = [
             ...(lost.length ? [`The search for a minimum at the ${lost.join(' and the ')} did not finish, so the numbers for it are not final.`] : []),
             ...(labels.some(label => label.includes('+')) ? ['Molecules next to each other still attract: far apart, their energy is higher.'] : []),
         ].join(' ');
+    }
+
+    // The bond orbitals that are not the same at both ends
+    function showFlow() {
+        const { points, orbitals } = result.path;
+        const moving = (orbitals ?? []).map((o, k) => ({ ...o, key: `flow-${k}` })).filter(o => o.moves);
+        $('flow').style.display = moving.length ? '' : 'none';
+        $('flow-note').textContent = !orbitals ? 'Bond orbitals are not defined here.' : !moving.length ? 'All bonds and lone pairs stay on the same atoms.'
+            : 'Each line is a bond orbital, followed from the start: the arrows of a mechanism. Select one to see it move. The numbers are the electrons that end up on other atoms. '
+                + 'A sudden change means that the electrons there belong to a ring, with two ways to draw the bonds that are as good.';
+        // Again picks nothing
+        const pick = key => result && show({ point: getPoint() ?? 0, flow: isPicked(key) ? null : Number(key.split('-')[1]) });
+        const nameOf = o => `${flowName(o, result.atoms)}${spinName(o.spin, result.restricted)}`;
+        $('flows').replaceChildren(...(moving.length ? [el('div', { className: 'qc-row qc-head', ariaHidden: 'true' }, el('span', {}, 'Bond orbital'), el('span', {}, 'Electrons'))] : []), ...pickList(moving.map(o => ({ key: o.key, className: 'qc-row', cells: [nameOf(o), fixed(o.moved.at(-1), 2)] })), pick));
+        if (moving.length) drawFlow($('flow'), moving.map(o => ({ key: o.key, title: nameOf(o), rows: points.map((p, k) => [p.s, o.moved[k]]) })), pick);
     }
 
     // Differences between the start, the transition state and the end, given their energies and
@@ -639,9 +656,13 @@ export function createResults({ show, getPoint, highlight }) {
     // The same path in the other direction
     $('turn').addEventListener('click', () => {
         if (!result?.path?.points) return;
-        const { points, ends } = result.path;
+        const { points, ends, orbitals } = result.path;
         const point = getPoint();
-        result.path = { points: points.map(p => ({ ...p, s: -p.s || 0 })).reverse(), ends: [...ends].reverse() };
+        // The electrons that have moved are now counted from the other end
+        result.path = {
+            points: points.map(p => ({ ...p, s: -p.s || 0 })).reverse(), ends: [...ends].reverse(),
+            orbitals: orbitals?.map(o => ({ ...o, from: o.to, to: o.from, moved: [...o.back].reverse(), back: [...o.moved].reverse() })),
+        };
         showPath();
         showThermochemistry();
         if (point !== undefined) show({ point: points.length - 1 - point });

@@ -905,6 +905,24 @@ button.qc-row[aria-pressed="true"] {
     padding-left: 6px;
 }
 
+#qc-flows .qc-row {
+    grid-template-columns: minmax(0, 1fr) 6em;
+    align-items: baseline;
+}
+
+#qc-flows .qc-row span:first-child {
+    text-align: left;
+}
+
+#qc-flow-panel h3 {
+    margin-top: 14px;
+}
+
+#qc-flow {
+    height: 170px;
+    margin-top: 8px;
+}
+
 #qc-bonding-lists {
     grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
 }
@@ -1208,6 +1226,26 @@ button.qc-row[aria-pressed="true"] {
 .qc-stick .qc-near {
     stroke: transparent;
     stroke-width: 10;
+}
+
+/* Electrons that move along a reaction path */
+.qc-line {
+    fill: none;
+    stroke: var(--light-blue);
+    stroke-width: 2;
+    stroke-linejoin: round;
+    cursor: pointer;
+}
+
+.qc-line:hover,
+.qc-line.qc-picked {
+    stroke: var(--red);
+    stroke-width: 3;
+}
+
+.qc-line .qc-near {
+    stroke: transparent;
+    stroke-width: 12;
 }
 
 /* Points of a reaction path */

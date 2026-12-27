@@ -20,7 +20,7 @@ const MAX_PROCESSES = 8;
 const words = process.argv.slice(2);
 const names = PROGRAMS.flatMap(program => Object.entries(JSON.parse(readFileSync(new URL(`references/${program}.json`, import.meta.url))))
     .flatMap(([kind, cases]) => Object.keys(cases).map(key => `${kind} ${key} ${program}`)));
-names.push('structure h2o2 geometry', ...['raman', 'path', 'excited', 'couplings', 'interaction'].map(task => `restart ${task} uninterrupted`));
+names.push('structure h2o2 geometry', 'flow hcn-ts def2-svp b3lyp bonds', 'flow h3-ts def2-svp hf bonds', 'flow h3-ts def2-svp b3lyp bonds', ...['raman', 'path', 'excited', 'couplings', 'interaction'].map(task => `restart ${task} uninterrupted`));
 const queues = new Map(BUILDS.map(build => [build, names.map(name => `${name} ${build}`)
     .filter(name => words.every(w => name.split(' ').includes(w)))
     .sort((a, b) => COSTLY.includes(b.split(' ')[0]) - COSTLY.includes(a.split(' ')[0]))]));

@@ -12,10 +12,10 @@ if (build === 'plain') {
 
 const [
     { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors }, { polarizabilityDerivatives },
-    { findStationaryPoint }, { reactionPath }, { findParts }, { interactionEnergy }, { bonding }, { reducedCouplings }, { spinLines }, { calculate: runAll }, { closeJournal, listSaved, openJournal, useDisk },
+    { findStationaryPoint }, { reactionPath }, { findParts }, { interactionEnergy }, { bondOrbitals, bonding }, { reducedCouplings }, { spinLines }, { calculate: runAll }, { closeJournal, listSaved, openJournal, useDisk }, { electronFlow }, { evaluateField },
     { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units, { density, dot },
 ] = await Promise.all([
-    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path', 'parts', 'counterpoise', 'bonding', 'couplings', 'spins', 'calculate', 'journal',
+    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path', 'parts', 'counterpoise', 'bonding', 'couplings', 'spins', 'calculate', 'journal', 'flow', 'fields',
     'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units', 'linalg',
 ].map(name => import(`../core/${name}.js`)));
 if (buildOfKernels() !== { fma: 'kernels-fma', plain: 'kernels' }[build]) throw new Error(`This program cannot test the build ${build}.`);
@@ -84,12 +84,17 @@ function makeDisk(tables = { about: new Map(), entries: new Map() }) {
 // What to calculate for the tests of restarts
 const RESTARTS = {
     raman: ['h2o', { optimize: true, vibrations: true, raman: true }, r => ({ vibrations: r.vibrations.modes.map(m => [m.frequency, m.scattering.activity]).flat() })],
-    path: ['hcn-ts', { transition: true, vibrations: true, path: true }, r => ({ path: r.path.points.map(p => p.energy), ends: r.path.ends.map(e => e.energy) })],
+    path: ['hcn-ts', { transition: true, vibrations: true, path: true }, r => ({ path: r.path.points.map(p => p.energy), ends: r.path.ends.map(e => e.energy), flow: r.path.orbitals.map(o => o.moved.at(-1)) })],
     excited: ['h2o2', { excited: { count: 3, spins: 'both' } }, r => ({ excited: r.excited.states.map(s => s.energy) })],
     couplings: ['h2o', { magnetic: true, couplings: true }, r => ({ shieldings: r.magnetic.shieldings.map(s => s.isotropic), couplings: r.magnetic.couplings.list.map(c => c.J) })],
     interaction: ['h2o-dimer', { interaction: { chosen: null } }, r => ({ interaction: r.interaction.energy })],
 };
-const RESTART_LIMITS = { vibrations: 0.05, path: 1e-6, ends: 1e-7, excited: 1e-6, shieldings: 1e-3, couplings: 1e-3, interaction: 1e-7, energy: 1e-7 };
+// The spin and atoms, at the start and the end, of the bond orbitals that change
+const FLOWS = {
+    'hcn-ts': ['0 0-1>1, 0 0>0-2, 0 1-2>0-1'],
+    'h3-ts': ['0 0-1>1, 0 2>0-2, 1 0-1>0-2', '0 0-2>2, 0 1>0-1, 1 0-2>0-1'],        // the two ends are the same
+};
+const RESTART_LIMITS = { vibrations: 0.05, path: 1e-6, ends: 1e-7, flow: 1e-4, excited: 1e-6, shieldings: 1e-3, couplings: 1e-3, interaction: 1e-7, energy: 1e-7 };
 
 // Each returns the quantities to compare: [name, found, expected, limit]
 const kinds = {
@@ -277,6 +282,35 @@ const kinds = {
         return errors;
     },
 
+    // Which bond orbitals change along a path, in both directions, and that they are the occupied orbitals
+    async flow(key) {
+        const input = inputOf(key);
+        const { points } = await reactionPath(input, await findStationaryPoint(input, 1, () => {}), () => {}, { also: bondOrbitals });
+        const [there, back] = [points, [...points].reverse()].map(electronFlow);
+        // As in H1·H2 H1·H2→H1·H3, for the spin and the atoms at both ends, in any order
+        const nameOf = ({ spin, from, to }, reverse) => `${spin} ${(reverse ? [to, from] : [from, to]).map(o => o.atoms.map(a => a.atom).sort().join('-')).join('>')}`;
+        const moving = (flow, reverse) => flow.orbitals.filter(o => o.moves).map(o => nameOf(o, reverse)).sort().join(', ');
+        const known = FLOWS[key.split(' ')[0]];
+        for (const found of [moving(there), moving(back, true)]) if (!known.includes(found)) throw new Error(`These orbitals change: ${found}, and not ${known.join(' or ')}.`);
+        const last = points.length - 1;
+        const [{ no: up }, { no: down } = { no: 0 }] = points[0].more.spins;
+        const n = there.Cs[0][last].length;
+        const densityOf = Cs => Cs.reduce((D, C) => D.map((d, k) => d + C[Math.floor(k / n)] * C[k % n]), new Float64Array(n * n));
+        const own = points[last].more.spins.flatMap(({ C, no }) => Array.from({ length: no }, (_, i) => Float64Array.from({ length: n }, (__, k) => C[k * no + i])));
+        // The field of an orbital for atoms that are not where the kernels have them
+        const box = { center: [0.5, 0.3, 0], half: [5, 5, 5], size: 16 };
+        const orbital = there.Cs[0][last];
+        const at = k => runSCF({ ...input, atoms: points[k].atoms }, () => {}, {});
+        const moved = await evaluateField((await at(0)).calc, { orbital, atoms: points[last].atoms }, box);
+        const direct = await evaluateField((await at(last)).calc, { orbital }, box);
+        return [
+            ['orbitals', there.orbitals.length, up + down, 0],
+            ['length', Number(points.every((p, k) => !k || p.s > points[k - 1].s)), 1, 0],
+            ['density', densityOf(there.Cs.map(C => C[last])), densityOf(own), 1e-9],
+            ['field', Array.from(moved), Array.from(direct), 1e-6],
+        ];
+    },
+
     async interaction(key, expected, program) {
         const input = inputOf(key);
         const result = await calculate(key);
@@ -415,7 +449,7 @@ process.on('message', async name => {
     const [kind, ...key] = name.split(' ').slice(0, -2);
     const program = name.split(' ').at(-2);
     try {
-        if (!references.has(program)) references.set(program, ['structure', 'restart'].includes(kind) ? {} : read(`references/${program}.json`));
+        if (!references.has(program)) references.set(program, ['structure', 'restart', 'flow'].includes(kind) ? {} : read(`references/${program}.json`));
         const compared = await kinds[kind](key.join(' '), references.get(program)[kind]?.[key.join(' ')], program);
         process.send({ errors: compared.map(([quantity, found, expected, limit]) => ({ quantity, error: difference(found, expected), limit })) });
     } catch (err) {

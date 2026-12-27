@@ -26,8 +26,8 @@ const FLAT = 5e-4;                      // Eh/bohr, largest force where a search
 
 // input as in runSCF, for the result of findStationaryPoint at a transition state. Reports
 // 'point' ({ side, s, energy, atoms }) for the top and each new one, besides 'stage' and
-// 'progress'. Returns points, [{ s, energy, atoms }] with increasing s, which is 0 at the
-// transition state; and ends, for the first and the last one: { energy, atoms, modes,
+// 'progress'. Returns points, [{ s, energy, atoms, more }] with increasing s, which is 0 at the
+// transition state, and more, what options.also(calc) returned there; and ends, for the first and the last one: { energy, atoms, modes,
 // converged }. The first end is the one with the higher energy. The kernels are left at the
 // last point.
 export async function reactionPath(input, saddle, report = () => {}, options = {}) {
@@ -40,9 +40,10 @@ export async function reactionPath(input, saddle, report = () => {}, options = {
     report('point', { side: 0, s: 0, energy, atoms });
     for (const side of [0, 1]) {
         const points = [];
-        const add = (s, value, x) => {
-            points.push({ s, energy: value, atoms: atomsAt(atoms, x) });
-            report('point', { side, ...points.at(-1) });
+        const add = (s, value, x, more) => {
+            const point = { s, energy: value, atoms: atomsAt(atoms, x) };
+            points.push({ ...point, more });
+            report('point', { side, ...point });
         };
         const { curvature, away } = leave(H, top, masses, side ? -1 : 1);
         const surface = new Surface({ ...input, atoms }, only(report), options);
@@ -58,14 +59,14 @@ export async function reactionPath(input, saddle, report = () => {}, options = {
             const next = positionsOf(value.atoms);
             s += Math.sqrt(next.reduce((sum, v, i) => sum + masses[Math.floor(i / 3)] * (v - x[i]) ** 2, 0));
             [x, lowest] = [next, value.energy];
-            add(s, lowest, x);
+            add(s, lowest, x, value.more);
         }, { ...options, start: last.orbitals });
         sides.push({ points, end: { energy: end.energy.total, atoms: end.atoms, modes: end.modes, converged: end.optimization.converged } });
     }
     sides.sort((a, b) => b.end.energy - a.end.energy);
     const [before, after] = sides.map(side => side.points);
     return {
-        points: [...before.reverse().map(p => ({ ...p, s: -p.s })), { s: 0, energy, atoms }, ...after],
+        points: [...before.reverse().map(p => ({ ...p, s: -p.s })), { s: 0, energy, atoms, more: options.also?.(saddle.calc) }, ...after],
         ends: sides.map(side => side.end),
     };
 }
@@ -84,15 +85,25 @@ function leave(H, x, masses, sign) {
 async function descend(surface, here, { H, step, change, masses }, add) {
     let length = FIRST;
     let s = 0;
+    let first = true;
+    here = { ...here, s };
     for (let k = 1; k <= MAX_POINTS; k++) {
         const x = here.x.map((v, i) => v + step[i]);
-        const { energy, g, force, result } = await surface.visit(x, { ...TIGHT, start: here.orbitals });
-        if (energy > here.energy) break;
+        const { energy, g, force, result, more } = await surface.visit(x, { ...TIGHT, start: here.orbitals });
+        if (energy > here.energy) {
+            // The way down can bend up again close to the top: take a shorter first step
+            if (!first || length < SHORTEST) break;
+            length /= 2;
+            step = step.map(v => v / 2);
+            change /= 4;
+            continue;
+        }
+        first = false;
         const error = Math.abs(energy - here.energy - change);
         updateBofill(H, step, g.map((v, i) => v - here.g[i]));
         s += length;
         here = { x, s, energy, g, orbitals: result.calc.orbitals };
-        add(s, energy, x);
+        add(s, energy, x, more);
         if (force < FLAT) break;
         if (k % LIFETIME === 0 || error > HOPELESS) {
             await surface.timed('hessian', async () => {

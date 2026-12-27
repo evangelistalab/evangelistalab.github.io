@@ -24,9 +24,9 @@ export const atomsAt = (atoms, x) => atoms.map(({ symbol }, i) => {
 });
 
 export class Surface {
-    // input, report and options as in runSCF
-    constructor(input, report = () => {}, options = {}) {
-        Object.assign(this, { input, report, options });
+    // input, report and options as in runSCF, and also(calc), for more to keep of each point
+    constructor(input, report = () => {}, { also = null, ...options } = {}) {
+        Object.assign(this, { input, report, also, options });
         this.steps = [];                // { step, energy, change, force } of each visit
         this.time = {};
     }
@@ -42,25 +42,25 @@ export class Surface {
 
     // Calculate { x, energy, g, force, result }: the gradient g, the largest force, and the
     // result of runSCF. Reports 'step' before, and 'geometry' ({ step, atoms, energy, change,
-    // force }) after it. If the journal has this point, the calc of the result is not complete (see
+    // force, more }) after it, where more is what also returned. If the journal has this point, the calc of the result is not complete (see
     // saved.js).
     async visit(x, options = {}) {
         const step = this.steps.length + 1;
         this.report('step', step);
         const atoms = atomsAt(this.input.atoms, x);
         const { pack, unpack, check } = asResult(this.input, atoms, options.tolerance);
-        const { result, g } = await remember('visit', async () => {
+        const { result, g, more } = await remember('visit', async () => {
             const found = await runSCF({ ...this.input, atoms }, this.report, { ...this.options, ...options });
             if (!found.converged) throw new Error(`The SCF did not converge at step ${step} of the search.`);
             this.report('stage', 'Forces');
-            return { result: found, g: await this.timed('gradient', () => nuclearGradient(found.calc)) };
-        }, { check, pack: ({ result: r, g: forces }) => ({ ...pack(r), g: forces }), unpack: entry => ({ result: unpack(entry), g: entry.g }) });
+            return { result: found, more: this.also?.(found.calc), g: await this.timed('gradient', () => nuclearGradient(found.calc)) };
+        }, { check, pack: ({ result: r, ...rest }) => ({ ...pack(r), ...rest }), unpack: ({ g: forces, more: other, ...entry }) => ({ result: unpack(entry), g: forces, more: other }) });
         addTimes(this.time, result.time);
         const energy = result.energy.total;
         const force = largest(g);
         this.steps.push({ step, energy, change: this.steps.length ? energy - this.steps.at(-1).energy : null, force });
-        this.report('geometry', { ...this.steps.at(-1), atoms });
-        return { x, energy, g, force, result };
+        this.report('geometry', { ...this.steps.at(-1), atoms, more });
+        return { x, energy, g, force, result, more };
     }
 
     // Are the orbitals at a visited point a minimum of the energy too?

@@ -1,7 +1,7 @@
 // The panel with the 3D view: what it shows, its caption, and its controls.
 
 import { $, el, fixed, markPicked, percent, signed, wavenumber } from './dom.js';
-import { bondName, electronvolts, keyOf, nanometers, orbitalName, spinName, stateName } from './names.js';
+import { bondName, electronvolts, flowName, keyOf, nanometers, orbitalName, spinName, stateName } from './names.js';
 import { createViewer } from './viewer.js';
 import { KJ } from '../core/units.js';
 
@@ -25,16 +25,21 @@ export function createView(request, tell) {
     const swing = { playing: true, amplitude: 0.7, arrows: false };
     let route = null;               // the path that the atoms are on
     let traveling = true;           // along it
+    let frames = null;              // { flow, list }: the fields of an orbital that moves, at the points of the path
 
     function send() {
         waiting = true;
-        request(next);
+        const { frame, ...message } = next;
+        if (frames) frames.asked = frame;
+        request(message);
         next = null;
     }
 
     function show(what) {
         const moving = what.mode !== undefined;
         const going = what.point !== undefined;
+        // Keep following an orbital from point to point
+        if (going) what = { ...what, flow: (what.flow === undefined ? shown?.flow : what.flow) ?? null };
         // Picking the same mode again stops it, or lets it go on
         if (moving && shown?.mode === what.mode) return setSwing({ playing: !swing.playing });
         if (going) {
@@ -45,13 +50,17 @@ export function createView(request, tell) {
             leavePath();
             if (shown?.mode !== undefined || moving) viewer.vibrate(moving ? result.vibrations.modes[what.mode].displacements : null);
         }
+        const before = shown;
         shown = what;
         latest++;                   // forget a field that is still on its way
         next = null;
         if (going) {
             clearFields();
-            viewer.setTravel({ at: what.point });
-            setTraveling(Boolean(what.playing) && !stillness.matches);
+            // An orbital joins the atoms where they are
+            const here = before?.point === what.point && before.flow !== what.flow;
+            if (!here) viewer.setTravel({ at: what.point });
+            setTraveling((here ? traveling : Boolean(what.playing)) && !stillness.matches);
+            follow(what.flow);
         } else if (moving) {
             clearFields();
             if (!stillness.matches) setSwing({ playing: true });
@@ -66,13 +75,37 @@ export function createView(request, tell) {
 
     // The atoms went on to a point of the path
     function arrive(point) {
-        shown = { point };
+        shown = { point, flow: shown.flow };
         describe();
     }
 
+    // Get the fields of an orbital at all points of the path, one after the other, those from here on first
+    function follow(flow) {
+        if (flow === null) {
+            frames = null;
+            return;
+        }
+        setIsovalue(isovalues.orbital);
+        frames = frames?.flow === flow && frames.route === route ? frames : { flow, route, list: new Array(route.points.length).fill(null) };
+        viewer.setFrames(frames.list, isovalues.orbital);
+        askFrame();
+    }
+
+    function askFrame() {
+        const { list } = frames;
+        const k = [...list.keys()].map(i => (i + shown.point) % list.length).find(i => !list[i]);
+        if (k === undefined) return;
+        next = { id: latest, what: { flow: frames.flow, point: route.points[k].index }, box: viewer.getBox(), frame: k };
+        if (!waiting) send();
+    }
+
     function leavePath() {
-        if (route) viewer.travel(null, result.atoms);
+        if (route) {
+            viewer.travel(null, result.atoms);
+            clearFields();
+        }
         route = null;
+        frames = null;
     }
 
     function clearFields() {
@@ -83,9 +116,9 @@ export function createView(request, tell) {
     }
 
     function describe() {
-        markPicked(shown ? keyOf(shown) : null);
+        markPicked(...(shown ? [keyOf(shown)] : []), ...(typeof shown?.flow === 'number' ? [`flow-${shown.flow}`] : []));
         const [moving, going] = [shown?.mode !== undefined, shown?.point !== undefined];
-        $('iso').hidden = moving || going;
+        $('iso').hidden = moving || (going && shown.flow === null);
         $('motion').hidden = !moving;
         $('travel').hidden = !going;
         if (going) {
@@ -98,11 +131,12 @@ export function createView(request, tell) {
         tell(shown);
     }
 
-    function caption({ orbital, local, spin, density, mode, state, point }) {
+    function caption({ orbital, local, spin, density, mode, state, point, flow }) {
         if (point !== undefined) {
             const { points } = result.path;
             const where = { 0: 'Start', [points.length - 1]: 'End', [points.findIndex(p => p.s === 0)]: 'Transition state' }[point] ?? 'On the path';
-            return `${where} · ${fixed((points[point].energy - points[0].energy) * KJ, 1)} kJ/mol`;
+            const name = flow === null ? '' : `${flowName(result.path.orbitals[flow], result.atoms)}${spinName(result.path.orbitals[flow].spin, result.restricted)} · `;
+            return `${name}${where} · ${fixed((points[point].energy - points[0].energy) * KJ, 1)} kJ/mol`;
         }
         if (mode !== undefined) return `Mode ${mode + 1} · ${wavenumber(result.vibrations.modes[mode].frequency)} cm⁻¹`;
         if (density) return { total: 'Electron density', spin: 'Spin density (α − β)', potential: 'Electrostatic potential on a surface of constant density' }[density];
@@ -214,7 +248,11 @@ export function createView(request, tell) {
 
         receive({ id, fields, potential }) {
             waiting = false;
-            if (id === latest) {
+            if (id === latest && frames) {
+                [frames.list[frames.asked]] = fields;
+                viewer.setFrames(frames.list, isovalues.orbital);
+                askFrame();
+            } else if (id === latest) {
                 drawn = fields.length ? { what: shown, fields, potential, box: viewer.getBox() } : null;
                 const range = viewer.setFields(fields, isovalues[kindOf(shown)], potential);
                 $('scale').hidden = !range;
