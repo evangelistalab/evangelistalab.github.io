@@ -29,6 +29,7 @@
 import { addProjectorHessian } from './ecp.js';
 import { toFitted } from './fit.js';
 import { energyWeighted, fittedDensities } from './gradient.js';
+import { remember } from './journal.js';
 import { axpy, density, matmul, part, stack, total } from './linalg.js';
 import { kernels, put64, read, scoped, zeros64 } from './native.js';
 import { nonlocalHessian } from './nonlocal.js';
@@ -51,7 +52,7 @@ export async function nuclearHessian(calc, report = () => {}) {
         throw new Error('This molecule is too large for frequencies with exact exchange in the browser. PBE, BLYP and r²SCAN need much less memory.');
     }
     report('stage', 'Second derivatives');
-    const { hess, dipoles, SO, FO } = await fixedOrbitals(calc, space.Os);
+    const { hess, dipoles, SO, FO } = await remember('fixed', () => fixedOrbitals(calc, space.Os));
 
     report('stage', 'Response of the orbitals');
     await space.prepare({ matrices: 1 });

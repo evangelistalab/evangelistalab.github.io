@@ -15,8 +15,10 @@
 // barriers, and between molecules that hardly attract each other.
 
 import { nuclearHessian } from './hessian.js';
+import { remember } from './journal.js';
 import { axpy, dot, matmul } from './linalg.js';
 import { MAX_FORCE } from './optimize.js';
+import { loaded } from './saved.js';
 import { Surface, atomsAt, pointsOf, positionsOf } from './surface.js';
 import { curvatures, imaginary, normalModes, restoreInvariance } from './vibrations.js';
 
@@ -42,7 +44,7 @@ export async function findStationaryPoint(input, order, report = () => {}, { sta
     let exact = null;                                   // what nuclearHessian returned here
     let age = 0;                                        // steps since then
     const differentiate = async () => {
-        exact = await surface.timed('hessian', () => nuclearHessian(here.result.calc, report));
+        exact = await surface.timed('hessian', () => remember('hessian', async () => nuclearHessian(await loaded(here.result), report), { check: String(here.x) }));
         H = restoreInvariance(exact.hess, input.atoms.length);
         age = 0;
     };

@@ -11,6 +11,7 @@
 //   changes C1 of the occupied orbitals, or matrices times these, n × no, as an array
 //     for each spin.
 
+import { note, noted, remember } from './journal.js';
 import { axpy, columns, dot, eigh, largest, matmul, part, stack, total } from './linalg.js';
 import { NO_MEMORY, describe } from './native.js';
 import { nonlocalChanges, nonlocalPotential } from './nonlocal.js';
@@ -222,7 +223,21 @@ export class OrbitalSpace {
     // the exchange is as slow. field: solve (A − B) U = R instead, which has no such part;
     // triplet: for opposite changes of the two spins of a closed shell.
     // progress(fraction)
-    async solve(R, { field = false, triplet = false, progress = () => {} } = {}) {
+    solve(R, options = {}) {
+        const check = `${R.length} ${Boolean(options.field)} ${Boolean(options.triplet)}`;
+        return remember('response', async () => {
+            // Go on from the last approximation, if this stopped before
+            const U = await noted('approximation', check);
+            const save = found => note('approximation', () => (U ? found.map((u, k) => u + U[k]) : found.slice()), check);
+            if (!U) return this.solveFor(R, { ...options, save });
+            const [before] = await this.multiply(U, options.field ? { symmetric: false, antisymmetric: true } : { triplet: options.triplet });
+            const more = await this.solveFor(R.map((r, k) => r - before[k]), { ...options, save });
+            axpy(1, U, more);
+            return more;
+        }, { check });
+    }
+
+    async solveFor(R, { field = false, triplet = false, progress = () => {}, save }) {
         const target = new Float64Array(R.length / this.size).fill(CONVERGED);
         const count = target.length;
         const byGaps = async r => {
@@ -232,16 +247,16 @@ export class OrbitalSpace {
         };
         if (field) {
             if (!this.exact) return byGaps(R);
-            return this.conjugateGradients(R, target, async X => (await this.multiply(X, { symmetric: false, antisymmetric: true }))[0], byGaps, progress);
+            return this.conjugateGradients(R, target, async X => (await this.multiply(X, { symmetric: false, antisymmetric: true }))[0], byGaps, progress, save);
         }
         const full = async X => (await this.multiply(X, { triplet }))[0];
-        if (this.exact && !this.stored) return this.conjugateGradients(R, target, full, byGaps, progress);
+        if (this.exact && !this.stored) return this.conjugateGradients(R, target, full, byGaps, progress, save);
         const rough = async X => (await this.multiply(X, { rough: true, triplet }))[0];
         const nearly = r => this.conjugateGradients(r, Array.from({ length: r.length / this.size }, (_, y) => ROUGH * largest(part(r, y, this.size))), rough, byGaps);
         const here = this.responseGrid ? nearly : byGaps;
-        if (!await this.startSolver(count)) return this.conjugateGradients(R, target, full, here, progress);
+        if (!await this.startSolver(count)) return this.conjugateGradients(R, target, full, here, progress, save);
         try {
-            return await this.conjugateGradients(R, target, full, async r => await this.solveOnGpu(r, triplet) ?? here(r), progress);
+            return await this.conjugateGradients(R, target, full, async r => await this.solveOnGpu(r, triplet) ?? here(r), progress, save);
         } finally {
             await this.pool.run('stopSolver', () => null);
         }
@@ -282,7 +297,7 @@ export class OrbitalSpace {
 
     // The same for some symmetric product multiply(X), until no error of vector y is larger
     // than target[y]. precondition(R) gives approximate solutions, not always the same ones.
-    async conjugateGradients(R, target, multiply, precondition, progress = () => {}) {
+    async conjugateGradients(R, target, multiply, precondition, progress = () => {}, save = () => {}) {
         const { size } = this;
         const U = new Float64Array(R.length);
         let left = Array.from(target, (_, y) => ({ y, r: part(R, y, size).slice(), u: part(U, y, size), p: null, rz: 0 }));
@@ -307,6 +322,7 @@ export class OrbitalSpace {
                 axpy(-a, Ap, q.r);
             });
             left = unsolved();
+            if (left.length) save(U);
             progress(1 - Math.log(Math.max(1, ...left.map(excess))) / Math.log(start));
         }
         return U;

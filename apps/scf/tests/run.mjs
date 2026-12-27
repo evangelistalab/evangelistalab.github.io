@@ -14,13 +14,13 @@ import { availableParallelism } from 'node:os';
 
 const PROGRAMS = ['pyscf', 'psi4', 'dftd3'];
 const BUILDS = ['fma', 'plain'];
-const COSTLY = ['excited', 'vibrations'];       // the slowest go first
+const COSTLY = ['excited', 'vibrations', 'restart'];       // the slowest go first
 const MAX_PROCESSES = 8;
 
 const words = process.argv.slice(2);
 const names = PROGRAMS.flatMap(program => Object.entries(JSON.parse(readFileSync(new URL(`references/${program}.json`, import.meta.url))))
     .flatMap(([kind, cases]) => Object.keys(cases).map(key => `${kind} ${key} ${program}`)));
-names.push('structure h2o2 geometry');
+names.push('structure h2o2 geometry', ...['raman', 'path', 'excited', 'couplings', 'interaction'].map(task => `restart ${task} uninterrupted`));
 const queues = new Map(BUILDS.map(build => [build, names.map(name => `${name} ${build}`)
     .filter(name => words.every(w => name.split(' ').includes(w)))
     .sort((a, b) => COSTLY.includes(b.split(' ')[0]) - COSTLY.includes(a.split(' ')[0]))]));

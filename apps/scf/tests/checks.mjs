@@ -12,10 +12,10 @@ if (build === 'plain') {
 
 const [
     { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors }, { polarizabilityDerivatives },
-    { findStationaryPoint }, { reactionPath }, { findParts }, { interactionEnergy }, { bonding }, { reducedCouplings }, { spinLines },
+    { findStationaryPoint }, { reactionPath }, { findParts }, { interactionEnergy }, { bonding }, { reducedCouplings }, { spinLines }, { calculate: runAll }, { closeJournal, listSaved, openJournal, useDisk },
     { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units, { density, dot },
 ] = await Promise.all([
-    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path', 'parts', 'counterpoise', 'bonding', 'couplings', 'spins',
+    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path', 'parts', 'counterpoise', 'bonding', 'couplings', 'spins', 'calculate', 'journal',
     'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units', 'linalg',
 ].map(name => import(`../core/${name}.js`)));
 if (buildOfKernels() !== { fma: 'kernels-fma', plain: 'kernels' }[build]) throw new Error(`This program cannot test the build ${build}.`);
@@ -65,6 +65,31 @@ function looser(key, program) {
     const { grid, long } = METHODS[key.split(' ')[2].replace('-d3', '')];
     return grid || (long && program === 'psi4') ? 10 : 1;
 }
+
+// A disk for the journal in memory
+function makeDisk(tables = { about: new Map(), entries: new Map() }) {
+    const keys = (name, start) => [...tables[name].keys()].filter(key => key.startsWith(start));
+    return {
+        copy: () => makeDisk({ about: new Map(tables.about), entries: new Map(tables.entries) }),
+        get: async (name, key) => structuredClone(tables[name].get(key)),
+        all: async name => structuredClone([...tables[name].values()]),
+        keys: async (name, start) => keys(name, start),
+        change: async changes => structuredClone(changes).forEach(({ name, key, start, value }) => {
+            if (start === undefined) tables[name].set(key, value);
+            else keys(name, start).forEach(k => tables[name].delete(k));
+        }),
+    };
+}
+
+// What to calculate for the tests of restarts
+const RESTARTS = {
+    raman: ['h2o', { optimize: true, vibrations: true, raman: true }, r => ({ vibrations: r.vibrations.modes.map(m => [m.frequency, m.scattering.activity]).flat() })],
+    path: ['hcn-ts', { transition: true, vibrations: true, path: true }, r => ({ path: r.path.points.map(p => p.energy), ends: r.path.ends.map(e => e.energy) })],
+    excited: ['h2o2', { excited: { count: 3, spins: 'both' } }, r => ({ excited: r.excited.states.map(s => s.energy) })],
+    couplings: ['h2o', { magnetic: true, couplings: true }, r => ({ shieldings: r.magnetic.shieldings.map(s => s.isotropic), couplings: r.magnetic.couplings.list.map(c => c.J) })],
+    interaction: ['h2o-dimer', { interaction: { chosen: null } }, r => ({ interaction: r.interaction.energy })],
+};
+const RESTART_LIMITS = { vibrations: 0.05, path: 1e-6, ends: 1e-7, excited: 1e-6, shieldings: 1e-3, couplings: 1e-3, interaction: 1e-7, energy: 1e-7 };
 
 // Each returns the quantities to compare: [name, found, expected, limit]
 const kinds = {
@@ -314,6 +339,37 @@ const kinds = {
     },
 
     // Without a reference: what follows from the coordinates
+    // A calculation that stops at some points, and goes on with what is on disk
+    async restart(key) {
+        const [name, tasks, numbers] = RESTARTS[key];
+        const { charge = 0, multiplicity = 1 } = molecules[name];
+        const input = { atoms: atomsOf(name), charge, multiplicity, method: 'pbe0', basis: 'def2-svp', dispersion: false, solvent: null, grid: 'coarse', guess: 'sap', along: null, ...tasks };
+        const run = async disk => {
+            let iterations = 0;
+            useDisk(disk, { soon: 0, every: 0 });
+            await openJournal(input, null);
+            const { result } = await runAll(input, kind => { iterations += kind === 'iteration' ? 1 : 0; });
+            await closeJournal(true);
+            return { iterations, energy: result.energy.total, ...numbers(result) };
+        };
+        const states = [];                      // of the disk, after each change
+        const disk = makeDisk();
+        const whole = await run({ ...disk, change: async changes => {
+            await disk.change(changes);
+            states.push(disk.copy());
+        } });
+        states.pop();                           // the end leaves nothing
+        const out = [];
+        for (const part of [0.05, 0.25, 0.5, 0.75, 0.95, 1]) {
+            const again = await run(states[Math.min(Math.floor(part * states.length), states.length - 1)]);
+            const { iterations, ...found } = again;
+            for (const [quantity, value] of Object.entries(found)) out.push([quantity, value, whole[quantity], RESTART_LIMITS[quantity]]);
+            // The first few may come again
+            out.push(['iterations again', Math.max(0, iterations - (part < 1 ? whole.iterations + 2 : whole.iterations / 2)), 0, 0]);
+        }
+        return [...out, ['left on disk', (await listSaved()).length, 0, 0]];
+    },
+
     async structure() {
         const atoms = atomsOf('h2o2');
         const [[, , , , angle]] = structure.findDihedrals(atoms, structure.findBonds(atoms));
@@ -359,7 +415,7 @@ process.on('message', async name => {
     const [kind, ...key] = name.split(' ').slice(0, -2);
     const program = name.split(' ').at(-2);
     try {
-        if (!references.has(program)) references.set(program, kind === 'structure' ? {} : read(`references/${program}.json`));
+        if (!references.has(program)) references.set(program, ['structure', 'restart'].includes(kind) ? {} : read(`references/${program}.json`));
         const compared = await kinds[kind](key.join(' '), references.get(program)[kind]?.[key.join(' ')], program);
         process.send({ errors: compared.map(([quantity, found, expected, limit]) => ({ quantity, error: difference(found, expected), limit })) });
     } catch (err) {

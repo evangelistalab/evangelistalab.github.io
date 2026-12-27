@@ -26,9 +26,10 @@
 
 import { momentumMatrices } from './dichroism.js';
 import { addProjectorVelocity } from './ecp.js';
-import { columns, dot, eigh, matmul, part } from './linalg.js';
+import { note, noted } from './journal.js';
+import { columns, dot, eigh, matmul, part, stack } from './linalg.js';
 import { OrbitalSpace } from './orbital-space.js';
-import { SmallSpace } from './small-space.js';
+import { SmallSpace, orthonormal } from './small-space.js';
 import { ALPHA } from './units.js';
 
 const CONVERGED = 1e-4;                 // norm of the errors of the equations
@@ -130,6 +131,9 @@ async function lowestStates(space, { count, triplet, tamm }, progress) {
     // Start from the smallest energy differences
     let trial = new Float64Array(followed * size);
     Array.from(gaps.keys()).sort((a, b) => gaps[a] - gaps[b]).slice(0, followed).forEach((k, y) => { trial[y * size + k] = 1; });
+    // Or from the last approximation, if this stopped before
+    const check = `${size} ${count} ${triplet} ${tamm}`;
+    trial = await noted('states', check) ?? trial;
     const small = new SmallSpace(size);
     let first = null;
     let done = 0;
@@ -147,6 +151,7 @@ async function lowestStates(space, { count, triplet, tamm }, progress) {
         first ??= Math.max(worst, 10 * CONVERGED);
         done = Math.max(done, Math.log(worst / first) / Math.log(CONVERGED / first));
         progress(done);
+        note('states', () => orthonormal(stack(states.flatMap(({ R, L }) => (tamm ? [R] : [R, L]))), size), check);
         trial = small.newDirections(matter.filter(s => s.error > CONVERGED), gaps);
         // Converged, or the small space is complete
         if (!trial.length) return states.filter((s, k) => k < count || s.omega < last + DEGENERATE);

@@ -46,6 +46,14 @@
             <h1>Hartree–Fock and DFT in Your Browser <span class="qc-tag">Experimental</span></h1>
         </div>
 
+        <div id="qc-saved" class="qc-saved" role="region" aria-label="Saved calculation" hidden>
+            <p class="qc-small"></p>
+            <div class="qc-chips">
+                <button type="button" id="qc-continue" class="qc-chip"></button>
+                <button type="button" id="qc-forget" class="qc-chip">Discard</button>
+            </div>
+        </div>
+
         <div class="qc-app">
             <section class="qc-panel qc-input" aria-labelledby="qc-input-heading">
                 <div class="qc-brief">
@@ -594,6 +602,8 @@
                 sent to a server. Pick a molecule or type your own geometry, choose a method, and calculate its
                 energy, structure, spectra and other properties. A change of the molecule or the settings calculates the energy
                 again; everything else waits until you ask for it.</p>
+            <p>If this page closes or crashes during a calculation that takes more than a moment, it offers to go on when you
+                open it again. The steps so far, and your last results, stay in this browser for two weeks.</p>
             <p>Both Hartree–Fock and Kohn–Sham DFT find the best single determinant for an effective Hamiltonian that
                 depends on its own orbitals, so the equations are solved over and over until nothing changes: the
                 self-consistent field (SCF). Closed shells use the same orbitals for ↑ and ↓ electrons; everything

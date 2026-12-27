@@ -8,6 +8,7 @@
 //
 // That needs no new integrals over three functions.
 
+import { remember } from './journal.js';
 import { runSCF } from './scf.js';
 
 const sum = values => values.reduce((a, b) => a + b, 0);
@@ -26,16 +27,18 @@ export async function interactionEnergy(input, { atoms, energy, calc }, parts, r
     };
     for (const [k, part] of found.entries()) {
         begin(`Molecule ${k + 1} with the functions of all`, k);
-        const { total, dispersion } = await calc.within(part);
+        const { total, dispersion } = await remember('inside', () => calc.within(part));
         part.inside = total;
         dispersions.push(dispersion);
     }
     for (const [k, part] of found.entries()) {
         begin(`Molecule ${k + 1} on its own`, parts.length + k);
         const own = { ...input, atoms: part.atoms.map(i => atoms[i]), charge: part.charge, multiplicity: part.multiplicity };
-        const alone = await runSCF(own, () => {}, { check: true });
-        if (!alone.converged) throw new Error(`The calculation of molecule ${k + 1} on its own did not converge.`);
-        part.alone = alone.energy.total;
+        part.alone = await remember('alone', async () => {
+            const { converged, energy: { total } } = await runSCF(own, () => {}, { check: true });
+            if (!converged) throw new Error(`The calculation of molecule ${k + 1} on its own did not converge.`);
+            return total;
+        });
     }
     return {
         parts: found, energy: energy.total - sum(found.map(p => p.inside)), uncorrected: energy.total - sum(found.map(p => p.alone)),

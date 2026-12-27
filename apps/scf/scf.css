@@ -597,6 +597,22 @@
     background: var(--red);
 }
 
+/* Offers to go on with a calculation that stopped */
+.qc-saved {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    margin: 0 0 14px;
+    padding: 8px 14px;
+    border-left: 3px solid var(--gold);
+    background: color-mix(in srgb, var(--gold) 10%, transparent);
+}
+
+.qc-saved > * {
+    margin: 0;
+}
+
 .qc-progress {
     position: absolute;
     bottom: 0;

@@ -13,6 +13,7 @@
 
 import { momentumMatrices } from './dichroism.js';
 import { nuclearGradient } from './gradient.js';
+import { remember } from './journal.js';
 import { axpy, dot, matmul, part } from './linalg.js';
 import { OrbitalSpace } from './orbital-space.js';
 
@@ -44,17 +45,19 @@ export async function polarizabilityDerivatives(calc, turned, progress = () => {
         }
         return { grad, x: space.unmix(inside.Os, S) };
     };
-    const { grad: still } = await slopes([0, 0, 0], new Float64Array(space.size));
+    const { grad: still } = await remember('still', () => slopes([0, 0, 0], new Float64Array(space.size)));
     const G = new Float64Array(9 * n3);
     for (const [d, direction] of DIRECTIONS.entries()) {
         const field = direction.map(v => FIELD * v);
         const first = matmul(Float64Array.from(field), turned, 1, 3, space.size);
-        const along = await slopes(field, first);
-        progress((2 * d + 1) / (2 * DIRECTIONS.length));
-        // Against the field, the even orders are the same
-        const against = await slopes(field.map(f => -f), along.x.map((v, k) => v - 2 * first[k]));
+        const s = await remember('direction', async () => {
+            const along = await slopes(field, first);
+            progress((2 * d + 1) / (2 * DIRECTIONS.length));
+            // Against the field, the even orders are the same
+            const against = await slopes(field.map(f => -f), along.x.map((v, k) => v - 2 * first[k]));
+            return still.map((g, x) => along.grad[x] + against.grad[x] - 2 * g);
+        });
         progress((d + 1) / DIRECTIONS.length);
-        const s = still.map((g, x) => along.grad[x] + against.grad[x] - 2 * g);
         axpy(1, matmul(Float64Array.from({ length: 9 }, (_, kl) => {
             const [k, l] = [Math.floor(kl / 3), kl % 3];
             return -(5 / 4 * direction[k] * direction[l] - (k === l ? 1 / 4 : 0)) / FIELD ** 2;

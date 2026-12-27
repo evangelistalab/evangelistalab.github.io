@@ -8,7 +8,9 @@
 // McIver, J. Chem. Phys. 88, 922). H is updated with the forces, and exact every few steps.
 
 import { nuclearHessian } from './hessian.js';
+import { remember } from './journal.js';
 import { matmul } from './linalg.js';
+import { loaded } from './saved.js';
 import { TIGHT, findStationaryPoint, updateBofill } from './stationary.js';
 import { massOf } from './structure.js';
 import { Surface, atomsAt, pointsOf, positionsOf } from './surface.js';
@@ -84,17 +86,18 @@ async function descend(surface, here, { H, step, change, masses }, add) {
     let s = 0;
     for (let k = 1; k <= MAX_POINTS; k++) {
         const x = here.x.map((v, i) => v + step[i]);
-        const { energy, g, force, result: { calc } } = await surface.visit(x, { ...TIGHT, start: here.orbitals });
+        const { energy, g, force, result } = await surface.visit(x, { ...TIGHT, start: here.orbitals });
         if (energy > here.energy) break;
         const error = Math.abs(energy - here.energy - change);
         updateBofill(H, step, g.map((v, i) => v - here.g[i]));
         s += length;
-        here = { x, s, energy, g, orbitals: calc.orbitals };
+        here = { x, s, energy, g, orbitals: result.calc.orbitals };
         add(s, energy, x);
         if (force < FLAT) break;
         if (k % LIFETIME === 0 || error > HOPELESS) {
             await surface.timed('hessian', async () => {
-                H = restoreInvariance((await nuclearHessian(calc, surface.report)).hess, masses.length);
+                const { hess } = await remember('hessian', async () => nuclearHessian(await loaded(result), surface.report), { check: String(x) });
+                H = restoreInvariance(hess, masses.length);
             }).catch(() => {});                         // the updated one will do
         }
         if (error > WRONG) length = Math.max(length / 1.5, SHORTEST);

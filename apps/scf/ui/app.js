@@ -12,6 +12,7 @@ import { createView } from './view.js';
 import { countFunctions, loadSet, missingFrom } from '../core/basis.js';
 import { BASES, ELEMENTS } from '../core/elements.js';
 import { METHODS } from '../core/functionals.js';
+import { forget, idOf, listSaved } from '../core/journal.js';
 import { buildOfKernels } from '../core/native.js';
 import { checkParts } from '../core/parts.js';
 import { SOLVENTS } from '../core/solvents.js';
@@ -26,6 +27,7 @@ const EDGES = [3, 36];          // atomic numbers with 1s electrons below the va
 // it being a stationary point.
 const TASKS = {
     energy: {},
+    restore: { restore: true },
     optimize: { optimize: true },
     transition: { transition: true, vibrations: true },
     path: { transition: true, vibrations: true, path: true },
@@ -50,6 +52,8 @@ let history = [];               // SCF iterations at the latest geometry
 let steps = [];                 // steps of the latest geometry optimization
 let optimizing = false;         // is it taking steps?
 let passed = [];                // points of the latest reaction path
+let saved = null;               // record of a calculation to go on with, from listSaved
+let recovered = false;          // does this one go on with such a calculation?
 let chosen = null;              // charge and multiplicity of each molecule, if not found by the program
 let original = null;            // geometry text before the program changed it, to go back
 
@@ -113,7 +117,7 @@ function readInput(options = {}) {
         optimize: Boolean(options.optimize), transition: Boolean(options.transition), along: options.along ?? null, path: Boolean(options.path),
         vibrations: Boolean(options.vibrations), raman: Boolean(options.raman), magnetic: Boolean(options.magnetic), couplings: Boolean(options.couplings),
         excited: options.excited ? { count, spins: $('spins').value, tamm: $('theory').value === 'tamm', edge: $('edge').value || null } : null,
-        interaction: options.interaction ? { chosen } : null,
+        interaction: options.interaction ? { chosen } : null, restore: Boolean(options.restore),
     };
 }
 
@@ -170,6 +174,53 @@ function stopWorker() {
     run++;
 }
 
+// What a calculation is, in words, and the tab with its results
+const TABS = {
+    optimize: 'structure', transition: 'path', path: 'path', excited: 'excited', interaction: 'interaction', magnetic: 'magnetic', couplings: 'magnetic', raman: 'vibrations', vibrations: 'vibrations',
+};
+const TITLES = {
+    energy: 'Energy', optimize: 'Optimization', transition: 'Search for the transition state', path: 'Reaction path', excited: 'Excited states', interaction: 'Interaction energy',
+    magnetic: 'Magnetic properties', couplings: 'Spin–spin couplings', raman: 'Raman spectrum', vibrations: 'Vibrations',
+};
+
+// Offer the latest calculation that did not end, or with results, else the latest that did, unless its
+// results are the ones here
+async function offerSaved({ results: ended = false } = {}) {
+    const all = await listSaved();
+    saved = all.find(({ kind, about }) => kind === 'run' && about) ?? (ended ? all.find(({ kind, about }) => kind === 'result' && about) : null) ?? null;
+    $('saved').hidden = !saved;
+    if (!saved) return;
+    const { kind, about, input: its, when, spent } = saved;
+    const what = `${TITLES[about.task] ?? 'Calculation'} of ${formulaOf(its.atoms)}, ${levelOf(its)}`;
+    const date = new Date(when);
+    const time = date.toLocaleString([], { timeStyle: 'short', ...(date.toDateString() === new Date().toDateString() ? {} : { dateStyle: 'medium' }) });
+    $('saved').querySelector('p').textContent = kind === 'run' ? `Not finished: ${what}. The first ${seconds(spent)} are saved (${time}).` : `Your last results are saved: ${what} (${time}).`;
+    $('continue').textContent = kind === 'run' ? 'Continue' : 'Show';
+}
+
+// Go on with it, with its input in the panel
+function goOn() {
+    const { kind, input: its, about } = saved;
+    markExample(null);
+    molecule = its.atoms;
+    $('geometry').value = formatGeometry(molecule, DECIMALS);
+    for (const id of ['charge', 'multiplicity', 'method', 'basis', 'grid', 'guess']) $(id).value = its[id];
+    $('solvent').value = its.solvent ?? '';
+    if (METHODS[its.method].d3) {
+        $('dispersion').disabled = false;
+        $('dispersion').value = its.dispersion ? 'd3' : 'none';
+    }
+    if (its.excited) {
+        updateEdges();
+        [$('edge').value, $('count').value, $('spins').value, $('theory').value] = [its.excited.edge ?? '', its.excited.count, its.excited.spins, its.excited.tamm ? 'tamm' : 'full'];
+    }
+    chosen = its.interaction?.chosen ?? null;
+    updateControls();
+    const open = about.opens ?? TABS[about.task] ?? null;
+    if (kind === 'run') start(about.task, { resetView: true, open, exactly: its });
+    else start('restore', { resetView: true, open });
+}
+
 function fail(message) {
     clear();
     setRunning(false);
@@ -205,8 +256,8 @@ function press({ dataset: { task: name, open } }) {
 }
 
 // optimize: before the task, unless the forces vanish; along: the direction in which to look for
-// a transition state, or null
-function start(name, { resetView = false, open = null, optimize = false, along = null } = {}) {
+// a transition state, or null; exactly: the input, if it is that of a saved calculation
+function start(name, { resetView = false, open = null, optimize = false, along = null, exactly = null } = {}) {
     tidyGeometry();
     if (name === 'optimize' && isStationary()) {
         setStatus('The forces already vanish at this geometry: there is nothing to optimize.');
@@ -217,16 +268,18 @@ function start(name, { resetView = false, open = null, optimize = false, along =
         if (open) results.openTab(open);
         return;
     }
-    if (isRunning()) stopWorker();      // an idle worker is kept, along with its helpers
+    const left = isRunning() ? input : null;
+    if (left) stopWorker();             // an idle worker is kept, along with its helpers
     run++;
     [task, opens] = [name, open];
     clear();
     try {
-        input = readInput({ optimize, along, ...TASKS[task] });
+        input = exactly ? { ...exactly, gpu: readInput().gpu } : readInput({ optimize, along, ...TASKS[task] });
     } catch (err) {
         fail(err.message);
         return;
     }
+    if (left && idOf(left) !== idOf(input)) forget(idOf(left));         // nobody wants to go on with that
     if (input.atoms !== molecule) setOriginal(null);
     molecule = input.atoms;
     view.setMolecule(molecule, { resetView });
@@ -236,6 +289,8 @@ function start(name, { resetView = false, open = null, optimize = false, along =
     results.drawProgress(history, steps);
     setRunning(true);
     setStatus('Starting…');
+    recovered = false;
+    $('saved').hidden = true;
     showPoint({ kind: 'unknown', name: 'Calculating…', detail: '' });
     if (!worker) {
         worker = new Worker(new URL('../core/worker.js', import.meta.url), { type: 'module' });
@@ -243,9 +298,10 @@ function start(name, { resetView = false, open = null, optimize = false, along =
         worker.onerror = e => {
             stopWorker();
             fail(e.message || 'The calculation could not start.');
+            offerSaved();
         };
     }
-    worker.postMessage({ type: 'run', id: run, input });
+    worker.postMessage({ type: 'run', id: run, input, about: { task, opens } });
 }
 
 function receive({ type, id, value, ...data }) {
@@ -261,6 +317,10 @@ function receive({ type, id, value, ...data }) {
     if (id !== run) return undefined;
     const prefix = optimizing && steps.length ? `Step ${steps.length + 1}. ` : '';
     const handlers = {
+        recovered() {
+            recovered = true;
+            setStatus('Going on from where this stopped…');
+        },
         step() {
             history = [];
             optimizing = value !== null;
@@ -296,6 +356,7 @@ function receive({ type, id, value, ...data }) {
         },
         error() {
             fail(data.message);
+            offerSaved();
         },
         result() {
             result = data.result;
@@ -334,6 +395,7 @@ function finish() {
 // What the last calculation did, and if something went wrong
 function summarize(moved) {
     const { converged, history: iterations, optimization, vibrations, excited, magnetic, interaction, path } = result;
+    if (input.restore && result.converged) return ['These are the saved results.'];
     if (!converged) return [`Not converged after ${iterations.length} iterations. The numbers below are not reliable.`, true];
     if (moved && !optimization.converged) return [`The forces do not vanish yet after ${steps.length} steps. Optimize again to go on from here.`, true];
     const error = (input.vibrations && vibrations.error) || (input.raman && vibrations.raman?.error) || (input.excited && excited.error)
@@ -349,7 +411,7 @@ function summarize(moved) {
     ];
     const text = done.join(' and ') || (input.optimize ? 'the forces vanish already'
         : input.transition ? 'this geometry is a transition state' : `converged in ${plural(iterations.length, 'iteration')}`);
-    return [`${text[0].toUpperCase()}${text.slice(1)} (${seconds(performance.now() - started)}).`];
+    return [`${text[0].toUpperCase()}${text.slice(1)} (${seconds(performance.now() - started)}${recovered ? ' since it went on' : ''}).`];
 }
 
 function setOriginal(text, label = '') {
@@ -560,6 +622,7 @@ $('again').addEventListener('click', () => {
 $('stop').addEventListener('click', () => {
     stopWorker();
     fail('Stopped.');
+    offerSaved();
 });
 $('geometry').addEventListener('keydown', e => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) start('energy');
@@ -619,4 +682,15 @@ $('copy').addEventListener('click', async () => {
     }, 1500);
 });
 
+$('continue').addEventListener('click', goOn);
+$('forget').addEventListener('click', async () => {
+    $('saved').hidden = true;
+    await forget(saved.id);
+});
+
 load(EXAMPLES[0]);
+// Again a bit later, as after a crash the browser may still think that a calculation runs
+await offerSaved({ results: true });
+setTimeout(() => {
+    if (saved?.kind !== 'run' && !isRunning()) offerSaved({ results: !$('saved').hidden });
+}, 1500);

@@ -4,7 +4,9 @@
 
 import { Clock, addTimes } from './clock.js';
 import { nuclearGradient } from './gradient.js';
+import { remember } from './journal.js';
 import { largest } from './linalg.js';
+import { asResult, loaded } from './saved.js';
 import { runSCF, summary } from './scf.js';
 import { examine } from './second-order.js';
 import { BOHR } from './units.js';
@@ -40,16 +42,20 @@ export class Surface {
 
     // Calculate { x, energy, g, force, result }: the gradient g, the largest force, and the
     // result of runSCF. Reports 'step' before, and 'geometry' ({ step, atoms, energy, change,
-    // force }) after it.
+    // force }) after it. If the journal has this point, the calc of the result is not complete (see
+    // saved.js).
     async visit(x, options = {}) {
         const step = this.steps.length + 1;
         this.report('step', step);
         const atoms = atomsAt(this.input.atoms, x);
-        const result = await runSCF({ ...this.input, atoms }, this.report, { ...this.options, ...options });
-        if (!result.converged) throw new Error(`The SCF did not converge at step ${step} of the search.`);
+        const { pack, unpack, check } = asResult(this.input, atoms, options.tolerance);
+        const { result, g } = await remember('visit', async () => {
+            const found = await runSCF({ ...this.input, atoms }, this.report, { ...this.options, ...options });
+            if (!found.converged) throw new Error(`The SCF did not converge at step ${step} of the search.`);
+            this.report('stage', 'Forces');
+            return { result: found, g: await this.timed('gradient', () => nuclearGradient(found.calc)) };
+        }, { check, pack: ({ result: r, g: forces }) => ({ ...pack(r), g: forces }), unpack: entry => ({ result: unpack(entry), g: entry.g }) });
         addTimes(this.time, result.time);
-        this.report('stage', 'Forces');
-        const g = await this.timed('gradient', () => nuclearGradient(result.calc));
         const energy = result.energy.total;
         const force = largest(g);
         this.steps.push({ step, energy, change: this.steps.length ? energy - this.steps.at(-1).energy : null, force });
@@ -60,7 +66,7 @@ export class Surface {
     // Are the orbitals at a visited point a minimum of the energy too?
     examine({ result }) {
         this.report('stage', 'Is this solution a minimum?');
-        return this.timed('stability', () => examine(result.calc));
+        return this.timed('stability', async () => examine(await loaded(result)));
     }
 
     // The end of a search: the result of runSCF at a point, with its atoms and the steps

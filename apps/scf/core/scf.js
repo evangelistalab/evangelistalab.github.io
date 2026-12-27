@@ -17,6 +17,7 @@ import { addProjectors } from './ecp.js';
 import { makeFit } from './fit.js';
 import { METHODS } from './functionals.js';
 import { atomsGuess, freeAtoms, screeningCharges } from './guess.js';
+import { note, noted } from './journal.js';
 import { axpy, columns, density, dot, fromTriangles, largest, matmul, packDensity, total, unpack } from './linalg.js';
 import { loadKernels, releaseAll } from './native.js';
 import { nonlocalPotential } from './nonlocal.js';
@@ -67,7 +68,8 @@ async function classicalParts(atoms, method, optional) {
 //   and vibrations, excited and magnetic, set if these will follow }
 // report(kind, value) is called with 'stage' (text), 'progress' (0 to 1), and
 //   'iteration' ({ iteration, energy, change, error }).
-// options: start, orbitals of this or a nearby geometry, for the first guess; tolerance,
+// options: start, orbitals of this or a nearby geometry, for the first guess; same, if they are of
+//   this geometry and basis set; tolerance,
 //   for the largest element of FDS − SDF; pool, to choose the engines; check, to test if
 //   the solution is a minimum, and go on to one that is.
 //
@@ -86,7 +88,11 @@ async function classicalParts(atoms, method, optional) {
 //   molecule, with the numbers of its atoms, in the basis of all, while the engines have it;
 //   Os, the occupied orbitals { O, no } of each spin (one for closed shells), with
 //   their density D and Fock matrices Fs; and all orbitals { C, eps, m } of these.
-export async function runSCF(input, report = () => {}, { start = null, tolerance = 1e-5, pool = null, check = false } = {}) {
+export async function runSCF(input, report = () => {}, { start = null, same = false, tolerance = 1e-5, pool = null, check = false } = {}) {
+    // Orbitals of the same calculation, if it stopped after some iterations
+    const place = JSON.stringify([input.atoms, input.charge, input.multiplicity]);
+    const latest = same ? null : await noted('orbitals', place);
+    if (latest) [start, same] = [latest, true];
     const clock = new Clock();
     await loadKernels();
     countElectrons(input.atoms, input.charge, input.multiplicity);
@@ -121,9 +127,9 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
     addProjectors(atoms, basis, set, V);
     // Orthonormal combinations of the basis functions. The orbitals of a nearby
     // geometry will do, unless some were left out.
-    const near = start?.every(o => o.m === n) ? start.map(o => ({ ...o, C: reorthonormalize(o.C, S, n) })) : null;
+    const near = start?.every(o => o.m === n || same) ? start.map(o => ({ ...o, C: reorthonormalize(o.C, S, n, o.m) })) : null;
     const usable = near?.every(o => o.C) ?? false;
-    const X = usable ? { X: near[0].C, n, m: n } : inverseSqrt(S, n);
+    const X = usable ? { X: near[0].C, n, m: near[0].m } : inverseSqrt(S, n);
     if (Math.max(...counts) > X.m) {
         throw new Error(`${basisName(input.basis)} has only ${X.m} orbital${X.m === 1 ? '' : 's'} here, too few for this many electrons.`);
     }
@@ -149,7 +155,7 @@ export async function runSCF(input, report = () => {}, { start = null, tolerance
     const problem = { system, n, S, T, V, H: T.map((t, i) => t + V[i]), classical, method, pool, clock, solvent };
     // The orbitals of a nearby geometry can start the iterations themselves
     const first = usable ? near : await firstOrbitals(problem, X, counts, charges, free);
-    const { found, stability, lowered } = await settle(problem, X, counts, first, tolerance, report, check);
+    const { found, stability, lowered } = await settle({ ...problem, save: now => note('orbitals', () => now, place) }, X, counts, first, tolerance, report, check);
     const { converged, history, Os, state, orbitals } = found;
     await pool.run('freeGpu', () => null);                     // what follows may take long, without it
     const solvation = async () => {
@@ -311,7 +317,7 @@ async function fockMatrices({ n, T, V, H, classical, method, pool, clock, solven
 // orbitals of these; and the orbitals of the lowest energy found. near: are the first orbitals so
 // close to the solution that single precision would not help?
 async function iterate(problem, X, counts, orbitals, tolerance, report, { near = false } = {}) {
-    const { n, S, method, clock } = problem;
+    const { n, S, method, clock, save } = problem;
     const { m } = X;
     const diis = new Diis();
     const history = [];
@@ -356,6 +362,7 @@ async function iterate(problem, X, counts, orbitals, tolerance, report, { near =
             return diagonalize(Fspin, X);
         });
         if (iteration === DIFFICULT) rotate = false;
+        save?.(orbitals);
         // The rotated orbitals can converge to a state with an empty orbital below
         // an occupied one: then go on from the lowest orbitals
         if (converged && rotated && isExcited(state.Fs, Os, orbitals, n)) {
