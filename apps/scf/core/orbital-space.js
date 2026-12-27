@@ -20,6 +20,7 @@ import { cut, join } from './share.js';
 const BATCH_BYTES = 6e7;                // of changes in an engine at a time
 const MAX_STORED = 5e8;                 // bytes for the exchange integrals of all engines together,
 const MAX_PIECES = 2e8;                 // and of what they exchange at a time to compute them
+const MAX_MOVED = 6e7;                  // and of these integrals on their way to the graphics processor
 const CONVERGED = 1e-6;                 // largest error of the response equations
 const ROUGH = 1e-2;                     // the same relative to the right-hand side, for approximate solutions
 
@@ -153,8 +154,8 @@ export class OrbitalSpace {
     // Vectors (A + B) X, where the first term is (ε_a − ε_i) X and the second the change
     // of the Fock matrices; and with antisymmetric, also (A − B) X. triplet: for opposite
     // changes of the two spins of a closed shell; rough: without the functional; symmetric:
-    // set to false for only (A − B) X
-    async multiply(X, options = {}) {
+    // set to false for only (A − B) X; inSolvent: set to false to leave out the solvent
+    async multiply(X, { inSolvent = true, ...options } = {}) {
         const { gaps, size } = this;
         const products = await this.inBatches(X.length / size, async (from, to) => {
             const some = X.slice(from * size, to * size);
@@ -164,10 +165,12 @@ export class OrbitalSpace {
             if (this.nonlocal && !options.rough && !options.triplet && options.symmetric !== false) {
                 axpy(1, this.toVirtual(await nonlocalChanges(this.pool, this.toOrbitals(some), to - from)), found[0]);
             }
-            if (this.solvent && !options.triplet && options.symmetric !== false) axpy(1, (await this.solventChanges({ X: some }, to - from)).virtual, found[0]);
+            if (this.solvent && inSolvent && !options.triplet && options.symmetric !== false) axpy(1, (await this.solventChanges({ X: some }, to - from)).virtual, found[0]);
             return found;
         });
-        for (const Y of products) for (let k = 0; k < Y.length; k++) Y[k] += gaps[k % size] * X[k];
+        for (const Y of products) {
+            for (let k = 0; k < Y.length;) for (let p = 0; p < size; p++, k++) Y[k] += gaps[p] * X[k];
+        }
         return products;
     }
 
@@ -221,16 +224,60 @@ export class OrbitalSpace {
     // progress(fraction)
     async solve(R, { field = false, triplet = false, progress = () => {} } = {}) {
         const target = new Float64Array(R.length / this.size).fill(CONVERGED);
-        const byGaps = async r => r.map((x, k) => x / this.gaps[k % this.size]);
+        const count = target.length;
+        const byGaps = async r => {
+            const out = new Float64Array(r.length);
+            for (let k = 0; k < r.length;) for (let p = 0; p < this.size; p++, k++) out[k] = r[k] / this.gaps[p];
+            return out;
+        };
         if (field) {
             if (!this.exact) return byGaps(R);
             return this.conjugateGradients(R, target, async X => (await this.multiply(X, { symmetric: false, antisymmetric: true }))[0], byGaps, progress);
         }
         const full = async X => (await this.multiply(X, { triplet }))[0];
-        if (!this.responseGrid || (this.exact && !this.stored)) return this.conjugateGradients(R, target, full, byGaps, progress);
+        if (this.exact && !this.stored) return this.conjugateGradients(R, target, full, byGaps, progress);
         const rough = async X => (await this.multiply(X, { rough: true, triplet }))[0];
         const nearly = r => this.conjugateGradients(r, Array.from({ length: r.length / this.size }, (_, y) => ROUGH * largest(part(r, y, this.size))), rough, byGaps);
-        return this.conjugateGradients(R, target, full, nearly, progress);
+        const here = this.responseGrid ? nearly : byGaps;
+        if (!await this.startSolver(count)) return this.conjugateGradients(R, target, full, here, progress);
+        try {
+            return await this.conjugateGradients(R, target, full, async r => await this.solveOnGpu(r, triplet) ?? here(r), progress);
+        } finally {
+            await this.pool.run('stopSolver', () => null);
+        }
+    }
+
+    // Prepare the graphics processor for solveOnGpu, if there is one and it is worth it
+    async startSolver(count) {
+        const { gaps, naux, pool, states } = this;
+        if (!(await pool.run('startSolver', () => ({ gaps, count, naux })))[0]) return false;
+        const bytes = this.exact ? states.reduce((sum, { no, nv }) => sum + 2 * (no * nv) ** 2, 0) : 0;
+        const rounds = Math.max(1, Math.ceil(bytes / MAX_MOVED));
+        for (let round = 0; round < rounds; round++) {
+            const pieces = await pool.run('piecesOfSolver', () => ({ round, rounds }));
+            const added = await pool.run('addToSolver', part => (part ? {} : { pieces }), { transfer: arg => (arg.pieces ?? []).flatMap(p => [...p.Bais ?? [], ...p.blocks.map(b => b.matrix)].map(a => a.buffer)) });
+            if (!added[0]) return false;
+        }
+        return true;
+    }
+
+    // Approximate solutions of (A + B) U = R from there, without the functional and the solvent, or null
+    async solveOnGpu(R, triplet) {
+        const { pool, size } = this;
+        const [U] = await pool.run('solveRoughly', part => (part ? {} : { R, count: R.length / size, triplet, within: ROUGH }));
+        if (!U || pool.solverChecked) return U;
+        // In case the browser or a driver gets something wrong
+        const [found] = await this.multiply(U, { rough: true, triplet, inSolvent: false });
+        for (let y = 0; y < R.length / size; y++) {
+            const right = part(R, y, size);
+            const error = part(found, y, size).map((x, k) => x - right[k]);
+            if (!(largest(error) <= 2 * ROUGH * largest(right))) {
+                await pool.run('stopSolver', () => null);
+                return null;
+            }
+        }
+        pool.solverChecked = true;
+        return U;
     }
 
     // The same for some symmetric product multiply(X), until no error of vector y is larger

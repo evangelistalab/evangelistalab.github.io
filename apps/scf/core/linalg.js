@@ -17,14 +17,22 @@ export function axpy(a, x, y) {
 
 export function largest(x) {
     let m = 0;
-    for (let k = 0; k < x.length; k++) m = Math.max(m, Math.abs(x[k]));
+    for (let k = 0; k < x.length; k++) {
+        const size = Math.abs(x[k]);
+        if (!(size <= m)) m = size;                     // also if this is not a number
+    }
     return m;
 }
 
 // Sum of arrays, in place of the first
 export function total(Ms) {
-    for (const M of Ms.slice(1)) axpy(1, M, Ms[0]);
-    return Ms[0];
+    // Some numbers at a time, which stay in the cache
+    const [out, ...others] = Ms;
+    for (let from = 0; from < out.length; from += 2048) {
+        const to = Math.min(from + 2048, out.length);
+        for (const M of others) for (let k = from; k < to; k++) out[k] += M[k];
+    }
+    return out;
 }
 
 // Part number i of an array of parts of a given size, such as a row of a matrix

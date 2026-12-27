@@ -11,6 +11,7 @@ import { NonlocalEngine } from './engine-nonlocal.js';
 import { rowsOf, startGpu } from './engine.js';
 import { GpuPairs } from './gpu-pairs.js';
 import { GpuResponse } from './gpu-response.js';
+import { GpuSolver } from './gpu-solver.js';
 import { largest } from './linalg.js';
 import { alloc64, alloc32, copy, f32, f64, kernels, put32, put64, putSingle, read, scoped, zeros64, zerosSingle } from './native.js';
 import { balance, slice } from './share.js';
@@ -20,6 +21,9 @@ import { balance, slice } from './share.js';
 const WORTH_GPU = 2e8;
 // and the same for the integrals of pairs
 const WORTH_GPU_PAIRS = 2e8;
+// and for the equations of the response, vectors × their elements², that take all engines as long
+const WORTH_GPU_SOLVER = 3e8;
+const MOST_FOR_SOLVER = 6e8;            // bytes there
 const BLOCK = 64;                       // rows of a stored block, at least about
 const ROWS = 48;                        // virtual orbitals to compute pairs for at a time
 export const SECOND = 56;               // numbers per point of kernels.functionalSecond
@@ -52,6 +56,7 @@ export class ResponseEngine extends NonlocalEngine {
         if (this.responseMemory !== null) kernels.release(this.responseMemory);
         this.responseOnGpu?.destroy();
         this.responseOnGpu = null;
+        this.stopSolver();
         const grid = level && (this.responseGrids[level] ??= this.blocksOf(level).grid);
         this.responseGrid = grid;
         this.responseMemory = kernels.mark();
@@ -196,6 +201,62 @@ export class ResponseEngine extends NonlocalEngine {
         });
         const most = 1e-4 * Math.max(...right.map(largest));
         if (!right.every((its, i) => its.every((x, e) => Math.abs(x - found[i][e]) <= most))) throw new Error('wrong results');
+    }
+
+    // The first engine can solve the equations of the response without the functional on the
+    // graphics processor, for all engines. Is it worth it for count vectors, and does it work?
+    // gaps: as in orbital-space.js
+    async startSolver({ gaps, count, naux }) {
+        const { exact, reference, vectorSize: size } = this;
+        if (this.part || !this.mayUseGpu || count * size * ((exact ? size : 0) + 4 * naux) < WORTH_GPU_SOLVER) return false;
+        if (GpuSolver.bytes(reference, naux, exact) > MOST_FOR_SOLVER) return false;
+        return await this.withSolver(async () => {
+            this.gpu ??= await startGpu();
+            this.solverOnGpu = new GpuSolver(this.gpu, reference, gaps, naux, exact);
+            return true;
+        }) ?? false;
+    }
+
+    // work(), or null if it fails, and then the solver is gone
+    async withSolver(work) {
+        try {
+            return await work();
+        } catch {
+            this.stopSolver();
+            return null;
+        }
+    }
+
+    stopSolver() {
+        this.solverOnGpu?.destroy();
+        this.solverOnGpu = null;
+    }
+
+    // What it needs from each engine: the integrals of the fit, and some of the exchange integrals
+    piecesOfSolver({ round, rounds }) {
+        const { nq, reference } = this;
+        return {
+            Bais: round ? null : reference.map(({ no, nv, Bai }) => f32(Bai, no * nv * nq).slice()),
+            blocks: reference.flatMap(({ blocks }, s) => (blocks ?? []).filter(b => b.matrices).filter((_, k) => k % rounds === round)
+                .map(({ from, to, size, matrices }) => ({ s, from, to, matrix: f32(matrices[0], size).slice() }))),
+        };
+    }
+
+    async addToSolver({ pieces = [] }) {
+        if (!this.solverOnGpu) return false;
+        return await this.withSolver(async () => {
+            const blocks = pieces.flatMap(p => p.blocks);
+            if (pieces[0].Bais) this.solverOnGpu.addFit(pieces.map(({ Bais }) => Bais));
+            if (blocks.length) await this.solverOnGpu.addExchange(blocks);
+            return true;
+        }) ?? false;
+    }
+
+    // Solutions of (A + B) U = R without the functional, or null
+    async solveRoughly({ R = null, count, triplet, within }) {
+        if (!this.solverOnGpu) return null;
+        const factor = triplet ? 0 : this.reference.length === 1 ? 4 : 2;
+        return await this.withSolver(() => this.solverOnGpu.solve(R, count, factor, within));
     }
 
     // Weighted second derivatives of the functional on a block, out (SECOND × points)
