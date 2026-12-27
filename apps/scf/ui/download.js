@@ -3,7 +3,7 @@
 import { $, all, el } from './dom.js';
 import { numbersOf } from './charts.js';
 import { levelOf } from './names.js';
-import { csv, cube, psi4Input, pyscfInput } from '../core/export.js';
+import { csv, cube, manyXyz, psi4Input, pyscfInput } from '../core/export.js';
 
 const STYLES = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linejoin', 'opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor'];
 
@@ -45,8 +45,8 @@ async function toPicture(text, { width, height }, scale = 3) {
     return new Promise(resolve => { canvas.toBlob(resolve, 'image/png'); });
 }
 
-// getState() returns { input, result, molecule }: what an input file is for, and the result that belongs to it
-// or null; view is the 3D view, and ask(what) gets a Molden file from the worker
+// getState() returns { input, result, excited, formula, conformers }: what an input file is for, the result that belongs to it
+// or null, and the conformers or null; view is the 3D view, and ask(what) gets a Molden file from the worker
 export function createDownloads({ getState, view, ask }) {
     const button = (label, title, act) => {
         const node = el('button', { type: 'button', className: 'qc-chip', title }, label);
@@ -87,6 +87,12 @@ export function createDownloads({ getState, view, ask }) {
             sections.push(section('Orbitals', 'Molden files have the geometry, the basis set and all orbitals, for programs such as Jmol, IboView or Multiwfn.',
                 button('Molden file', 'Canonical orbitals', async () => save(await ask('canonical'), `${name}.molden`)),
                 ...(result.bonding ? [button('Molden file of the bond orbitals', 'Intrinsic bond orbitals', async () => save(await ask('bonding'), `${name}_bonds.molden`))] : [])));
+        }
+        if (state.conformers) {
+            const { list, energies, level } = state.conformers;
+            sections.push(section('Conformers', 'All geometries in one file, with their energies, from the lowest one on.', button('Geometries (xyz)', 'A file with several geometries, for programs such as Jmol or VMD', () => {
+                save(manyXyz(list.map((c, k) => ({ atoms: c.atoms, about: `${k + 1}: GFN2-xTB ${c.energy.toFixed(8)} Eh${typeof energies?.[k] === 'number' ? `, ${level} ${energies[k].toFixed(8)} Eh` : ''}` }))), `${plain(state.formula)}_conformers.xyz`);
+            })));
         }
         const cubes = [];
         if (fields) {

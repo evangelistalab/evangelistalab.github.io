@@ -123,3 +123,6 @@ export const csv = (names, rows) => join([names, ...rows].map(row => row.map(v =
     const text = typeof v === 'number' ? String(+v.toPrecision(8)) : String(v ?? '');
     return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }).join(',')));
+
+// Several geometries { atoms, about } in one xyz file, in Å
+export const manyXyz = list => list.map(({ atoms, about }) => `${atoms.length}\n${about}\n${atoms.map(a => `${a.symbol.padEnd(2)} ${[a.x, a.y, a.z].map(v => v.toFixed(6).padStart(12)).join(' ')}`).join('\n')}\n`).join('');

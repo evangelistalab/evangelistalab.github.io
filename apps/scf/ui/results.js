@@ -31,6 +31,7 @@ const PARTS = {
 const GROUPS = {
     energy: { name: 'Energy', tabs: ['energy', 'convergence'], tasks: ['energy'] },
     structure: { name: 'Structure', tabs: ['structure'], tasks: ['optimize'] },
+    conformers: { name: 'Conformers', tabs: ['conformers'], tasks: ['conformers', 'compare'] },
     vibrations: { name: 'Vibrations', tabs: ['vibrations', 'thermo'], tasks: ['vibrations', 'raman'] },
     orbitals: { name: 'Orbitals', tabs: ['electronic', 'bonding'], tasks: [] },
     charges: { name: 'Charges', tabs: ['atoms', 'nuclei'], tasks: [] },
@@ -93,13 +94,18 @@ export function createResults({ show, getPoint, highlight }) {
     // done, or warning if something is not as it should be.
     let values = {};
 
+    // The conformers do not go with the other results: [text, kind] for their tile or null, and how many are
+    // worth a calculation with the method of the input
+    let shapes = { value: null, worth: 0 };
+
     // current: do the results belong to the input? running: the task that runs now, or null
     function setState({ current, running = null }) {
         if (!running && !result) values = {};
+        const own = { conformers: shapes.value };
         for (const [key, tile] of Object.entries(tiles)) {
-            const [text, kind] = values[key] ?? ['Not calculated', 'none'];
+            const [text, kind] = own[key] ?? values[key] ?? ['Not calculated', 'none'];
             const mine = GROUPS[key].tasks.includes(running);
-            const old = kind !== 'none' && !current && !running;
+            const old = kind !== 'none' && !current && !running && !own[key];
             tile.lastChild.textContent = mine ? 'Calculating…' : old ? 'Out of date' : text;
             tile.dataset.kind = mine ? 'busy' : old ? 'old' : kind;
         }
@@ -113,6 +119,7 @@ export function createResults({ show, getPoint, highlight }) {
             magnetic: current && Boolean(result.magnetic?.shieldings || result.magnetic?.g),       // more than what comes with the energy
             couplings: !current || !canSplit() || Boolean(result.magnetic?.couplings?.list),
             transition: top, path: current && Boolean(result.path?.points),
+            conformers: Boolean(shapes.value), compare: shapes.worth < 2,
         };
         busy = Boolean(running);
         $('follow').classList.toggle('qc-second', !top);
@@ -779,6 +786,9 @@ export function createResults({ show, getPoint, highlight }) {
     return {
         openTab,
         setState,
+        setConformers(value) {
+            shapes = value;
+        },
 
         // Some only make sense for some molecules
         offer(group, on) {

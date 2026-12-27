@@ -3,6 +3,8 @@
 // calculation by terminating the worker, which also ends its helpers.
 
 import { calculate, packLast } from './calculate.js';
+import { compareConformers } from './compare.js';
+import { memoryOfSearch, searchConformers, stopSearch, workOfSearch } from './conformers.js';
 import { molden } from './export.js';
 import { evaluateField, fieldsOf } from './fields.js';
 import { closeJournal, openJournal } from './journal.js';
@@ -19,6 +21,7 @@ let last = null;
 let told = '';
 function tellMemory() {
     const held = memoryOfAll();
+    held.memory += memoryOfSearch();
     const text = JSON.stringify(held);
     if (text !== told) self.postMessage({ type: 'memory', value: held });
     told = text;
@@ -34,7 +37,7 @@ async function runSaved(input, about, before, report) {
     const recovered = await openJournal(input, about);
     if (recovered) report('recovered', recovered);
     try {
-        const now = await calculate(input, report, before);
+        const now = input.conformers ? await compareConformers(input, report) : await calculate(input, report, before);
         await closeJournal(true, { key: now.key, input: { ...input, atoms: now.result.atoms }, value: packLast(now) });
         return now;
     } catch (err) {
@@ -45,27 +48,41 @@ async function runSaved(input, about, before, report) {
     }
 }
 
+// Run a job and tell how busy the processors are meanwhile. work: as for Usage
+async function watched(id, work, job) {
+    const usage = new Usage(work);
+    const timer = setInterval(() => {
+        tellUsage(usage.sample());
+        tellMemory();
+    }, 300);
+    try {
+        const value = await job((kind, value) => {
+            self.postMessage({ type: kind, id, value });
+            tellMemory();
+            tellUsage(usage.sample());
+        });
+        tellUsage({ ...usage.average(), done: true });
+        return value;
+    } finally {
+        clearInterval(timer);
+    }
+}
+
 self.onmessage = async ({ data: { type, id, input, about, what, box } }) => {
     try {
         if (type === 'run') {
-            const usage = new Usage(workOfAll);
-            const timer = setInterval(() => tellUsage(usage.sample()), 300);
             const before = last;
             last = null;
-            try {
-                last = await runSaved(input, about, before, (kind, value) => {
-                    self.postMessage({ type: kind, id, value });
-                    tellMemory();
-                    tellUsage(usage.sample());
-                });
-            } finally {
-                clearInterval(timer);
-            }
-            tellUsage({ ...usage.average(), done: true });
+            last = await watched(id, workOfAll, report => runSaved(input, about, before, report));
             await last.result.calc.pool.run('freeGpu', () => null);
             tellMemory();
             const { calc, second, axial, changes, localized, flow, ...result } = last.result;
             self.postMessage({ type: 'result', id, result });
+        } else if (type === 'search') {
+            // The last result stays
+            self.postMessage({ type: 'conformers', id, value: await watched(id, workOfSearch, report => searchConformers(input, report)) });
+        } else if (type === 'stop') {
+            stopSearch();
         } else if (type === 'field' && last) {
             const { result: { calc, localized, flow, path }, natural } = last;
             const fields = [];

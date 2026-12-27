@@ -1,4 +1,4 @@
-// Compares the app with PySCF, Psi4 and simple-dftd3. The expected values and the scripts that
+// Compares the app with PySCF, Psi4, simple-dftd3 and xtb. The expected values and the scripts that
 // made them are in references. With Node.js 20 or later, and nothing else to install:
 //
 //   node run.mjs                      all cases, with both builds of the kernels
@@ -12,7 +12,7 @@ import { fork } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 
-const PROGRAMS = ['pyscf', 'psi4', 'dftd3'];
+const PROGRAMS = ['pyscf', 'psi4', 'dftd3', 'xtb'];
 const BUILDS = ['fma', 'plain'];
 const COSTLY = ['excited', 'vibrations', 'restart'];       // the slowest go first
 const MAX_PROCESSES = 8;
@@ -20,7 +20,7 @@ const MAX_PROCESSES = 8;
 const words = process.argv.slice(2);
 const names = PROGRAMS.flatMap(program => Object.entries(JSON.parse(readFileSync(new URL(`references/${program}.json`, import.meta.url))))
     .flatMap(([kind, cases]) => Object.keys(cases).map(key => `${kind} ${key} ${program}`)));
-names.push('structure h2o2 geometry', 'flow hcn-ts def2-svp b3lyp bonds', 'flow h3-ts def2-svp hf bonds', 'flow h3-ts def2-svp b3lyp bonds', ...['raman', 'path', 'excited', 'couplings', 'interaction'].map(task => `restart ${task} uninterrupted`));
+names.push('structure h2o2 geometry', ...['butane', 'methylcyclohexane', 'alanine'].map(name => `conformers ${name} search`), 'flow hcn-ts def2-svp b3lyp bonds', 'flow h3-ts def2-svp hf bonds', 'flow h3-ts def2-svp b3lyp bonds', ...['raman', 'path', 'excited', 'couplings', 'interaction'].map(task => `restart ${task} uninterrupted`));
 const queues = new Map(BUILDS.map(build => [build, names.map(name => `${name} ${build}`)
     .filter(name => words.every(w => name.split(' ').includes(w)))
     .sort((a, b) => COSTLY.includes(b.split(' ')[0]) - COSTLY.includes(a.split(' ')[0]))]));

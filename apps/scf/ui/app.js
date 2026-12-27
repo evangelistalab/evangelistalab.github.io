@@ -6,6 +6,7 @@ import { formatGeometry, parseGeometry, sameGeometry } from './geometry.js';
 import { createMenu } from './menu.js';
 import { formulaOf, levelOf } from './names.js';
 import { describePoint, largestForce, showPoint } from './point.js';
+import { createConformers } from './conformers.js';
 import { createDownloads } from './download.js';
 import { createResults } from './results.js';
 import { createView } from './view.js';
@@ -27,6 +28,7 @@ const EDGES = [3, 36];          // atomic numbers with 1s electrons below the va
 // it being a stationary point.
 const TASKS = {
     energy: {},
+    compare: { compare: true },
     restore: { restore: true },
     optimize: { optimize: true },
     transition: { transition: true, vibrations: true },
@@ -53,9 +55,11 @@ let steps = [];                 // steps of the latest geometry optimization
 let optimizing = false;         // is it taking steps?
 let passed = [];                // points of the latest reaction path
 let saved = null;               // record of a calculation to go on with, from listSaved
+let one = null;                 // number of the conformer that has its turn
 let recovered = false;          // does this one go on with such a calculation?
 let chosen = null;              // charge and multiplicity of each molecule, if not found by the program
 let original = null;            // geometry text before the program changed it, to go back
+let compared = null;            // conformers with an energy from the latest calculation
 
 const counts = { valence: 10, edge: 30 };       // of excited states: X-rays need more, with some for each atom
 let correction = 'none';        // the dispersion correction, for methods without their own
@@ -67,6 +71,7 @@ const basisMenu = createMenu($('basis'), $('basis-button'), $('bases'), BASES,
 const sets = {};                // basis sets that the page knows
 const view = createView(message => worker.postMessage({ type: 'field', ...message }), what => results.setMode(what?.mode));
 const results = createResults({ show: what => view.show(what), getPoint: () => view.getPoint(), highlight: atoms => view.highlight(atoms) });
+const conformers = createConformers({ pick: takeConformer });
 
 // Files for other programs, of the last result if it belongs to the input
 let moldenReady = null;         // { resolve, reject } for the one that the worker makes
@@ -74,7 +79,7 @@ createDownloads({
     getState() {
         const current = isCurrent();
         const now = readInput({ excited: true });
-        return { input: { ...now, excited: null }, excited: now.excited, result: current ? result : null, formula: formulaOf(now.atoms) };
+        return { input: { ...now, excited: null }, excited: now.excited, result: current ? result : null, formula: formulaOf(now.atoms), conformers: conformers.fits(now) ? conformers.get() : null };
     },
     view,
     ask: what => new Promise((resolve, reject) => {
@@ -118,6 +123,7 @@ function readInput(options = {}) {
         vibrations: Boolean(options.vibrations), raman: Boolean(options.raman), magnetic: Boolean(options.magnetic), couplings: Boolean(options.couplings),
         excited: options.excited ? { count, spins: $('spins').value, tamm: $('theory').value === 'tamm', edge: $('edge').value || null } : null,
         interaction: options.interaction ? { chosen } : null, restore: Boolean(options.restore),
+        conformers: options.compare ? conformers.worth({ method, dispersion: $('dispersion').value === 'd3', basis: $('basis').value, solvent: $('solvent').value || null }) : null,
     };
 }
 
@@ -136,6 +142,7 @@ function isCurrent() {
 function compare() {
     offerInteraction();
     showBrief();
+    showConformers();
     if (isRunning()) return;
     const current = isCurrent();
     showPoint(describePoint(current ? result : null, input));
@@ -176,10 +183,10 @@ function stopWorker() {
 
 // What a calculation is, in words, and the tab with its results
 const TABS = {
-    optimize: 'structure', transition: 'path', path: 'path', excited: 'excited', interaction: 'interaction', magnetic: 'magnetic', couplings: 'magnetic', raman: 'vibrations', vibrations: 'vibrations',
+    optimize: 'structure', compare: 'conformers', transition: 'path', path: 'path', excited: 'excited', interaction: 'interaction', magnetic: 'magnetic', couplings: 'magnetic', raman: 'vibrations', vibrations: 'vibrations',
 };
 const TITLES = {
-    energy: 'Energy', optimize: 'Optimization', transition: 'Search for the transition state', path: 'Reaction path', excited: 'Excited states', interaction: 'Interaction energy',
+    energy: 'Energy', optimize: 'Optimization', compare: 'Energies of the conformers', transition: 'Search for the transition state', path: 'Reaction path', excited: 'Excited states', interaction: 'Interaction energy',
     magnetic: 'Magnetic properties', couplings: 'Spin–spin couplings', raman: 'Raman spectrum', vibrations: 'Vibrations',
 };
 
@@ -215,6 +222,8 @@ function goOn() {
         [$('edge').value, $('count').value, $('spins').value, $('theory').value] = [its.excited.edge ?? '', its.excited.count, its.excited.spins, its.excited.tamm ? 'tamm' : 'full'];
     }
     chosen = its.interaction?.chosen ?? null;
+    compared = its.conformers ?? null;
+    if (compared) conformers.set({ list: compared, motions: null, complete: true, charge: its.charge, multiplicity: its.multiplicity, solvent: its.solvent, energies: null });
     updateControls();
     const open = about.opens ?? TABS[about.task] ?? null;
     if (kind === 'run') start(about.task, { resetView: true, open, exactly: its });
@@ -268,7 +277,8 @@ function start(name, { resetView = false, open = null, optimize = false, along =
         if (open) results.openTab(open);
         return;
     }
-    const left = isRunning() ? input : null;
+    const left = isRunning() && !isSearching() ? input : null;
+    if (isSearching()) stopSearch();
     if (left) stopWorker();             // an idle worker is kept, along with its helpers
     run++;
     [task, opens] = [name, open];
@@ -279,6 +289,7 @@ function start(name, { resetView = false, open = null, optimize = false, along =
         fail(err.message);
         return;
     }
+    compared = input.conformers ?? (task === 'restore' ? compared : null);
     if (left && idOf(left) !== idOf(input)) forget(idOf(left));         // nobody wants to go on with that
     if (input.atoms !== molecule) setOriginal(null);
     molecule = input.atoms;
@@ -290,18 +301,106 @@ function start(name, { resetView = false, open = null, optimize = false, along =
     setRunning(true);
     setStatus('Starting…');
     recovered = false;
+    one = null;
     $('saved').hidden = true;
     showPoint({ kind: 'unknown', name: 'Calculating…', detail: '' });
-    if (!worker) {
-        worker = new Worker(new URL('../core/worker.js', import.meta.url), { type: 'module' });
-        worker.onmessage = ({ data }) => receive(data);
-        worker.onerror = e => {
-            stopWorker();
-            fail(e.message || 'The calculation could not start.');
-            offerSaved();
-        };
-    }
+    startWorker();
     worker.postMessage({ type: 'run', id: run, input, about: { task, opens } });
+}
+
+function startWorker() {
+    if (worker) return;
+    worker = new Worker(new URL('../core/worker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data }) => receive(data);
+    worker.onerror = e => {
+        stopWorker();
+        fail(e.message || 'The calculation could not start.');
+        offerSaved();
+    };
+}
+
+// ---------------------------------------------------------------- conformers
+
+const isSearching = () => isRunning() && task === 'conformers';
+
+// Look for the conformers of the molecule in the box. The last result stays, if it belongs to that.
+function search() {
+    tidyGeometry();
+    let its;
+    try {
+        its = readInput();
+    } catch (err) {
+        setStatus(err.message, true);
+        return;
+    }
+    if (isSearching()) stopSearch();
+    else if (isRunning()) stopWorker();
+    if (!isCurrent()) {
+        clear();
+        molecule = its.atoms;
+        view.setMolecule(molecule);
+    }
+    run++;
+    [task, started, steps] = ['conformers', performance.now(), []];
+    $('saved').hidden = true;
+    setRunning(true);
+    setStatus('Starting…');
+    results.openTab('conformers');
+    startWorker();
+    const { atoms, charge, multiplicity, solvent } = its;
+    sought = { atoms, charge, multiplicity, solvent };
+    worker.postMessage({ type: 'search', id: run, input: sought });
+}
+
+let sought = null;              // the input of the latest search
+
+function stopSearch() {
+    worker.postMessage({ type: 'stop' });
+    run++;
+    setRunning(false);
+}
+
+function endSearch(message, isError = false) {
+    setRunning(false);
+    compare();
+    setStatus(message, isError);
+}
+
+// Put a conformer in the box
+function takeConformer(k) {
+    if (isRunning()) return;
+    const { atoms, energy } = conformers.get().list[k];
+    const now = readInput().atoms;
+    if (!sameGeometry(now, atoms)) {
+        if (conformers.mark(now) === undefined) setOriginal($('geometry').value, 'Back to the geometry before');
+        clear();
+        markExample(null);
+        molecule = atoms;
+        view.setMolecule(molecule);
+        $('geometry').value = formatGeometry(molecule, DECIMALS);
+    }
+    compare();
+    const above = (energy - conformers.get().list[0].energy) * KJ;
+    setStatus(`Conformer ${k + 1}${k ? `, ${fixed(above, 1)} kJ/mol above the first with GFN2-xTB` : ''}. Its geometry is in the box for other calculations.`);
+}
+
+// Tell results about them, if they belong to the molecule in the box
+function showConformers() {
+    let now = null;
+    try {
+        now = readInput();
+    } catch {
+        // the next calculation tells what is wrong
+    }
+    const fits = Boolean(now) && conformers.fits(now);
+    const found = conformers.get();
+    $('pane-conformers').classList.toggle('qc-other', Boolean(found) && !fits);
+    $('conformers-other').hidden = !found || fits;
+    if (fits) conformers.mark(now.atoms);
+    const worth = fits ? conformers.worth(now).length : 0;
+    results.setConformers({ value: fits ? [found.list.length > 1 ? `${found.list.length} found` : 'Only one', found.complete ? 'done' : 'warning'] : null, worth });
+    if (worth) $('compare').textContent = `Compare the lowest ${worth} with ${levelOf(now)}`;
+    $('conformers-warning').textContent = worth ? conformers.warn(now) : '';
 }
 
 function receive({ type, id, value, ...data }) {
@@ -315,7 +414,7 @@ function receive({ type, id, value, ...data }) {
         return view.receive({ id, fields: [] });
     }
     if (id !== run) return undefined;
-    const prefix = optimizing && steps.length ? `Step ${steps.length + 1}. ` : '';
+    const prefix = optimizing && steps.length ? `Step ${steps.length + 1}. ` : one === null ? '' : `Conformer ${one + 1} of ${input.conformers.length}. `;
     const handlers = {
         recovered() {
             recovered = true;
@@ -354,7 +453,22 @@ function receive({ type, id, value, ...data }) {
             setStatus(`${prefix}SCF iteration ${value.iteration}: ${fixed(value.energy, 6)} Eh`);
             results.drawProgress(history, steps);
         },
+        conformers() {
+            conformers.set({ ...value, charge: sought.charge, multiplicity: sought.multiplicity, solvent: sought.solvent, energies: null });
+            endSearch(`Found ${plural(value.list.length, 'conformer')} (${seconds(performance.now() - started)}).`);
+        },
+        conformer() {
+            one = value;
+            history = [];
+        },
+        compared() {
+            conformers.compare(compared, value, input);
+        },
         error() {
+            if (data.during === 'search') {
+                endSearch(data.message, true);
+                return;
+            }
             fail(data.message);
             offerSaved();
         },
@@ -375,6 +489,11 @@ function finish() {
     if (moved && $('geometry').value === written) {             // not edited in the meantime
         $('geometry').value = formatGeometry(molecule, DECIMALS);
         setOriginal(written, input.transition ? 'Undo search' : 'Undo optimization');
+    }
+    if (compared && result.conformers) {
+        $('geometry').value = formatGeometry(molecule, DECIMALS);
+        view.setMolecule(molecule);
+        conformers.compare(compared, result.conformers, input);
     }
     if (passed.length) view.setMolecule(molecule);
     setStatus(...summarize(moved));
@@ -408,6 +527,7 @@ function summarize(moved) {
         ...(input.excited ? [`found ${plural(excited.states.length, 'excited state')}`] : []),
         ...(input.magnetic ? [input.couplings ? 'computed the spin–spin couplings' : magnetic.g ? 'computed the g-tensor' : 'computed the magnetic shieldings'] : []),
         ...(input.interaction ? ['computed the interaction energy'] : []),
+        ...(input.conformers ? [`compared ${plural(input.conformers.length, 'conformer')} and loaded the one of lowest energy`] : []),
     ];
     const text = done.join(' and ') || (input.optimize ? 'the forces vanish already'
         : input.transition ? 'this geometry is a transition state' : `converged in ${plural(iterations.length, 'iteration')}`);
@@ -456,8 +576,12 @@ function load(example) {
 
 // A new setting repeats what runs now, or else the energy and any excited states,
 // magnetic properties or interaction energy of the last calculation. It never moves the atoms.
-function restart() {
+function restart({ target }) {
     updateControls();
+    if (isSearching()) {
+        if (target === $('solvent')) search();
+        return;
+    }
     if (isRunning()) start(task, { open: opens, optimize: input.optimize });
     else start(['excited', 'magnetic', 'couplings', 'interaction'].includes(task) ? task : 'energy');
 }
@@ -606,7 +730,7 @@ for (const id of ['charge', 'multiplicity']) {
     });
 }
 for (const button of all('[data-task]')) {
-    button.addEventListener('click', () => press(button));
+    button.addEventListener('click', () => (button.dataset.task === 'conformers' ? search() : press(button)));
 }
 $('again').addEventListener('click', () => {
     const parts = results.readParts();
@@ -620,6 +744,11 @@ $('again').addEventListener('click', () => {
     start('interaction', { open: 'interaction' });
 });
 $('stop').addEventListener('click', () => {
+    if (isSearching()) {
+        stopSearch();
+        endSearch('Stopped.');
+        return;
+    }
     stopWorker();
     fail('Stopped.');
     offerSaved();

@@ -13,10 +13,11 @@ if (build === 'plain') {
 const [
     { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors }, { polarizabilityDerivatives },
     { findStationaryPoint }, { reactionPath }, { findParts }, { interactionEnergy }, { bondOrbitals, bonding }, { reducedCouplings }, { spinLines }, { calculate: runAll }, { closeJournal, listSaved, openJournal, useDisk }, { electronFlow }, { evaluateField },
-    { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units, { density, dot },
+    { loadXtb, openGfn2, openGfnff, startXtb }, { populations, searchConformers }, { compareConformers }, { Flexible, flat },
+    { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units, { density, dot }, { ELEMENTS },
 ] = await Promise.all([
-    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path', 'parts', 'counterpoise', 'bonding', 'couplings', 'spins', 'calculate', 'journal', 'flow', 'fields',
-    'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units', 'linalg',
+    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path', 'parts', 'counterpoise', 'bonding', 'couplings', 'spins', 'calculate', 'journal', 'flow', 'fields', 'xtb', 'conformers', 'compare', 'flexible',
+    'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units', 'linalg', 'elements',
 ].map(name => import(`../core/${name}.js`)));
 if (buildOfKernels() !== { fma: 'kernels-fma', plain: 'kernels' }[build]) throw new Error(`This program cannot test the build ${build}.`);
 
@@ -404,6 +405,59 @@ const kinds = {
         return [...out, ['left on disk', (await listSaved()).length, 0, 0]];
     },
 
+    async tight_binding(key, expected) {
+        const [name, method, solvent = null] = key.split(' ');
+        const { charge = 0, multiplicity = 1 } = molecules[name];
+        const atoms = atomsOf(name);
+        startXtb(await loadXtb());
+        const x = flat(atoms);
+        const work = (method === 'gfn2' ? openGfn2 : openGfnff)({ numbers: atoms.map(a => ELEMENTS.indexOf(a.symbol) + 1), charge, unpaired: multiplicity - 1, solvent }, x);
+        const { energy, gradient } = work.energy(x);
+        const out = [['energy', energy, expected.energy, 1e-9], ['gradient', gradient, expected.gradient, 1e-9]];
+        if (method === 'gfnff') {
+            // The second derivatives along some direction, against differences of the gradient
+            const along = x.map((_, i) => Math.sin(3 * i + 1));
+            const H = work.hessian(x);
+            const [before, after] = [-1, 1].map(s => work.energy(x.map((v, i) => v + s * 1e-4 * along[i])).gradient);
+            out.push(['hessian', along.map((_, i) => dot(H.subarray(i * x.length, (i + 1) * x.length), along)), before.map((g, i) => (after[i] - g) / 2e-4), 1e-6]);
+        }
+        work.close();
+        return out;
+    },
+
+    async conformers(name) {
+        const [known, ways] = { butane: [2, [1, 2]], methylcyclohexane: [4, [1, 1, 2, 2]], alanine: [null, null] }[name];
+        const input = { atoms: atomsOf(name), charge: 0, multiplicity: 1, solvent: null };
+        const found = await searchConformers(input, () => {});
+        const { list } = found;
+        const energies = list.map(c => (c.energy - list[0].energy) * units.KJ);
+        // From another shape, there are the same ones
+        const again = await searchConformers({ ...input, atoms: list.at(-1).atoms }, () => {});
+        const senses = atoms => {
+            const plain = new Flexible(atoms, new Float64Array(atoms.length ** 2).fill(1));
+            return plain.centers.map(c => c.sign);
+        };
+        const out = [
+            ['complete', Number(found.complete), 1, 0],
+            ['same from another start', again.list.slice(0, 5).map(c => (c.energy - list[0].energy) * units.KJ), energies.slice(0, 5), 0.05],
+            ['configuration', list.map(c => senses(c.atoms)), list.map(() => senses(input.atoms)), 0],
+            ['shares', populations(list, 298.15).reduce((a, b) => a + b, 0), 1, 1e-12],
+        ];
+        if (known) out.push(['number', list.length, known, 0], ['ways', list.map(c => c.ways), ways, 1e-9]);
+        if (name === 'butane') {
+            // The central bond, and the energies with another method
+            const turned = list.map(({ atoms }) => Math.abs(structure.findDihedrals(atoms, structure.findBonds(atoms)).find(d => d.slice(0, 4).every(i => atoms[i].symbol === 'C'))[4]));
+            out.push(['dihedral', turned, [180, 65], 5]);
+            const other = { ...input, method: 'hf', dispersion: false, basis: 'sto-3g', grid: 'coarse', guess: 'sap', conformers: [...list].reverse() };
+            const { result } = await compareConformers(other, () => {});
+            const expected = [];
+            for (const { atoms } of other.conformers) expected.push((await runSCF({ ...other, atoms }, () => {}, { tolerance: 1e-7 })).energy.total);
+            out.push(['compared', result.conformers, expected, 1e-6]);
+            out.push(['lowest compared', result.energy.total, Math.min(...result.conformers), 1e-6]);
+        }
+        return out;
+    },
+
     async structure() {
         const atoms = atomsOf('h2o2');
         const [[, , , , angle]] = structure.findDihedrals(atoms, structure.findBonds(atoms));
@@ -449,7 +503,7 @@ process.on('message', async name => {
     const [kind, ...key] = name.split(' ').slice(0, -2);
     const program = name.split(' ').at(-2);
     try {
-        if (!references.has(program)) references.set(program, ['structure', 'restart', 'flow'].includes(kind) ? {} : read(`references/${program}.json`));
+        if (!references.has(program)) references.set(program, ['structure', 'restart', 'flow', 'conformers'].includes(kind) ? {} : read(`references/${program}.json`));
         const compared = await kinds[kind](key.join(' '), references.get(program)[kind]?.[key.join(' ')], program);
         process.send({ errors: compared.map(([quantity, found, expected, limit]) => ({ quantity, error: difference(found, expected), limit })) });
     } catch (err) {

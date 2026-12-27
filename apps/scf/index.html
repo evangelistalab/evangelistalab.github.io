@@ -128,6 +128,8 @@
                 <div class="qc-actions">
                     <button type="button" class="qc-task" data-task="energy" data-for="energy orbitals charges" title="Energy, orbitals and forces at this geometry">Calculate energy</button>
                     <button type="button" class="qc-task" data-task="optimize" data-for="structure" title="Follow the forces to where they vanish">Optimize geometry</button>
+                    <button type="button" class="qc-task" data-task="conformers" data-for="conformers" title="Look for all low shapes of this molecule, with GFN-FF and GFN2-xTB">Find conformers</button>
+                    <button type="button" class="qc-task" data-task="compare" data-for="conformers" id="qc-compare" title="Their energies at the same geometries with the method and basis set of the input"></button>
                     <button type="button" class="qc-task" data-task="vibrations" data-for="vibrations" title="Normal modes, infrared spectrum and thermochemistry at this geometry">Calculate vibrations</button>
                     <button type="button" class="qc-task" data-task="excited" data-for="excited" title="Absorption of light or X-rays at this geometry">Calculate excited states</button>
                     <button type="button" class="qc-task" data-task="magnetic" data-for="magnetic"></button>
@@ -198,6 +200,7 @@
                 <div class="qc-tabs" role="tablist" aria-label="Kinds of results">
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-energy" data-tab="energy" aria-controls="qc-pane-energy">Energy</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-structure" data-tab="structure" aria-controls="qc-pane-structure">Structure</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-conformers" data-tab="conformers" aria-controls="qc-pane-conformers">Conformers</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-atoms" data-tab="atoms" aria-controls="qc-pane-atoms">Atoms &amp; bonds</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-electronic" data-tab="electronic" aria-controls="qc-pane-electronic">Electronic</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-bonding" data-tab="bonding" aria-controls="qc-pane-bonding">Bonds</button>
@@ -229,6 +232,19 @@
                         <div><h3>Mass and rotation</h3><table class="qc-table"><tbody id="qc-rotation"></tbody></table></div>
                     </div>
                     <p class="qc-small">Point at a row to see its atoms in the 3D view.</p>
+                </div>
+                <div role="tabpanel" id="qc-pane-conformers" aria-labelledby="qc-tab-conformers" class="qc-pane" hidden>
+                    <p data-without="conformers">A molecule can change its shape by turning parts of it around single bonds and by puckering its rings.
+                        The search tries many random shapes with a force field, GFN-FF, improves the best ones with a
+                        fast approximate method, GFN2-xTB, and lists all within 25 kJ/mol of the lowest one.</p>
+                    <div data-with="conformers">
+                        <p id="qc-conformers-other" class="qc-small" hidden>These are the conformers of another molecule or isomer.</p>
+                        <div id="qc-conformer-list" class="qc-list" role="group" aria-label="Conformers: select one to load it"></div>
+                        <p id="qc-conformers-warning" class="qc-small"></p>
+                        <p class="qc-small"><span id="qc-conformers-note"></span> Select a conformer to load it. Energies in kJ/mol. The share of each at 25 °C follows from its energy and
+                            the number of ways to have that shape, where a mirror image counts too. It leaves out the
+                            vibrations. The search is random, so now and then it misses a shape, mostly of higher energy.</p>
+                    </div>
                 </div>
                 <div role="tabpanel" id="qc-pane-atoms" aria-labelledby="qc-tab-atoms" class="qc-pane" hidden>
                     <div class="qc-columns">
@@ -700,6 +716,11 @@
                 more sensitive to the geometry, the functional and the basis set than <i>f</i>. Trust the signs of the
                 strong bands more than their heights. Flexible molecules show an average over all their shapes, but a
                 calculation is for one of them.</p>
+            <p>These shapes are the conformers. To find them, the program turns bonds and puckers rings at random, over and
+                over until nothing new turns up. It keeps double bonds, amides and the
+                configuration of each center as they are. GFN2-xTB is hundreds of times faster than DFT, but its energies are often wrong by several
+                kJ/mol, enough to change the order, so compare the lowest ones with a better method that includes
+                dispersion. Large rings and metal complexes can have shapes that this search does not find.</p>
             <p>X-rays can excite the 1s electrons of an atom. Each element absorbs them from another energy on, its K-edge, so
                 the spectrum shows the surroundings of the atoms of one element, such as the carbons. The equations are the same as
                 for other excited states, but only these 1s electrons can move. The spacing and the heights of the first
@@ -751,7 +772,10 @@
                 <a href="https://doi.org/10.1021/j100205a033">Koseki, Schmidt and Gordon</a>, for H to Ar; nuclear moments from
                 N. J. Stone's tables for the IAEA; <a href="https://doi.org/10.1021/ct400687b">intrinsic atomic and bond orbitals</a> with free atoms in the same basis set as the
                 reference, and localized with the fourth power of the charges; spin–spin couplings from
-                <a href="https://doi.org/10.1103/PhysRev.91.303">Ramsey's theory</a>. The integrals and matrix products run in
+                <a href="https://doi.org/10.1103/PhysRev.91.303">Ramsey's theory</a>; conformers with <a href="https://doi.org/10.1002/anie.202004239">GFN-FF</a> and
+                <a href="https://doi.org/10.1021/acs.jctc.8b01176">GFN2-xTB</a>, in a solvent with its ALPB model, both from
+                <a href="https://github.com/atomsforhumanity/axtb">axtb</a>, a separate program under the
+                <a href="native/xtb/COPYING.LESSER">LGPL</a> (<a href="native/xtb/README.md">source and changes</a>). The integrals and matrix products run in
                 WebAssembly, never as plain JavaScript, and larger calculations are shared among several web workers. For
                 these, a graphics processor does the exact exchange, and the integration of the functional, also for the response of the orbitals, if the browser has WebGPU. That only has numbers of 32 bits, so
                 for the exchange the matrices are split into integers, whose products are exact, and a small rest, much as in the scheme of

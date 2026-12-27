@@ -4,6 +4,7 @@
 #   python3 with_pyscf.py [kind ...]        pip install pyscf
 #   python3 with_psi4.py [kind ...]         conda install -c conda-forge psi4 dftd3-python
 #   python3 with_dftd3.py                   pip install dftd3
+#   XTB=... python3 with_xtb.py              https://github.com/grimme-lab/xtb/releases
 #
 # Without kinds, they repeat all, which takes a while. The basis sets are the app's own, and the
 # integrals are fitted with the same set, but nothing else comes from the app. A case is
