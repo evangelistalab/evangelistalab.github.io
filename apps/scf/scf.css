@@ -1515,3 +1515,11 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
         margin-left: 0;
     }
 }
+
+/* An iPhone zooms in on a box with smaller letters when it gets the focus, and stays there */
+@media (pointer: coarse) {
+    .qc-panel textarea,
+    .qc-panel input[type="number"] {
+        font-size: 16px;
+    }
+}

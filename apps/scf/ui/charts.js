@@ -38,7 +38,8 @@ function draw(node, data, plot) {
 }
 
 // The parts of a plot, with margins [left, right, top, bottom], and values from xs[0] on
-// the left to xs[1] on the right, and from ys[0] at the bottom to ys[1]
+// the left to xs[1] on the right, and from ys[0] at the bottom to ys[1]. With 16 on the right,
+// there is room for half of a number of four digits at the end of the axis.
 function frame({ width, height }, [left, right, top, bottom], xs, ys) {
     const parts = [];
     const add = (...args) => parts.push(svg(...args));
@@ -161,7 +162,7 @@ export function drawVibrations(node, lines, { width, range, dichroism, raman, fe
     const strength = raman ? 'Cross-section (10⁻³⁴ cm²/sr)' : dichroism ? 'R (10⁻⁴⁴ esu² cm²)' : 'Intensity (km/mol)';
     draw(node, { curve: together(['Wavenumber (cm⁻¹)', unit], curve, second), lines: { names: ['Wavenumber (cm⁻¹)', strength], rows: lines.map(l => [l.at, l.strength]) } }, size => {
         // High wavenumbers on the left, as usual, but not in Raman spectra
-        const f = frame(size, [52, 12, 24, 40], raman ? [low, high] : [high, low], values);
+        const f = frame(size, [52, 16, 24, 40], raman ? [low, high] : [high, low], values);
         addValues(f, values, unit);
         for (const v of ticks([low, high], size.width / 70)) f.tickX(v, v);
         f.labelX(raman ? 'Raman shift (cm⁻¹)' : 'Wavenumber (cm⁻¹)');
@@ -261,7 +262,7 @@ export function drawElectronic(node, lines, { width, unit, end, dichroism, edge 
         lines: { names: ['Energy (eV)', 'Wavelength (nm)', dichroism ? 'R (10⁻⁴⁰ esu² cm²)' : 'Oscillator strength'], rows: sticks.map(l => [l.at, NM_EV / l.at, dichroism ? 3 / 8 * l.strength / l.energy * ROTATORY : l.strength]) },
     };
     draw(node, data, size => {
-        const f = frame(size, [58, 12, 24, 48], range, values);
+        const f = frame(size, [58, 16, 24, 48], range, values);
         const [bottom, top] = values.map(f.y);
         const strip = (from, to, y, height, more, ...children) => {
             const [a, b] = [f.x(convert(from)), f.x(convert(to))].sort((p, q) => p - q);
