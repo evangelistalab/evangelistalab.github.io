@@ -1,8 +1,10 @@
 // The geometry in the text box: a line "symbol x y z" for each atom, in Å.
 
-import { ELEMENTS } from '../core/elements.js';
+import { ELEMENTS } from '../engine/index.js';
 
 const [FEWEST, MOST] = [4, 8];          // decimals
+
+export const distanceOf = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 export function parseGeometry(text) {
     let lines = text.split('\n').map(s => s.trim());

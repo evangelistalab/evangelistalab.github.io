@@ -1,0 +1,78 @@
+// Excited states: their list, and their spectrum.
+
+import { $, choose, fixed, isPressed, percent, pickList, signed } from './dom.js';
+import { drawElectronic } from './charts.js';
+import { electronvolts, nanometers, stateName, transitionNames } from './names.js';
+import { EV, ROTATORY, isChiral } from '../engine/index.js';
+
+// now: as in results.js; show(what) puts something in the 3D view. Returns what shows the states of a new result
+export function createExcited(now, { show }) {
+    const pick = key => show({ state: Number(key.split('-')[1]), pair: 0 });
+    // The spectrum, and the strengths next to the states, can be those of circular dichroism
+    const isDichroism = edge => !edge && isPressed('spectrum-cd');
+    const strengthOf = ({ rotation, strength }, edge) => (isDichroism(edge) ? signed(rotation * ROTATORY, 1) : fixed(strength, edge ? 4 : 3));
+
+    function warn({ states, unstable, tamm }) {
+        const { result: { restricted }, input } = now;
+        const other = tamm ? '' : ` Try ${input.method === 'hf' ? 'CIS' : 'the Tamm–Dancoff approximation'}.`;
+        return [
+            ...unstable.map(kind => `The ground state is not stable towards ${kind ? `${kind} ` : ''}excitations, so they have no meaningful energy.${other}`),
+            ...(!restricted && states.some(s => s.energy * EV < 0.1) ? ['Another state has nearly the same energy as the ground state, so these energies are only a rough guide.'] : []),
+        ].join(' ');
+    }
+
+    function showStates() {
+        const { result } = now;
+        const { states, unstable, edge } = result.excited;
+        const dichroism = isDichroism(edge);
+        $('excited-warning').textContent = warn(result.excited);
+        $('strength').textContent = dichroism ? 'R' : 'f';
+        $('strength').title = dichroism ? 'Rotatory strength (10⁻⁴⁰ esu² cm²)' : 'Oscillator strength';
+        $('pane-excited').classList.toggle('qc-edge', Boolean(edge));
+        $('states').replaceChildren(...pickList(states.map((state, k) => {
+            const transitions = transitionNames(state, result);
+            return {
+                key: `state-${k}`, className: 'qc-row qc-state', title: transitions.map(t => `${t.name}: ${percent(t.weight)}`).join('\n'),
+                cells: [stateName(result.excited, k), electronvolts(state.energy), nanometers(state.energy),
+                    state.spin === 'triplet' ? '–' : strengthOf(state, edge), transitions[0]?.name ?? 'many'],
+            };
+        }), pick));
+        if (!states.length && !unstable.length) $('states').textContent = 'There are no empty orbitals to excite electrons to in this basis set.';
+        $('triplets').hidden = !states.some(s => s.spin === 'triplet');
+        drawSpectrum();
+    }
+
+    function drawSpectrum() {
+        const { states, edge } = now.result?.excited ?? {};
+        if (!states) return;
+        const dichroism = isDichroism(edge);
+        const lines = states.map((s, k) => ({
+            energy: s.energy, strength: dichroism ? 8 / 3 * s.energy * s.rotation : s.strength, key: `state-${k}`, spin: s.spin,
+            title: `${stateName(now.result.excited, k)}: ${electronvolts(s.energy)} eV, ${nanometers(s.energy)} nm, ${dichroism ? 'R' : 'f'} = ${strengthOf(s, edge)}`,
+        })).filter(l => l.spin !== 'triplet');
+        $('spectrum-panel').hidden = !lines.length;
+        if (!lines.length) return;
+        const nothing = dichroism && !isChiral(now.atoms);
+        $('not-chiral').hidden = !nothing;
+        $('spectrum-plot').hidden = nothing;
+        $('about-cd').hidden = !dichroism;
+        for (const id of ['spectrum-kinds', 'units']) $(id).hidden = Boolean(edge);
+        for (const id of ['shift-label', 'about-edge']) $(id).hidden = !edge;
+        if (edge) {
+            $('about-edge').textContent = `X-ray absorption by the 1s electrons of ${edge} (K-edge). The energies are off by many eV, but by about the same for all peaks: `
+                + 'enter a shift to compare them with a measured spectrum.';
+        }
+        if (nothing) return;
+        $('spectrum').setAttribute('aria-label', `Calculated ${dichroism ? 'circular dichroism' : edge ? 'X-ray absorption' : 'absorption'} spectrum`);
+        const width = Number($('width').value);
+        $('width-value').textContent = `${width.toFixed(2)} eV`;
+        drawElectronic($('spectrum'), lines, {
+            unit: !edge && isPressed('unit-nm') ? 'nm' : 'eV', width, dichroism, end: Math.max(...lines.map(l => l.energy)),
+            edge: Boolean(edge), shift: edge ? Number($('shift').value) || 0 : 0,
+        }, pick);
+    }
+    for (const id of ['width', 'shift']) $(id).addEventListener('input', drawSpectrum);
+    choose(['unit-nm', 'unit-ev'], drawSpectrum);
+    choose(['spectrum-uv', 'spectrum-cd'], () => now.result?.excited?.states && showStates());
+    return showStates;
+}

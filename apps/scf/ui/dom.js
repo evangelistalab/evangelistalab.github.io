@@ -18,22 +18,38 @@ export function svg(name, attributes = {}, ...children) {
     return node;
 }
 
-// Buttons made of cells, { key, cells, className, title }, that pick what to show. The
-// up and down keys move along the list.
+// A button of a list, made of cells. The up and down keys move along the list.
+export function listButton(cells, properties, act) {
+    const button = el('button', { type: 'button', ...properties }, ...cells.map(text => el('span', {}, String(text))));
+    button.addEventListener('click', act);
+    button.addEventListener('keydown', e => {
+        const next = { ArrowDown: button.nextElementSibling, ArrowUp: button.previousElementSibling }[e.key];
+        if (!(next instanceof HTMLButtonElement)) return;
+        e.preventDefault();
+        next.focus();
+        next.click();
+    });
+    return button;
+}
+
+// Buttons of a list, { key, cells, className, title }, that pick what to show
 export function pickList(items, pick) {
     return items.map(({ key, cells, className, title = '' }) => {
-        const button = el('button', { type: 'button', className, title, dataset: { key } }, ...cells.map(text => el('span', {}, String(text))));
+        const button = listButton(cells, { className, title, dataset: { key } }, () => pick(key));
         button.setAttribute('aria-pressed', isPicked(key));
-        button.addEventListener('click', () => pick(key));
-        button.addEventListener('keydown', e => {
-            const next = { ArrowDown: button.nextElementSibling, ArrowUp: button.previousElementSibling }[e.key];
-            if (next?.dataset.key === undefined) return;
-            e.preventDefault();
-            next.focus();
-            next.click();
-        });
         return button;
     });
+}
+
+// Of the buttons with these ids, one is pressed: action() is called when it is another one
+export const isPressed = id => $(id).getAttribute('aria-pressed') === 'true';
+export function choose(ids, action) {
+    for (const id of ids) {
+        $(id).addEventListener('click', () => {
+            for (const other of ids) $(other).setAttribute('aria-pressed', other === id);
+            action();
+        });
+    }
 }
 
 // Mark everything on the page that stands for what the 3D view shows

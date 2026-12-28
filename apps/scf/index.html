@@ -892,7 +892,7 @@
                 <a href="https://doi.org/10.1103/PhysRev.91.303">Ramsey's theory</a>; conformers with <a href="https://doi.org/10.1002/anie.202004239">GFN-FF</a> and
                 <a href="https://doi.org/10.1021/acs.jctc.8b01176">GFN2-xTB</a>, in a solvent with its ALPB model, both from
                 <a href="https://github.com/atomsforhumanity/axtb">axtb</a>, a separate program under the
-                <a href="native/xtb/COPYING.LESSER">LGPL</a> (<a href="native/xtb/README.md">source and changes</a>). The integrals and matrix products run in
+                <a href="engine/native/xtb/COPYING.LESSER">LGPL</a> (<a href="engine/native/xtb/README.md">source and changes</a>). The integrals and matrix products run in
                 WebAssembly, never as plain JavaScript, and larger calculations are shared among several web workers. For
                 these, a graphics processor does the exact exchange, and the integration of the functional, also for the response of the orbitals, if the browser has WebGPU. That only has numbers of 32 bits, so
                 for the exchange the matrices are split into integers, whose products are exact, and a small rest, much as in the scheme of
@@ -915,7 +915,8 @@
                 times the van der Waals radii of <a href="https://doi.org/10.1021/jp8111556">Bondi and of Mantina and coworkers</a>, and the potential of the fitted density. No spin–orbit coupling or, up to Kr, relativity is included. Basis sets and core
                 potentials are from the
                 <a href="https://www.basissetexchange.org">Basis Set Exchange</a>. The code is under the <a href="LICENSE">MIT license</a>, and
-                <a href="THIRD_PARTY.md">other work in it</a> under that of its authors.</p>
+                <a href="engine/THIRD_PARTY.md">other work in it</a> under that of its authors. The 3D view uses
+                <a href="https://threejs.org">three.js</a>.</p>
         </details>
     </main>
 

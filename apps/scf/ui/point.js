@@ -2,7 +2,7 @@
 
 import { all, fixed, plural, svg, wavenumber } from './dom.js';
 import { levelOf } from './names.js';
-import { kindOfPoint } from '../core/vibrations.js';
+import { kindOfPoint } from '../engine/index.js';
 
 // The energy around each kind of point, as a line with a ball on it
 const PICTURES = {
@@ -16,6 +16,9 @@ const PICTURES = {
 
 export const largestForce = force => (force < 5e-5 ? 'below 0.0001' : fixed(force, 4)) + ' Eh/bohr';
 
+// Modes along which the energy goes down, also if only because of a small numerical error
+export const imaginaryOf = modes => modes.filter(m => m.frequency < 0);
+
 // { kind, name, detail } for the result of a calculation and its input, or for null
 export function describePoint(result, input) {
     if (!result) return { kind: 'unknown', name: 'Not calculated yet', detail: 'Any calculation tells whether the forces vanish at this geometry.' };
@@ -23,7 +26,7 @@ export function describePoint(result, input) {
     const level = levelOf(input);
     if (atoms.length === 1) return { kind: 'stationary', name: 'Single atom', detail: 'There is no geometry to optimize.' };
     const kind = kindOfPoint(force, vibrations?.modes);
-    const imaginary = vibrations?.modes?.filter(m => m.frequency < 0) ?? [];
+    const imaginary = imaginaryOf(vibrations?.modes ?? []);
     const describe = {
         unknown: () => ['Forces unknown', converged ? 'They could not be computed.' : 'The SCF did not converge.'],
         slope: () => ['Not a stationary point', `Largest force ${largestForce(force)} for ${level}.`],

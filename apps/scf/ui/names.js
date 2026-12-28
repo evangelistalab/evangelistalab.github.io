@@ -1,10 +1,7 @@
 // What the 3D view can show, and the names of orbitals, states and methods.
 
 import { fixed, subscript, superscript } from './dom.js';
-import { BASES } from '../core/elements.js';
-import { METHODS } from '../core/functionals.js';
-import { SOLVENTS } from '../core/solvents.js';
-import { CM, EV } from '../core/units.js';
+import { BASES, CM, EV, METHODS, SOLVENTS } from '../engine/index.js';
 
 // Something to show is { orbital, spin }, { local, spin } for a bond orbital, { density: 'total', 'spin' or 'potential' },
 // { mode }, { state, pair }, { state, change: true } or { point } of a reaction path, with flow, the number of an orbital
@@ -18,6 +15,10 @@ export function keyOf(what) {
     return what.mode !== undefined ? `mode-${what.mode}` : `state-${what.state}`;
 }
 
+// Such as C1, and C1–O2 for several
+export const atomName = (atoms, i) => `${atoms[i].symbol}${i + 1}`;
+export const atomNames = (atoms, list) => list.map(i => atomName(atoms, i)).join('–');
+
 // Orbital k of a spin with no occupied ones, counted from the gap
 export function orbitalName(k, no) {
     const [d, name, sign] = k < no ? [no - 1 - k, 'HOMO', '−'] : [k - no, 'LUMO', '+'];
@@ -27,7 +28,7 @@ export function orbitalName(k, no) {
 // A bond orbital from bonding.js, such as 'σ bond C1–O2'
 export function bondName({ kind, symmetry, atoms: on }, atoms) {
     const name = { core: 'Core', lone: 'Lone pair', bond: `${symmetry} bond` }[kind];
-    return `${name} ${on.map(({ atom }) => `${atoms[atom].symbol}${atom + 1}`).join('–')}`;
+    return `${name} ${atomNames(atoms, on.map(({ atom }) => atom))}`;
 }
 
 // What becomes of an orbital from flow.js along a path, such as 'π bond C1–C2 → σ bond C1–C6'
@@ -83,7 +84,7 @@ export function transitionNames({ transitions }, { atoms, excited: { edge }, orb
     const weights = new Map();
     for (const { spin, from, to, weight, atoms: on } of transitions) {
         const [hole, electron] = [from, to].map(k => orbitalName(k, orbitals[spin].no) + spinName(spin, restricted));
-        const start = !edge ? hole : `${on.length === 1 ? `${atoms[on[0]].symbol}${on[0] + 1}` : edge} 1s`;
+        const start = !edge ? hole : `${on.length === 1 ? atomName(atoms, on[0]) : edge} 1s`;
         const name = `${start} → ${electron}`;
         weights.set(name, (weights.get(name) ?? 0) + weight);
     }

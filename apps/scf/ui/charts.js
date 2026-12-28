@@ -1,7 +1,7 @@
 // Plots, drawn into an <svg> of the page at the size it has there.
 
 import { fixed, isPicked, signed, superscript, svg } from './dom.js';
-import { CM, EV, ROTATORY } from '../core/units.js';
+import { CM, EV, ROTATORY } from '../engine/index.js';
 
 // Each svg, with the function that draws it for a { width, height }
 const drawings = new Map();

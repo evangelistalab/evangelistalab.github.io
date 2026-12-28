@@ -1,23 +1,19 @@
 // The list of conformers, and which of them is in the box for the geometry.
 
-import { $, all, el, fixed, percent, plural } from './dom.js';
+import { $, all, el, fixed, listButton, percent, plural } from './dom.js';
 import { sameGeometry } from './geometry.js';
 import { levelOf } from './names.js';
-import { populations } from '../core/conformers.js';
-import { Flexible, flat } from '../core/flexible.js';
-import { METHODS } from '../core/functionals.js';
-import { findBonds } from '../core/structure.js';
-import { KJ } from '../core/units.js';
+import { KJ, METHODS, findBonds, isomerOf, populations } from '../engine/index.js';
 
 const WORTH = { above: 12, most: 10 };  // kJ/mol, and how many to calculate again with another method
 
 // pick(k) is called for a conformer that the user selects, getTemperature() is in K
 export function createConformers({ pick, getTemperature }) {
-    // { list, motions, orders, complete, charge, multiplicity, solvent } from searchConformers and its input, with
+    // { list, motions, orders, complete, charge, multiplicity, solvent } from findConformers and its input, with
     // energies, those with another method, or null, level, its name, and shapes, the geometries that belong to them
     // or null for those of the list. Each in the list also has k, its number.
     let found = null;
-    let isomer = null;                  // a Flexible, to tell it from others
+    let isomer = null;                  // tells if atoms are the same one
 
     const relative = list => {
         const lowest = Math.min(...list.filter(e => e !== null));
@@ -47,16 +43,8 @@ export function createConformers({ pick, getTemperature }) {
         $('conformer-list').replaceChildren(
             el('div', { className: 'qc-row qc-conformer qc-head', ariaHidden: 'true' }, ...['', 'GFN2-xTB', ...(energies ? [level] : []), 'Ways', 'Share'].map(text => el('span', {}, text))),
             ...rows().map(row => {
-                const button = el('button', { type: 'button', className: 'qc-row qc-conformer', dataset: { conformer: row.k } }, ...cells(row).map(text => el('span', {}, text)));
+                const button = listButton(cells(row), { className: 'qc-row qc-conformer', dataset: { conformer: row.k } }, () => pick(row.k));
                 button.style.setProperty('--part', row.part ?? 0);
-                button.addEventListener('click', () => pick(row.k));
-                button.addEventListener('keydown', e => {
-                    const next = { ArrowDown: button.nextElementSibling, ArrowUp: button.previousElementSibling }[e.key];
-                    if (next?.dataset.conformer === undefined) return;
-                    e.preventDefault();
-                    next.focus();
-                    next.click();
-                });
                 return button;
             }));
         const moving = motions && [...(motions.bonds ? [`${plural(motions.bonds, 'bond')} can turn`] : []), ...(motions.rings ? [`${plural(motions.rings, 'ring system')} can change shape`] : [])];
@@ -79,13 +67,13 @@ export function createConformers({ pick, getTemperature }) {
         set(value) {
             found = { ...value, list: value.list.map((c, k) => ({ k, ...c })) };
             const { atoms } = found.list[0];
-            isomer = new Flexible(atoms, found.orders ?? new Float64Array(atoms.length ** 2).fill(1));
+            isomer = isomerOf(atoms, found.orders);
             draw();
         },
 
         // Are the conformers those of the molecule in an input, with the same configuration?
         fits: ({ atoms, charge, multiplicity, solvent }) => Boolean(found) && charge === found.charge && multiplicity === found.multiplicity && solvent === found.solvent
-            && atoms.length === found.list[0].atoms.length && atoms.every((a, i) => a.symbol === found.list[0].atoms[i].symbol) && isomer.isSame(flat(atoms)),
+            && atoms.length === found.list[0].atoms.length && atoms.every((a, i) => a.symbol === found.list[0].atoms[i].symbol) && isomer(atoms),
 
         // Mark the one with these atoms, and return its number or undefined
         mark(atoms) {
@@ -101,7 +89,7 @@ export function createConformers({ pick, getTemperature }) {
             return some.length > 1 ? some : [];
         },
 
-        // Those to average spectra over, for averageConformers, and if their geometries are optimized with the method
+        // Those to average spectra over, for calculate, and if their geometries are optimized with the method
         // of the input. From the energies with that method if they are known
         chosen(input) {
             if (!found) return { list: [], optimized: false };
@@ -114,7 +102,7 @@ export function createConformers({ pick, getTemperature }) {
             return { list, optimized: known && Boolean(found.shapes) };
         },
 
-        // The bonds of the first one with their orders, as numbers for averageConformers
+        // The bonds of the first one with their orders, as numbers for calculate
         orders() {
             const { atoms } = found.list[0];
             return findBonds(atoms).map(([i, j]) => [i, j, found.orders ? Number(found.orders[i * atoms.length + j].toFixed(2)) : 1]);

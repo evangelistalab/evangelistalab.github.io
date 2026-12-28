@@ -4,108 +4,29 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
-import { COLORS } from '../core/elements.js';
-import { bondLimit, findBonds } from '../core/structure.js';
-import { BOHR } from '../core/units.js';
+import { GOLD, SIZE, colorsOf, createSurfaces, refine } from './surfaces.js';
+import { BOHR, bondLimit, findBonds } from '../engine/index.js';
 
-const GOLD = 0xf2a900;
-const BLUE = 0x007dba;
-const SIZE = 64;            // grid points per side
+// Colors of the elements; a neutral gray for the rest
+const COLORS = {
+    H: 0xdedede, C: 0x555555, N: 0x3050f8, O: 0xd62828, F: 0x4caf50, S: 0xd8c020, Cl: 0x30b030, He:
+    0xc8f0f0, Li: 0xb070e0, Be: 0xa8c840, B: 0xe8a0a0, Ne: 0x90d8e8, Na: 0x9050d0, Mg: 0x60a030, Al:
+    0xa8a0a0, Si: 0xc8a070, P: 0xe07820, Ar: 0x70c0d8, Br: 0xa03028, I: 0x800890, Fe: 0xd06030, Cu:
+    0xc07838, Ag: 0xb8b8c0, Au: 0xe8c020, Zn: 0x7880a8, Co: 0xe080a0, Ni: 0x50c850, Se: 0xe89800,
+    Xe: 0x4098a8, Kr: 0x58b0c8, Rn: 0x407088, Hg: 0xa8a8c8, Pt: 0xc8c8d8, Ti: 0xa8a8b0, Mn:
+    0x9070c0, Cr: 0x8090c0, Ca: 0x40c818, K: 0x8840c8,
+};
+
 const PAD = 5;              // grid margin around the atoms
-const MAX_POLYS = 150000;
 const SPEED = 0.8;          // swings per second
 const CLOSER = 1.35;        // zoom for vibrations, which have no surfaces around the atoms
 const TRIP = 4;             // seconds from one end of a path to the other
 const REST = 0.7;           // seconds at each end
+const AXES = ['x', 'y', 'z'];
 const VIEW_DIR = new THREE.Vector3(0.35, 0.45, 1).normalize();
 const UP = new THREE.Vector3(0, 1, 0);
 
-// Colors of the potential from the lowest to the highest value; scf.css has them too
-const POTENTIAL = [0xc0272d, 0xf4f1ec, 0x1f5fbf].map(c => new THREE.Color(c));
-
 const satin = (color, more = {}) => new THREE.MeshPhongMaterial({ color, specular: 0x404040, shininess: 14, ...more });
-
-// A pair of surfaces for the positive and negative parts of a field
-function createSurfaces(scene) {
-    const meshes = [GOLD, BLUE].map(color => {
-        const material = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.05, side: THREE.DoubleSide, transparent: true, opacity: 0.78 });
-        const mesh = new MarchingCubes(SIZE, material, false, true, MAX_POLYS);
-        mesh.visible = false;
-        scene.add(mesh);
-        return mesh;
-    });
-    const redraw = () => {
-        for (const mesh of meshes) {
-            // MarchingCubes only clears its normal cache in reset(), which would also
-            // zero the field, so clear it here
-            mesh.normal_cache.fill(0);
-            mesh.update();
-        }
-    };
-    return {
-        // colors: red, green and blue for each value, or null
-        set(field, isovalue, half, colors = null) {
-            const [{ material, palette }] = meshes;
-            if (colors) palette.set(colors);
-            if (material.vertexColors !== Boolean(colors)) {
-                Object.assign(material, { vertexColors: Boolean(colors), opacity: colors ? 0.93 : 0.78, needsUpdate: true });
-                material.color.set(colors ? 0xffffff : GOLD);
-            }
-            meshes.forEach((mesh, k) => {
-                for (let q = 0; q < field.length; q++) mesh.field[q] = k === 0 ? field[q] : -field[q];
-                mesh.isolation = isovalue;
-                mesh.scale.set(...half);
-            });
-            redraw();
-        },
-        setIsovalue(value) {
-            for (const mesh of meshes) mesh.isolation = value;
-            redraw();
-        },
-        setVisible(on) {
-            for (const mesh of meshes) mesh.visible = on;
-        },
-    };
-}
-
-// Values on a coarser grid that fills the same box, at the points of the fields
-function refine({ size, values }) {
-    const steps = Array.from({ length: SIZE }, (_, i) => {
-        const at = i / SIZE * (size - 1);
-        const from = Math.min(Math.floor(at), size - 2);
-        return [from, at - from];
-    });
-    const out = new Float32Array(SIZE ** 3);
-    let q = 0;
-    for (const [k, w] of steps) for (const [j, v] of steps) for (const [i, u] of steps) {
-        const row = (jj, kk) => {
-            const p = i + size * (jj + size * kk);
-            return values[p] + u * (values[p + 1] - values[p]);
-        };
-        const plane = kk => row(j, kk) + v * (row(j + 1, kk) - row(j, kk));
-        out[q++] = plane(k) + w * (plane(k + 1) - plane(k));
-    }
-    return out;
-}
-
-// Colors for a potential, and its range [low, high] close to the surface where a density
-// has some value. White is zero, or the middle for an ion with only one sign.
-function colorsOf(potential, density, isovalue) {
-    const near = potential.filter((_, q) => density[q] > 0.6 * isovalue && density[q] < 1.7 * isovalue).sort();
-    const at = f => near[Math.min(near.length - 1, Math.floor(f * near.length))] ?? 0;
-    const range = [at(0.01), at(0.99)];
-    const both = range[0] < 0 && range[1] > 0;
-    const middle = both ? 0 : (range[0] + range[1]) / 2;
-    const reach = Math.max(range[1] - middle, middle - range[0], 1e-6);
-    const colors = new Float32Array(3 * potential.length);
-    const color = new THREE.Color();
-    potential.forEach((v, q) => {
-        const x = Math.max(-1, Math.min(1, (v - middle) / reach));
-        color.lerpColors(POTENTIAL[1], POTENTIAL[x < 0 ? 0 : 2], Math.abs(x)).toArray(colors, 3 * q);
-    });
-    return { colors, range: [middle - reach, middle + reach] };
-}
 
 // The name of an atom, facing the camera
 function createLabel(text) {
@@ -217,7 +138,7 @@ export function createViewer(container) {
         for (const ball of balls) for (const { material } of ball.children) { material.map.dispose(); material.dispose(); }
         molecule.clear();
         clearFields();
-        const axes = ['x', 'y', 'z'].map(k => atoms.map(a => a[k] / BOHR));
+        const axes = AXES.map(k => atoms.map(a => a[k] / BOHR));
         const center = axes.map(v => (Math.min(...v) + Math.max(...v)) / 2);
         const half = axes.map(v => (Math.max(...v) - Math.min(...v)) / 2 + PAD);
         box = { center, half, size: SIZE };
@@ -233,9 +154,7 @@ export function createViewer(container) {
             molecule.add(ball);
             return ball;
         });
-        for (const { mesh } of sticks) mesh.removeFromParent();
-        sticks = [];
-        bond(findBonds(atoms));
+        drawBonds(findBonds(atoms));
         route = null;
         vibrate(null);
         const distance = 2.1 * Math.max(...half);
@@ -247,31 +166,30 @@ export function createViewer(container) {
         }
     }
 
-    // Draw bonds between pairs of atoms; those with a limit (bohr) only while they are shorter
-    function bond(pairs, limitOf = () => null) {
-        for (const [i, j] of pairs) {
-            const mesh = new THREE.Mesh(cylinder, bondMaterial);
-            molecule.add(mesh);
-            sticks.push({ mesh, i, j, limit: limitOf(i, j) });
-        }
+    // Draw bonds between pairs of atoms, and no others; those with a limit (bohr) only while they are shorter
+    function drawBonds(pairs, limitOf = () => null) {
+        for (const { mesh } of sticks) mesh.removeFromParent();
+        sticks = Array.from(pairs, ([i, j]) => ({ mesh: new THREE.Mesh(cylinder, bondMaterial), i, j, limit: limitOf(i, j) }));
+        for (const { mesh } of sticks) molecule.add(mesh);
     }
 
     // Go back and forth between geometries of the molecule, lists of atoms as for setMolecule,
     // or stop with null. tell(k) is called when the atoms get to number k.
     function travel(geometries, atoms, tell = () => {}) {
-        for (const { mesh } of sticks) mesh.removeFromParent();
-        sticks = [];
         route = null;
         if (geometries) {
             const { center, half } = box;
-            const stops = geometries.map(list => list.map(a => new THREE.Vector3(...['x', 'y', 'z'].map((k, q) => a[k] / BOHR - center[q]))));
+            const stops = geometries.map(list => list.map(a => new THREE.Vector3(...AXES.map((k, q) => a[k] / BOHR - center[q]))));
             const reach = Math.max(...stops.flat().map(r => r.length()));
-            const wide = ['x', 'y', 'z'].map(k => Math.max(...stops.flat().map(r => Math.abs(r[k]))) + PAD);
-            route = { box: { center, half: wide, size: SIZE }, frames: null, drawn: null, stops, at: 0, forward: true, wait: 0, playing: false, tell, closer: Math.min(CLOSER, Math.max(...half) / (reach + 1)), all: Math.min(1, Math.max(...half) / Math.max(...wide)) };
+            const wide = AXES.map(k => Math.max(...stops.flat().map(r => Math.abs(r[k]))) + PAD);
+            route = {
+                box: { center, half: wide, size: SIZE }, frames: null, drawn: null, stops, at: 0, forward: true, wait: 0, playing: false, tell,
+                closer: Math.min(CLOSER, Math.max(...half) / (reach + 1)), all: Math.min(1, Math.max(...half) / Math.max(...wide)),
+            };
             const pairs = new Map(geometries.flatMap(findBonds).map(([i, j]) => [`${i} ${j}`, [i, j]]));
-            bond(pairs.values(), (i, j) => bondLimit(atoms[i], atoms[j]) / BOHR);
+            drawBonds(pairs.values(), (i, j) => bondLimit(atoms[i], atoms[j]) / BOHR);
         } else {
-            bond(findBonds(atoms));
+            drawBonds(findBonds(atoms));
         }
         place();
     }
@@ -389,6 +307,20 @@ export function createViewer(container) {
         }
     }
 
+    // Move on along the path, and turn around at its ends after a rest
+    function go(elapsed) {
+        const last = route.stops.length - 1;
+        const passed = Math.round(route.at);
+        if (route.wait > 0) {
+            route.wait -= elapsed;
+            return;
+        }
+        route.at = Math.max(0, Math.min(last, route.at + (route.forward ? 1 : -1) * elapsed * last / TRIP));
+        if (route.at === 0 || route.at === last) Object.assign(route, { forward: route.at === 0, wait: REST });
+        place();
+        if (Math.round(route.at) !== passed) route.tell(Math.round(route.at));
+    }
+
     let onScreen = true;
     new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting; }).observe(container);
     let before = 0;
@@ -400,18 +332,7 @@ export function createViewer(container) {
             swing.phase = (swing.phase + elapsed * SPEED) % 1;
             place();
         }
-        if (route?.playing) {
-            const last = route.stops.length - 1;
-            const passed = Math.round(route.at);
-            if (route.wait > 0) {
-                route.wait -= elapsed;
-            } else {
-                route.at = Math.max(0, Math.min(last, route.at + (route.forward ? 1 : -1) * elapsed * last / TRIP));
-                if (route.at === 0 || route.at === last) Object.assign(route, { forward: route.at === 0, wait: REST });
-                place();
-                if (Math.round(route.at) !== passed) route.tell(Math.round(route.at));
-            }
-        }
+        if (route?.playing) go(elapsed);
         if (controls.update() || dirty) {
             dirty = false;
             render();

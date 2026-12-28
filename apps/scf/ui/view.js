@@ -3,7 +3,7 @@
 import { $, el, fixed, markPicked, percent, signed, wavenumber } from './dom.js';
 import { bondName, electronvolts, flowName, keyOf, nanometers, orbitalName, spinName, stateName } from './names.js';
 import { createViewer } from './viewer.js';
-import { KJ } from '../core/units.js';
+import { KJ } from '../engine/index.js';
 
 const PAIRS = { most: 4, weight: 0.02 };                // natural orbitals worth a button
 const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -12,15 +12,15 @@ const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
 const isovalues = { orbital: 0.05, total: 0.05, spin: 0.02, potential: 0.002, pair: 0.04, change: 0.004 };
 const kindOf = what => (what.density ?? (what.change ? 'change' : what.state !== undefined ? 'pair' : 'orbital'));
 
-// request(message) asks the worker for a field: { what, box, id }, and tell(what) is called
+// evaluate(what, box) resolves to { fields, potential }, and tell(what) is called
 // when something else is shown, or null
-export function createView(request, tell) {
+export function createView(evaluate, tell) {
     const viewer = createViewer($('viewer'));
     let result = null;
     let shown = null;
     let drawn = null;               // the fields in the view, with what they are and the box
     let latest = 0;                 // id of the latest field asked for
-    let waiting = false;            // for the worker
+    let waiting = false;            // for a field
     let next = null;                // only the newest request waits its turn
     const swing = { playing: true, amplitude: 0.7, arrows: false };
     let route = null;               // the path that the atoms are on
@@ -29,10 +29,26 @@ export function createView(request, tell) {
 
     function send() {
         waiting = true;
-        const { frame, ...message } = next;
+        const { frame, id, what, box } = next;
         if (frames) frames.asked = frame;
-        request(message);
         next = null;
+        evaluate(what, box).then(answer => receive(id, answer));
+    }
+
+    function receive(id, { fields, potential }) {
+        waiting = false;
+        if (id === latest && frames) {
+            [frames.list[frames.asked]] = fields;
+            viewer.setFrames(frames.list, isovalues.orbital);
+            askFrame();
+        } else if (id === latest) {
+            drawn = fields.length ? { what: shown, fields, potential, box: viewer.getBox() } : null;
+            const range = viewer.setFields(fields, isovalues[kindOf(shown)], potential);
+            $('scale').hidden = !range;
+            range?.forEach((v, k) => { $('scale').querySelectorAll('span')[k].textContent = `${signed(v * KJ, 0)}${k ? ' kJ/mol' : ''}`; });
+            $('halves').hidden = fields.length < 2;
+        }
+        if (next) send();
     }
 
     function show(what) {
@@ -227,39 +243,22 @@ export function createView(request, tell) {
         getPoint: () => shown?.point,
         getMode: () => shown?.mode,
 
-        // The worker has the orbitals of a new result
+        // The engine has the orbitals of a new result
         setResult(value) {
             result = value;
             $('spin-density').hidden = result.restricted;
         },
 
-        // Forget the result: its orbitals are gone. If the worker is too, it will not answer.
-        clear({ stopped = false } = {}) {
+        // Forget the result: its orbitals are gone
+        clear() {
             leavePath();
             if (shown?.mode !== undefined) viewer.vibrate(null);
             result = null;
             shown = null;
             latest++;
             next = null;
-            if (stopped) waiting = false;
             clearFields();
             describe();
-        },
-
-        receive({ id, fields, potential }) {
-            waiting = false;
-            if (id === latest && frames) {
-                [frames.list[frames.asked]] = fields;
-                viewer.setFrames(frames.list, isovalues.orbital);
-                askFrame();
-            } else if (id === latest) {
-                drawn = fields.length ? { what: shown, fields, potential, box: viewer.getBox() } : null;
-                const range = viewer.setFields(fields, isovalues[kindOf(shown)], potential);
-                $('scale').hidden = !range;
-                range?.forEach((v, k) => { $('scale').querySelectorAll('span')[k].textContent = `${signed(v * KJ, 0)}${k ? ' kJ/mol' : ''}`; });
-                $('halves').hidden = fields.length < 2;
-            }
-            if (next) send();
         },
     };
 }

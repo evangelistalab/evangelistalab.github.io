@@ -3,9 +3,7 @@
 
 import { $, svg } from './dom.js';
 import { createMenu } from './menu.js';
-import { shapeOf } from '../core/grid.js';
-import { ELEMENTS } from '../core/elements.js';
-import { BOHR } from '../core/units.js';
+import { METHODS, countGridPoints, gridShape } from '../engine/index.js';
 
 const LARGEST = 60;             // atoms, to count exactly: that takes the cube of their number
 const PAUSE = 300;              // ms without changes before it starts
@@ -32,33 +30,32 @@ const LEVELS = Object.keys(GRIDS);
 const number = k => k.toLocaleString('en-US');
 const range = values => [...new Set([Math.min(...values), Math.max(...values)])].map(number).join('–');
 
-// Returns update(atoms, method, exactly): atoms of the input, or null if they are not valid; an
-// entry of METHODS; and whether to go on and count exactly. At first there are all points
+// Returns update(atoms, method, exactly): atoms of the input, or null if they are not valid; a
+// key of METHODS; and whether to go on and count exactly. At first there are all points
 // around the atoms, and then only those that matter, as in the calculation.
 export function createGridMenu({ onOpen }) {
     const menu = createMenu($('grid'), $('grid-button'), $('grids'), GRIDS, { initial: 'medium', onOpen });
-    let worker = null;
+    let end = null;                  // stops the count that runs now
     let timer = null;
     let known = { key: null, counts: {} };
 
-    function count(atoms, accuracy) {
-        worker = new Worker(new URL('../core/grid-worker.js', import.meta.url), { type: 'module' });
+    function count(atoms, method) {
         const { counts } = known;
-        worker.onmessage = ({ data: { level, count: found } }) => {
+        end = countGridPoints(atoms, { method, levels: LEVELS.filter(level => !counts[level]) }, (level, found) => {
             counts[level] = found;
             menu.setNotes({ ...menu.getNotes(), [level]: `${number(found)} points` });
             if (level === LEVELS.at(-1)) stop();
-        };
-        worker.postMessage({ atoms: atoms.map(({ symbol, x, y, z }) => ({ Z: ELEMENTS.indexOf(symbol) + 1, x: x / BOHR, y: y / BOHR, z: z / BOHR })), levels: LEVELS.filter(level => !counts[level]), accuracy });
+        });
     }
 
     function stop() {
         clearTimeout(timer);
-        worker?.terminate();
-        worker = timer = null;
+        end?.();
+        end = timer = null;
     }
 
-    return function update(atoms, { terms, grid: accuracy }, exactly) {
+    return function update(atoms, method, exactly) {
+        const { terms, grid: accuracy } = METHODS[method];
         if (!terms || !atoms) {
             stop();
             known = { key: null, counts: {} };
@@ -71,13 +68,13 @@ export function createGridMenu({ onOpen }) {
             stop();
             known = { key, counts: {} };
         }
-        const shapes = LEVELS.map(level => [level, atoms.map(a => shapeOf(ELEMENTS.indexOf(a.symbol) + 1, level, accuracy))]);
+        const shapes = LEVELS.map(level => [level, atoms.map(a => gridShape(a.symbol, level, method))]);
         menu.setNotes(Object.fromEntries(shapes.map(([level, its]) => [level, known.counts[level] ? `${number(known.counts[level])} points` : `up to ${number(its.reduce((sum, s) => sum + s.points, 0))}`])));
         menu.setDetails(Object.fromEntries(shapes.map(([level, its]) => [level, `${range(its.map(s => s.shells))} shells, up to ${number(Math.max(...its.map(s => s.largest)))} points each`])));
-        if (exactly && !worker && !timer && atoms.length <= LARGEST && LEVELS.some(level => !known.counts[level])) {
+        if (exactly && !end && !timer && atoms.length <= LARGEST && LEVELS.some(level => !known.counts[level])) {
             timer = setTimeout(() => {
                 timer = null;
-                count(atoms, accuracy);
+                count(atoms, method);
             }, PAUSE);
         }
     };

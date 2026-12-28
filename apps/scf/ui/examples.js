@@ -1,4 +1,8 @@
-// Example molecules, with geometries in Å.
+// Example molecules, with geometries in Å, and the buttons that load them.
+
+import { $, all, el } from './dom.js';
+
+const FIRST = ['H₂O', 'NH₃', 'H₂CO', 'C₂H₄', 'C₄H₁₀', 'C₆H₆', '(H₂O)₂'];      // those that are always there
 
 const benzene = Array.from({ length: 12 }, (_, i) => {
     const [symbol, r] = i < 6 ? ['C', 1.395] : ['H', 2.482];
@@ -78,7 +82,7 @@ H 1.4867 0.5138 -0.8900` },
 ];
 
 // Rough geometries, which the search for a transition state improves
-export const REACTIONS = [
+const REACTIONS = [
     { name: 'Hydrogen isocyanide to hydrogen cyanide', formula: 'HNC → HCN', xyz: `C 0.0 0.0 0.0
 N 1.2 0.0 0.0
 H 0.3 1.2 0.0` },
@@ -122,3 +126,25 @@ H -1.5 -1.2 -1.2
 H -2.1 1.2 0.6
 H -2.1 -1.2 0.6` },
 ];
+
+// load(example) is called for the one that is picked. Returns what marks the button of an example, or none for null
+export function createExamples(load) {
+    const isFirst = example => FIRST.includes(example.formula);
+    for (const [id, list] of [['examples', EXAMPLES.filter(isFirst)], ['more-examples', EXAMPLES.filter(e => !isFirst(e))], ['reactions', REACTIONS]]) {
+        $(id).append(...list.map(example => {
+            const button = el('button', { type: 'button', className: 'qc-chip qc-example', title: example.name, ariaLabel: example.name }, example.formula);
+            button.addEventListener('click', () => load(example));
+            return button;
+        }));
+    }
+    const more = el('button', { type: 'button', className: 'qc-chip', ariaExpanded: 'false' }, 'More…');
+    more.addEventListener('click', () => {
+        $('more').hidden = !$('more').hidden;
+        more.ariaExpanded = String(!$('more').hidden);
+        more.textContent = $('more').hidden ? 'More…' : 'Fewer';
+    });
+    $('examples').append(more);
+    return example => {
+        for (const button of all('.qc-example')) button.setAttribute('aria-pressed', button.title === example?.name);
+    };
+}
