@@ -14,10 +14,10 @@ const [
     { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors }, { polarizabilityDerivatives },
     { findStationaryPoint }, { reactionPath }, { findParts }, { interactionEnergy }, { bondOrbitals, bonding }, { reducedCouplings }, { spinLines }, { calculate: runAll }, { closeJournal, listSaved, openJournal, useDisk }, { electronFlow }, { evaluateField },
     { loadXtb, openGfn2, openGfnff, startXtb }, { gibbsOf, populations, searchConformers }, { compareConformers }, { Flexible, flat }, { averageConformers }, { averageAtoms, averagePairs, findExchange },
-    { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units, { density, dot }, { ELEMENTS }, { pdf }, { resultsJson },
+    { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units, { density, dot }, { ELEMENTS }, { pdf }, { collectResults, resultsJson }, { report },
 ] = await Promise.all([
     'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path', 'parts', 'counterpoise', 'bonding', 'couplings', 'spins', 'calculate', 'journal', 'flow', 'fields', 'xtb', 'conformers', 'compare', 'flexible', 'average', 'exchange',
-    'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units', 'linalg', 'elements', 'pdf', 'results-file',
+    'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units', 'linalg', 'elements', 'pdf', 'results-file', 'report',
 ].map(name => import(`../core/${name}.js`)));
 if (buildOfKernels() !== { fma: 'kernels-fma', plain: 'kernels' }[build]) throw new Error(`This program cannot test the build ${build}.`);
 
@@ -412,14 +412,21 @@ const kinds = {
         return [...out, ['left on disk', (await listSaved()).length, 0, 0]];
     },
 
-    // The file with all results: each number has a unit or needs none, and is the one of the calculation
+    // The files with the results: each number of the JSON file has a unit or needs none, and is the one of the
+    // calculation, and the text has all sections and nothing unreadable
     async results(key) {
         const [name] = key.split(' ');
         const { charge = 0, multiplicity = 1 } = molecules[name];
         const input = { atoms: atomsOf(name), charge, multiplicity, method: 'b3lyp', basis: 'def2-svp', dispersion: true, solvent: 'water', grid: 'coarse', guess: 'sap', along: null,
             vibrations: true, raman: true, magnetic: true, couplings: multiplicity === 1, excited: { count: 2, spins: 'both', tamm: false, edge: null } };
         const { result } = await runAll(input, () => {});
-        const file = JSON.parse(resultsJson(input, result, { conditions: { temperature: 298.15, pressure: 1, symmetry: 2 }, date: new Date() }));
+        const more = { conditions: { temperature: 298.15, pressure: 1, symmetry: 2 }, date: new Date() };
+        const file = JSON.parse(resultsJson(input, result, more));
+        const text = report(collectResults(input, result, more), { formula: name, level: 'ωB97X-D in water' });
+        const [orbitals] = text.split('Orbital energies').slice(-1);
+        const wrong = [/[^\n -~]/, /undefined|NaN|Infinity|\[object/, /Failed/].filter(sign => sign.test(text)).length
+            + ['Energy (Eh)', 'Vibrations', 'Thermochemistry', 'Excited states', charge || multiplicity > 1 ? 'Hyperfine couplings (MHz)' : 'NMR', file.energy.toFixed(8)].filter(part => !text.includes(part)).length
+            + (Number(orbitals.match(/^ *(\d+) .* HOMO$/m)[1]) === result.orbitals.at(-1).no ? 0 : 1);
         const { units: named, version, ...content } = file;
         let missing = 0;
         const visit = (value, names) => {
@@ -429,6 +436,7 @@ const kinds = {
         visit(content, []);
         const failed = ['vibrations', 'excitedStates', 'magnetic', 'thermochemistry'].filter(n => !file[n] || file[n].error).length;
         return [
+            ['mistakes in the text', wrong, 0, 0],
             ['without a unit', missing, 0, 0], ['failed', failed, 0, 0],
             ['parts of the energy', Object.values(file.energyParts).reduce((a, b) => a + b), file.energy, 1e-9],
             ['energy', file.energy, result.energy.total, 0],

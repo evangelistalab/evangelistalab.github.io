@@ -5,7 +5,8 @@ import { numbersOf, withCopy } from './charts.js';
 import { levelOf } from './names.js';
 import { csv, cube, manyXyz, psi4Input, pyscfInput } from '../core/export.js';
 import { pdf } from '../core/pdf.js';
-import { resultsJson } from '../core/results-file.js';
+import { report } from '../core/report.js';
+import { collectResults, resultsJson } from '../core/results-file.js';
 
 const STYLES = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linejoin', 'opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor'];
 
@@ -137,6 +138,7 @@ export function createDownloads({ getState, getOrigin, view, ask }) {
         const sections = [];
         if (result) {
             sections.push(section('Results', 'Energies, geometry, orbital energies, properties, and spectra as lists of lines, all with their units.',
+                button('Report (text)', 'To read and print', () => save(report(collectResults(input, result, state), { formula: state.formula, level: levelOf(input) }), `${name}.txt`)),
                 button('Results (JSON)', 'For Python and other programs', () => save(resultsJson(input, result, state), `${name}.json`, 'application/json'))));
         }
         sections.push(section('The same calculation in another program', `The energy at this geometry${more ? `, and the ${more},` : ''} with the same method and basis sets. The grids of DFT differ, which changes the last digits.`,

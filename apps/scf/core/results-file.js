@@ -75,12 +75,12 @@ const magneticOf = ({ shieldings, rings, couplings, g }, atoms, input) => (g ? {
 
 // input: that of the calculation; result: what the page has of it; conditions: { temperature (K), pressure (atm), symmetry,
 // the rotational symmetry number } for the thermochemistry; conformers, null or { list, energies, level }, from
-// a search; date: when the file is made
-export function resultsJson(input, result, { conditions, conformers = null, date }) {
+// a search; date: when the file is made. Returns what is in the file
+export function collectResults(input, result, { conditions, conformers = null, date }) {
     const { atoms, energy, restricted, vibrations, optimization, bonding, interaction, solvation } = result;
     const method = METHODS[input.method];
     const { temperature, pressure, symmetry } = conditions;
-    const content = {
+    return {
         format: 'evangelista-lab-scf-results', version: VERSION, program: 'Evangelista Lab SCF app', created: date.toISOString(),
         units: UNITS,
         input: {
@@ -126,5 +126,7 @@ export function resultsJson(input, result, { conditions, conformers = null, date
             list: conformers.list.map((c, k) => ({ energyGfn2: c.energy, energy: conformers.energies?.[k] ?? null, geometry: geometryOf(c.atoms) })),
         } : undefined,
     };
-    return `${JSON.stringify(content, null, 1).replace(/\[[^[\]{}]*\]/g, list => list.replace(/\s*\n\s*/g, ' '))}\n`;
 }
+
+// The file. A list of numbers takes one line
+export const resultsJson = (...from) => `${JSON.stringify(collectResults(...from), null, 1).replace(/\[[^[\]{}]*\]/g, list => list.replace(/\s*\n\s*/g, ' '))}\n`;
