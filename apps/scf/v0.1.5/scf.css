@@ -20,7 +20,10 @@
     padding: 10px 20px 30px;
 }
 
-.qc [hidden],
+.qc [hidden] {
+    display: none !important;   /* whatever else a rule says */
+}
+
 .qc-small:empty {
     display: none;
 }
@@ -537,7 +540,7 @@
 
 .qc-tile {
     flex: 1 0 auto;
-    padding: 6px 11px 4px;
+    padding: 6px 9px 4px;
     font: 14px/1.4 var(--font);
     font-variant-numeric: tabular-nums;
     text-align: left;
@@ -699,6 +702,17 @@
     margin: 0;
 }
 
+/* What the results are of, unless these are not the last ones: conformers and averages tell that themselves, and
+   the iterations and the path are those of the calculation that runs */
+.qc-source {
+    margin-bottom: 10px;
+}
+
+.qc-results:has(:is(#qc-pane-conformers, #qc-pane-averages):not([hidden])) .qc-source,
+.qc-results.qc-busy:has(:is(#qc-pane-convergence, .qc-live):not([hidden])) .qc-source {
+    display: none;
+}
+
 .qc-progress {
     position: absolute;
     bottom: 0;
@@ -818,7 +832,19 @@
     font-size: 14px;
 }
 
+.qc-export-part {
+    margin: 0 0 8px;
+    padding: 4px 10px;
+    border-left: 3px solid var(--gold);
+    background: color-mix(in srgb, var(--gold) 10%, transparent);
+}
+
 /* 3D view */
+#qc-view-source {
+    margin-left: 6px;
+    font-weight: 400;
+}
+
 .qc-viewer {
     position: relative;
     height: clamp(260px, 36vh, 500px);
@@ -945,7 +971,13 @@ button.qc-row {
 }
 
 button.qc-row[aria-pressed="true"] {
+    color: var(--navy);
     background: var(--picked);
+    box-shadow: inset 2px 0 var(--navy);
+}
+
+button.qc-row[aria-pressed="true"] span {
+    color: inherit;
 }
 
 .qc-list {
@@ -1287,6 +1319,50 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     font-size: 15px;
 }
 
+.qc-table .qc-subhead th {
+    padding-top: 9px;
+    font-size: 15px;
+    color: var(--light-gray);
+}
+
+/* On a phone, the columns for the charges are as wide as their names need */
+@container (max-width: 480px) {
+    .qc-schemes :is(th, td) {
+        padding: 3px 2px;
+    }
+
+    .qc-schemes :is(th, td):nth-child(1) { width: 11%; }
+    .qc-schemes :is(th, td):nth-child(2) { width: 19.5%; }
+    .qc-schemes :is(th, td):nth-child(3) { width: 17%; }
+    .qc-schemes :is(th, td):nth-child(4) { width: 21%; }
+    .qc-schemes :is(th, td):nth-child(5) { width: 14.5%; }
+    .qc-schemes :is(th, td):nth-child(6) { width: 17%; }
+}
+
+@container (max-width: 330px) {
+    .qc-schemes :is(tbody, thead) :is(th, td) {
+        font-size: 13px;
+    }
+
+    .qc-schemes thead tr th {
+        font-size: 12px;
+    }
+
+    /* What a bond orbital is made of goes on a line of its own */
+    .qc-local {
+        grid-template-columns: minmax(0, 1fr) 5.2em;
+        gap: 0 6px;
+    }
+
+    .qc-local span:last-child {
+        grid-column: 1 / -1;
+    }
+
+    .qc-state span:last-child {
+        white-space: normal;
+    }
+}
+
 .qc-list thead th {
     position: sticky;
     top: 0;
@@ -1563,8 +1639,57 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     }
 }
 
-/* A finger needs more room */
+/* A finger needs more room: about 40 px, some of it around the buttons that are smaller than that */
 @media (pointer: coarse) {
+    .qc :is(.qc-chip, .qc-task) {
+        position: relative;
+        min-height: 34px;
+    }
+
+    .qc .qc-view .qc-chip {
+        min-height: 28px;           /* this panel stays on the screen */
+    }
+
+    .qc :is(.qc-chip, .qc-task)::after {
+        content: "";
+        position: absolute;
+        inset: -4px -3px;
+    }
+
+    .qc .qc-view .qc-chip::after {
+        inset: -7px -3px;
+    }
+
+    .qc :is(.qc-choice, .qc-tab, .qc-fields input, .qc-dialog .qc-chip, .qc-dialog .qc-task) {
+        min-height: 40px;
+    }
+
+    .qc .qc-chips {
+        gap: 8px 6px;
+    }
+
+    .qc button.qc-row {
+        min-height: 36px;
+        align-items: center;
+    }
+
+    .qc input[type="range"] {
+        height: 34px;
+    }
+
+    #qc-status {
+        min-height: 34px;           /* of Stop */
+    }
+
+    .qc summary {
+        padding-block: 8px;
+    }
+
+    .qc .qc-pdf {
+        padding: 10px;
+        margin: -10px;
+    }
+
     #qc-hide {
         margin: -8px 0;
         padding: 10px;

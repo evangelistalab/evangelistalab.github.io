@@ -25,13 +25,22 @@ export function createResults({ show, getPoint, highlight }) {
     const tiles = createTiles();
     const magnetic = createMagnetic(now, tools);
     const showExcited = createExcited(now, tools);
-    const reaction = createReaction(now, { ...tools, onTurn: () => vibrations.showThermochemistry() });
+    const reaction = createReaction(now, { ...tools, onTurn });
     const vibrations = createVibrations(now, { ...tools, showBarriers: reaction.showBarriers });
 
     let values = {};            // what the tiles say: by group, [text, kind]
     // The conformers do not go with the other results: [text, kind] for their tile or null, and how many are
     // worth a calculation with the method of the input
     let shapes = { value: null, worth: 0 };
+
+    let state = { current: false };             // the latest one, for setState
+
+    // The path goes in the other direction, so its barrier is another one
+    function onTurn() {
+        vibrations.showThermochemistry();
+        values = describeGroups(now);
+        setState(state);
+    }
 
     const kindOfPoint = () => describePoint(now.result, now.input).kind;
 
@@ -43,6 +52,7 @@ export function createResults({ show, getPoint, highlight }) {
 
     // current: do the results belong to the input? running: the task that runs now, or null
     function setState({ current, running = null }) {
+        state = { current, running };
         const { result } = now;
         if (!running && !result) values = {};
         const top = current && kindOfPoint() === 'transition';
@@ -83,6 +93,7 @@ export function createResults({ show, getPoint, highlight }) {
         openTab: tiles.openTab,
         offer: tiles.offer,
         nameMagnetic: tiles.nameMagnetic,
+        focus: tiles.focus,
         getConditions: vibrations.getConditions,
         drawProfile,
         setState,
@@ -106,6 +117,7 @@ export function createResults({ show, getPoint, highlight }) {
 
         clear() {
             now.result = null;
+            $('solution').textContent = '';         // next to the iterations, which begin again
             magnetic.clear();
             clearProperties();
         },

@@ -1,6 +1,6 @@
 // Vibrations: the list of normal modes, their spectra, and thermochemistry.
 
-import { $, choose, fixed, isPressed, pickList, plural, signed, wavenumber } from './dom.js';
+import { $, choose, fixed, isPressed, pickList, plural, signed, tellValue, wavenumber } from './dom.js';
 import { drawVibrations } from './charts.js';
 import { describePoint, imaginaryOf } from './point.js';
 import { ATM, KJ, crossSection, symmetryNumber, thermochemistry } from '../engine/index.js';
@@ -72,7 +72,7 @@ export function createVibrations(now, { fillTable, show, showBarriers }) {
         });
         $('infrared').setAttribute('aria-label', `Calculated ${SPECTRA[kind].name} spectrum`);
         const width = Number($('infrared-width').value);
-        $('infrared-width-value').textContent = `${width} cm⁻¹`;
+        tellValue('infrared-width', `${width} cm⁻¹`);
         drawVibrations($('infrared'), lines, { width, dichroism: kind === 'dichroism', raman: kind === 'raman', range: isPressed('fingerprint') ? FINGERPRINT : null }, pick);
     }
     for (const id of ['infrared-width', 'laser']) $(id).addEventListener('input', drawSpectrum);

@@ -42,8 +42,8 @@ export function createConformers({ pick, getTemperature }) {
         $('conformer-list').classList.toggle('qc-compared', Boolean(energies));
         $('conformer-list').replaceChildren(
             el('div', { className: 'qc-row qc-conformer qc-head', ariaHidden: 'true' }, ...['', 'GFN2-xTB', ...(energies ? [level] : []), 'Ways', 'Share'].map(text => el('span', {}, text))),
-            ...rows().map(row => {
-                const button = listButton(cells(row), { className: 'qc-row qc-conformer', dataset: { conformer: row.k } }, () => pick(row.k));
+            ...rows().map((row, k) => {
+                const button = listButton(cells(row), { className: 'qc-row qc-conformer', stop: k === 0, dataset: { conformer: row.k } }, () => pick(row.k));
                 button.style.setProperty('--part', row.part ?? 0);
                 return button;
             }));

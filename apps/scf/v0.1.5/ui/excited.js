@@ -1,6 +1,6 @@
 // Excited states: their list, and their spectrum.
 
-import { $, choose, fixed, isPressed, percent, pickList, signed } from './dom.js';
+import { $, choose, fixed, isPressed, percent, pickList, signed, tellValue } from './dom.js';
 import { drawElectronic } from './charts.js';
 import { electronvolts, nanometers, stateName, transitionNames } from './names.js';
 import { EV, ROTATORY, isChiral } from '../engine/index.js';
@@ -65,7 +65,7 @@ export function createExcited(now, { show }) {
         if (nothing) return;
         $('spectrum').setAttribute('aria-label', `Calculated ${dichroism ? 'circular dichroism' : edge ? 'X-ray absorption' : 'absorption'} spectrum`);
         const width = Number($('width').value);
-        $('width-value').textContent = `${width.toFixed(2)} eV`;
+        tellValue('width', `${width.toFixed(2)} eV`);
         drawElectronic($('spectrum'), lines, {
             unit: !edge && isPressed('unit-nm') ? 'nm' : 'eV', width, dichroism, end: Math.max(...lines.map(l => l.energy)),
             edge: Boolean(edge), shift: edge ? Number($('shift').value) || 0 : 0,

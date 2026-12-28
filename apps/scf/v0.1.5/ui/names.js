@@ -55,6 +55,9 @@ export function stateName({ states, edge }, k) {
     return (spin === 'singlet' ? 'S' : 'T') + subscript(states.slice(0, k + 1).filter(s => s.spin === spin).length);
 }
 
+// What a calculation of these excited states was asked for
+export const optionsOf = ({ count, spins, tamm, edge }) => ({ count, spins, tamm, edge });
+
 // Such as B3LYP/def2-SVP, or B3LYP/def2-SVP in water
 export const levelOf = ({ method, dispersion, basis, solvent }) => {
     const { name } = SOLVENTS[solvent] ?? {};

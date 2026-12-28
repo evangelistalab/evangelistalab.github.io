@@ -8,13 +8,13 @@ import { EXAMPLES, createExamples } from './examples.js';
 import { formatGeometry, parseGeometry, sameGeometry } from './geometry.js';
 import { dressMenu } from './menu.js';
 import { showBuild, showMemory, showUsage } from './meters.js';
-import { formulaOf, levelOf } from './names.js';
+import { formulaOf, levelOf, optionsOf } from './names.js';
 import { createPanel } from './panel.js';
 import { describePoint, largestForce, showPoint } from './point.js';
 import { createResults } from './results.js';
-import { describeOutcome } from './summary.js';
+import { describeOutcome, describeSource } from './summary.js';
 import { createView } from './view.js';
-import { BASES, Engine, KJ, Stopped, checkParts, configure, findFragments, forget, listSaved, savedId } from '../engine/index.js';
+import { BASES, Engine, KJ, Stopped, checkInput, checkParts, configure, findFragments, forget, listSaved, savedId } from '../engine/index.js';
 
 // What the buttons calculate, at the geometry in the box: the name of each task, the tab with its results, and what it asks
 // the engine for. Those with a warning depend on the geometry being a stationary point.
@@ -48,9 +48,13 @@ const TASKS = {
         warning: 'Frequencies and thermochemistry are only meaningful at a stationary point.',
     },
 };
+const SAME = 1e-5;              // Eh, between energies of the same solution
+const PATIENCE = 1000;          // ms
 const KEPT = ['charge', 'multiplicity', 'method', 'dispersion', 'solvent', 'basis', 'grid', 'guess'];      // results are for these, and the atoms
 
 let run = 0;                    // id of the latest calculation
+let asked = 0;                  // the same, also of those that did not start
+let edits = 0;                  // the latest check of an edit
 let task = null;                // that it does
 let opens = null;               // tab to open at its end
 let started = 0;                // when, in ms
@@ -58,6 +62,12 @@ let written = '';               // geometry text at its start
 let input = null;               // of the latest calculation
 let molecule = [];              // its atoms, now
 let result = null;              // null while it runs
+// The last one that ended, which the numbers and plots on the page are of: { input, result, task, status }, where the last is
+// the text at its end
+let done = null;
+let away = false;               // does the engine not have its orbitals any more?
+let coming = null;              // a promise while they come back
+let wrong = false;              // does the page tell about a mistake in the input?
 let history = [];               // SCF iterations at the latest geometry
 let steps = [];                 // steps of the latest geometry optimization
 let optimizing = false;         // is it taking steps?
@@ -83,23 +93,29 @@ const averages = createAverages({
     pick: k => takeConformer(conformers.get().list.findIndex(c => c.k === k)), getTemperature, highlight: atoms => view.highlight(atoms),
 });
 
-// Files for other programs, of the last result if it belongs to the input
 createDownloads({
-    getState() {
-        const current = isCurrent();
-        const now = readInput({ excited: true });
+    async getState() {
+        const now = peekInput();
+        const conformersOf = its => (its && conformers.fits(its) ? conformers.get() : null);
+        const last = done && { ...done, input: { ...done.input, atoms: done.result.atoms } };
         return {
-            input: { ...now, excited: null }, excited: now.excited, result: current ? result : null, formula: formulaOf(now.atoms),
-            conformers: conformers.fits(now) ? conformers.get() : null, conditions: results.getConditions(), date: new Date(),
+            now, problem: await findProblem(now ?? readInput), conformers: conformersOf(now) ?? conformersOf(last?.input),
+            last: last && { ...last, conformers: conformersOf(last.input), source: isCurrent() ? null : describeSource(done, now), hasOrbitals: Boolean(result) },
+            seen: { atoms: molecule, input }, conditions: results.getConditions(), date: new Date(),
         };
     },
-    // The input may have changed since then
+    // What a plot is of, and if that is the last calculation that ended
     getOrigin(node) {
         const { atoms, level, temperature = null } = node.closest('#qc-pane-averages') ? averages.getOrigin() : { atoms: input.atoms, level: levelOf(input) };
-        return { formula: formulaOf(atoms), level, temperature };
+        const isLast = !node.closest('#qc-pane-averages') && !(isRunning() && node.closest('#qc-pane-convergence, .qc-live'));
+        const its = isLast && done ? { atoms: done.result.atoms, level: levelOf(done.input) } : { atoms, level };
+        return { formula: formulaOf(its.atoms), level: its.level, temperature, isLast };
     },
     view,
-    getMolden: bonds => engine.molden({ bonds }),
+    async getMolden(bonds) {
+        if (away) await bringOrbitals();
+        return engine.molden({ bonds });
+    },
 });
 
 // ---------------------------------------------------------------- input
@@ -127,6 +143,19 @@ function peekInput() {
     }
 }
 
+// What is wrong with an input, or with what a function returns as one, in words; or null
+async function findProblem(some) {
+    let its;
+    try {
+        its = typeof some === 'function' ? some() : some;
+    } catch (err) {
+        return err.message;
+    }
+    // If the basis sets do not load, the calculation tells
+    const { problems } = await checkInput(its).catch(() => ({ problems: [] }));
+    return problems[0]?.message ?? null;
+}
+
 // Does the last result belong to what is in the input panel now?
 function isCurrent() {
     const now = result && peekInput();
@@ -138,11 +167,37 @@ function compare() {
     offerInteraction();
     panel.showBrief();
     showConformers();
+    showSource();
     if (isRunning()) return;
     const current = isCurrent();
     showPoint(describePoint(current ? result : null, input));
     $('results').classList.toggle('qc-stale', !current);
     results.setState({ current });
+}
+
+// Tell what the numbers on the page are of, if that is not what is in the input panel
+function showSource() {
+    // Most calculations take only a moment
+    const old = Boolean(done) && !isCurrent() && (!isRunning() || performance.now() - started >= PATIENCE);
+    $('source').hidden = !old;
+    $('back').hidden = isRunning();
+    $('view-source').hidden = !(old && result);
+    if (!old) return;
+    $('source').querySelector('p').textContent = `These results are from before: ${describeSource(done, peekInput())}.`;
+    $('view-source').textContent = `${formulaOf(done.result.atoms)}, from before`;
+}
+
+// The input was edited: tell what is wrong with it, at once if tell, else only if there was something wrong before
+async function checkEdits(tell) {
+    if (isRunning()) return;
+    const [mine, before] = [++edits, asked];
+    const problem = await findProblem(readInput);
+    if (mine !== edits || before !== asked || isRunning()) return;
+    if (problem && !tell && !wrong) return;
+    wrong = Boolean(problem);
+    if (problem) setStatus(problem, true);
+    else if (isCurrent()) setStatus(...done.status);
+    else setStatus(done ? 'The input has changed: calculate again to update the results.' : '');
 }
 
 // ---------------------------------------------------------------- the calculation
@@ -155,11 +210,16 @@ function setStatus(text, isError = false) {
 const isRunning = () => $('tasks').classList.contains('qc-running');
 
 function setRunning(running) {
+    if (!running && document.activeElement === $('stop')) results.focus();
     $('tasks').classList.toggle('qc-running', running);
     $('results').classList.toggle('qc-stale', running);
+    $('results').classList.toggle('qc-busy', running);
     $('progress').removeAttribute('value');
     showConformers();
-    if (running) results.setState({ current: false, running: task });
+    if (!running) return;
+    results.setState({ current: false, running: task });
+    showSource();
+    setTimeout(showSource, PATIENCE + 10);
 }
 
 // Forget the last result: its orbitals go with the next calculation
@@ -172,6 +232,54 @@ function clear() {
 function stopEngine() {
     engine.stop();
     run++;
+    asked++;
+}
+
+// After a calculation that did not end, go back to the results of the last one that did
+function goBack() {
+    if (!done) {
+        clear();
+        return;
+    }
+    const other = formulaOf(molecule) !== formulaOf(done.result.atoms);
+    ({ result, input, task } = done);
+    [molecule, away, one, passed] = [result.atoms, true, null, []];
+    [history, steps] = [result.history, result.optimization?.steps ?? []];
+    view.setMolecule(molecule, { resetView: other });
+    results.setResult(result, input, molecule);
+    results.drawProgress(history, steps);
+    $('steps-panel').hidden = !result.optimization;
+    view.setResult(result);
+}
+
+// Bring the orbitals of these results back to the engine, once for all that ask for them
+function bringOrbitals() {
+    if (isRunning()) return Promise.reject(new Error('The orbitals of these results can come back when nothing else runs.'));
+    coming ??= findOrbitals().finally(() => {
+        coming = null;
+    });
+    return coming;
+}
+
+async function findOrbitals() {
+    const text = 'Bringing back the orbitals…';
+    const status = [$('status').textContent, $('status').classList.contains('qc-error')];
+    setStatus(text);
+    const { atoms, energy, excited, path } = result;
+    const only = {
+        ...input, atoms, gpu: $('gpu').value === 'use', optimize: false, transition: false, along: null, vibrations: false, raman: false, path: false,
+        excited: null, magnetic: false, couplings: false, interaction: null, conformers: null, average: null, restore: true,
+    };
+    try {
+        // From the disk, or if they are not there, because all of it took less than two seconds, by the same calculation again
+        let found = await engine.calculate(only);
+        const [states, points] = [excited?.states && !found.excited?.states, path?.points && !found.path?.points];
+        if (states || points) found = await engine.calculate({ ...only, excited: states ? optionsOf(excited) : null, ...(points && { transition: true, vibrations: true, path: true }) });
+        if (Math.abs(found.energy.total - energy.total) > SAME) throw new Error('The orbitals of these results did not come back. Calculate again to see them.');
+        away = false;
+    } finally {
+        if ($('status').textContent === text) setStatus(...status);
+    }
 }
 
 // Offer the latest calculation that did not end, or with results, else the latest that did, unless its
@@ -188,6 +296,11 @@ async function offerSaved({ results: ended = false } = {}) {
     const time = date.toLocaleString([], { timeStyle: 'short', ...(date.toDateString() === new Date().toDateString() ? {} : { dateStyle: 'medium' }) });
     $('saved').querySelector('p').textContent = kind === 'run' ? `Not finished: ${what}. The first ${seconds(spent)} are saved (${time}).` : `Your last results are saved: ${what} (${time}).`;
     $('continue').textContent = kind === 'run' ? 'Continue' : 'Show';
+}
+
+function hideSaved() {
+    if ($('saved').contains(document.activeElement)) results.focus();
+    $('saved').hidden = true;
 }
 
 // Go on with it, with its input in the panel
@@ -216,8 +329,26 @@ function ordersOf({ atoms: { length: n }, average }) {
 }
 
 function fail(message) {
-    clear();
+    goBack();
     setRunning(false);
+    compare();
+    setStatus(message, true);
+}
+
+// Do not even start, and leave the results as they are
+function refuse(message) {
+    if (isSearching()) {
+        stopSearch();
+    } else if (isRunning()) {
+        stopEngine();
+        goBack();
+        setRunning(false);
+    }
+    if (!done) {
+        const atoms = panel.getAtoms();
+        if (atoms) view.setMolecule(molecule = atoms);
+    }
+    wrong = true;
     compare();
     setStatus(message, true);
 }
@@ -227,11 +358,18 @@ const isStationary = () => isCurrent() && !['slope', 'unknown'].includes(describ
 
 // Start what a button asks for, but first ask what to do about a geometry that may not
 // be a stationary point
-function press({ dataset: { task: name, open } }) {
-    const { warning } = TASKS[name];
+async function press({ dataset: { task: name, open } }) {
+    const { warning, asks } = TASKS[name];
     const { atoms = [] } = peekInput() ?? {};
     if (!warning || atoms.length < 2 || isStationary()) {
         start(name, { open });
+        return;
+    }
+    const mine = ++asked;
+    const problem = await findProblem(() => readInput(asks));
+    if (mine !== asked) return;
+    if (problem) {
+        refuse(problem);
         return;
     }
     const forces = isCurrent() && result.force !== null ? `The forces do not vanish: the largest is ${largestForce(result.force)}.` : 'The forces at this geometry are not known yet.';
@@ -247,7 +385,7 @@ function press({ dataset: { task: name, open } }) {
 // optimize: before the task, unless the forces vanish; along: the direction in which to look for
 // a transition state, or null; exactly: the input, if it is that of a saved calculation; average: { what, optimize } for
 // a spectrum of all conformers
-function start(name, { resetView = false, open = null, optimize = false, along = null, exactly = null, average = null } = {}) {
+async function start(name, { resetView = false, open = null, optimize = false, along = null, exactly = null, average = null } = {}) {
     panel.tidyGeometry();
     if (name === 'optimize' && isStationary()) {
         setStatus('The forces already vanish at this geometry: there is nothing to optimize.');
@@ -258,19 +396,24 @@ function start(name, { resetView = false, open = null, optimize = false, along =
         if (open) results.openTab(open);
         return;
     }
+    let next = null;
+    const mine = ++asked;
+    const problem = await findProblem(() => {
+        next = exactly ? { ...exactly, gpu: readInput().gpu } : readInput({ optimize, along, ...TASKS[name].asks, ...(average && { ...TASKS[average.what].asks, average }) });
+        return next;
+    });
+    if (mine !== asked) return;             // something else came in between
+    if (problem) {
+        refuse(problem);
+        return;
+    }
     const left = isRunning() && !isSearching() ? input : null;
     if (isSearching()) stopSearch();
     if (left) stopEngine();
     run++;
-    [task, opens] = [name, open];
+    [task, opens, input, wrong] = [name, open, next, false];
     if (average) averaging = average;
     clear();
-    try {
-        input = exactly ? { ...exactly, gpu: readInput().gpu } : readInput({ optimize, along, ...TASKS[task].asks, ...(average && { ...TASKS[average.what].asks, average }) });
-    } catch (err) {
-        fail(err.message);
-        return;
-    }
     compared = input.conformers ?? (task === 'restore' ? compared : null);
     if (left && savedId(left) !== savedId(input)) forget(savedId(left));         // nobody wants to go on with that
     if (input.atoms !== molecule) setOriginal(null);
@@ -284,7 +427,7 @@ function start(name, { resetView = false, open = null, optimize = false, along =
     setStatus('Starting…');
     recovered = false;
     one = null;
-    $('saved').hidden = true;
+    hideSaved();
     showPoint({ kind: 'unknown', name: 'Calculating…', detail: '' });
     const about = { task, opens, averaging: task === 'average' ? averaging : null };
     follow(engine.calculate(input, { about, onProgress: follower() }), value => {
@@ -326,11 +469,13 @@ function search() {
     try {
         its = readInput();
     } catch (err) {
-        setStatus(err.message, true);
+        refuse(err.message);
         return;
     }
     if (isSearching()) stopSearch();
     else if (isRunning()) stopEngine();
+    asked++;
+    wrong = false;
     if (!isCurrent()) {
         clear();
         molecule = its.atoms;
@@ -400,6 +545,7 @@ function showConformers() {
 // Values of an orbital or density for the 3D view, or none if that failed
 async function evaluate(what, box) {
     try {
+        if (away) await bringOrbitals();
         return await engine.evaluate(what, box);
     } catch (err) {
         if (!(err instanceof Stopped)) setStatus(err.message, true);
@@ -477,7 +623,10 @@ function finish() {
         if (average) averages.add(averaging.what, average, { input, level: levelOf(input), total: conformers.get().motions && conformers.get().list });
     }
     if (passed.length) view.setMolecule(molecule);
-    setStatus(...describeOutcome(result, input, { moved, steps, spent: `${seconds(performance.now() - started)}${recovered ? ' since it went on' : ''}` }));
+    const status = describeOutcome(result, input, { moved, steps, spent: `${seconds(performance.now() - started)}${recovered ? ' since it went on' : ''}` });
+    done = { input, result, task, status };
+    away = false;
+    setStatus(...status);
     results.setResult(result, input, molecule);
     results.drawProgress(result.history, optimization?.steps ?? []);
     $('steps-panel').hidden = !optimization;
@@ -565,8 +714,10 @@ for (const id of ['charge', 'multiplicity']) {
     $(id).addEventListener('input', () => {
         updateControls();
         compare();
+        checkEdits(false);
     });
 }
+for (const id of ['charge', 'multiplicity', 'geometry']) $(id).addEventListener('change', () => checkEdits(true));
 for (const button of all('[data-task]')) {
     button.addEventListener('click', () => (button.dataset.task === 'conformers' ? search() : press(button)));
 }
@@ -582,6 +733,7 @@ $('again').addEventListener('click', () => {
     start('interaction', { open: 'interaction' });
 });
 $('stop').addEventListener('click', () => {
+    if (!isRunning()) return;
     if (isSearching()) {
         stopSearch();
         endSearch('Stopped.');
@@ -597,6 +749,23 @@ $('geometry').addEventListener('keydown', e => {
 $('geometry').addEventListener('input', () => {
     markExample(null);
     compare();
+    checkEdits(false);
+});
+// Put the input of the results in the panel again, but keep what was in the box for the geometry
+$('back').addEventListener('click', () => {
+    const { input: its, result: { atoms }, status } = done;
+    const [now, text] = [panel.getAtoms(), $('geometry').value];
+    asked++;
+    wrong = false;
+    markExample(null);
+    panel.write({ ...its, atoms });
+    chosen = its.interaction?.chosen ?? null;
+    if (!result) goBack();
+    updateControls();
+    setOriginal(now && sameGeometry(now, atoms) ? null : text, 'Back to the geometry before');
+    results.focus();
+    compare();
+    setStatus(...status);
 });
 $('restore').addEventListener('click', () => {
     $('geometry').value = original;
@@ -604,6 +773,7 @@ $('restore').addEventListener('click', () => {
     if (isCurrent()) {
         setOriginal(null);
         compare();
+        checkEdits(true);
     } else {
         start('energy');
     }
@@ -647,7 +817,7 @@ $('copy').addEventListener('click', async () => {
 
 $('continue').addEventListener('click', goOn);
 $('forget').addEventListener('click', async () => {
-    $('saved').hidden = true;
+    hideSaved();
     await forget(saved.id);
 });
 

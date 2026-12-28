@@ -1,6 +1,6 @@
 // The panel with the 3D view: what it shows, its caption, and its controls.
 
-import { $, el, fixed, markPicked, percent, signed, wavenumber } from './dom.js';
+import { $, el, fixed, markPicked, percent, signed, tellValue, wavenumber } from './dom.js';
 import { bondName, electronvolts, flowName, keyOf, nanometers, orbitalName, spinName, stateName } from './names.js';
 import { createViewer } from './viewer.js';
 import { KJ } from '../engine/index.js';
@@ -164,6 +164,7 @@ export function createView(evaluate, tell) {
         if (going) {
             $('place').max = result.path.points.length - 1;
             $('place').value = shown.point;
+            $('place').setAttribute('aria-valuetext', `Point ${shown.point + 1} of ${result.path.points.length}. ${caption(shown)}`);
         }
         $('pairs').hidden = shown?.state === undefined;
         $('shown').textContent = shown ? caption(shown) : result ? 'Select an orbital to see it here' : '';
@@ -218,7 +219,8 @@ export function createView(evaluate, tell) {
 
     function setIsovalue(value) {
         $('isovalue').value = Math.log10(value);
-        $('isovalue-value').textContent = value.toFixed(value < 0.0095 ? 4 : 3);
+        const text = value.toFixed(value < 0.0095 ? 4 : 3);
+        tellValue('isovalue', text, `${text} ${shown?.density || shown?.change ? 'electrons per cubic bohr' : 'atomic units, the size of the orbital on this surface'}`);
     }
     $('isovalue').addEventListener('input', () => {
         const value = 10 ** Number($('isovalue').value);
@@ -234,6 +236,7 @@ export function createView(evaluate, tell) {
         $('play').textContent = swing.playing ? 'Stop' : 'Play';
         $('arrows').setAttribute('aria-pressed', swing.arrows);
         $('amplitude').value = swing.amplitude;
+        $('amplitude').setAttribute('aria-valuetext', `${fixed(swing.amplitude, 2)} bohr`);
     }
     $('play').addEventListener('click', () => setSwing({ playing: !swing.playing }));
     $('arrows').addEventListener('click', () => setSwing({ arrows: !swing.arrows }));
@@ -262,7 +265,9 @@ export function createView(evaluate, tell) {
     $('hide').addEventListener('click', () => {
         if (typeof shown.flow === 'number') return show({ point: shown.point, flow: null });
         plain = true;
-        return hide();
+        hide();
+        $('labels').focus({ preventScroll: true });       // this button is gone
+        return undefined;
     });
 
     return {

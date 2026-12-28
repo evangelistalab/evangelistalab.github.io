@@ -1,6 +1,6 @@
 // The input panel: the geometry and the settings, and what their menus tell about them.
 
-import { $, el, plural } from './dom.js';
+import { $, el, plural, signed } from './dom.js';
 import { formatGeometry, parseGeometry } from './geometry.js';
 import { createGridMenu } from './grids.js';
 import { createMenu } from './menu.js';
@@ -153,7 +153,9 @@ export function createPanel() {
     function showBrief() {
         const atoms = getAtoms();
         $('formula').textContent = atoms ? formulaOf(atoms) : 'Molecule';
-        $('level').textContent = levelOf(getLevel());
+        const [charge, multiplicity] = ['charge', 'multiplicity'].map(id => Number($(id).value));
+        const usual = charge === 0 && multiplicity === 1;
+        $('level').textContent = `${levelOf(getLevel())}${usual ? '' : `, charge ${signed(charge, 0)}, multiplicity ${multiplicity}`}`;
     }
 
     function setOpen(open) {

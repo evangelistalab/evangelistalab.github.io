@@ -1,7 +1,8 @@
 // The results in a few words: for the tiles, and below them.
 
 import { $, fixed, plural, seconds, signed } from './dom.js';
-import { atomName, electronvolts } from './names.js';
+import { sameGeometry } from './geometry.js';
+import { atomName, electronvolts, formulaOf, levelOf, stateName } from './names.js';
 import { describePoint, imaginaryOf } from './point.js';
 import { frontierOf } from './properties.js';
 import { G_ELECTRON, KJ, chemicalShift } from '../engine/index.js';
@@ -18,13 +19,13 @@ const PARTS = {
 function describeSolution({ converged, stability, lowered }) {
     if (!converged || !stability) return ['', false];
     const { own, triplet } = stability;
-    if (own.downhill) return ['The orbitals are not a minimum: others give a lower energy. Calculate the energy again to go on to them.', true];
+    if (own.downhill) return ['This electronic solution is not stable: other orbitals give a lower energy at this geometry. Calculate the energy again to go on to them.', true];
     if (triplet?.downhill) {
         return ['Different orbitals for ↑ and ↓ electrons would give a lower energy. Take care with these results if a bond is stretched: a closed shell does not describe that well. '
             + 'With Hartree–Fock, this also happens for many ordinary π systems.', true];
     }
-    const left = lowered ? `The iterations first led to a solution that is not a minimum, ${fixed(lowered, 4)} Eh higher, and went on from there. ` : '';
-    return [`${left}The orbitals are a minimum: no small change of them lowers the energy.`, false];
+    const left = lowered ? `The iterations first led to a solution that is not stable, ${fixed(lowered, 4)} Eh higher, and went on from there. ` : '';
+    return [`${left}The electronic solution is stable: no small change of the orbitals lowers the energy at this geometry.`, false];
 }
 
 const largestOf = values => values.reduce((m, v, k) => (Math.abs(v) > Math.abs(values[m]) + 1e-6 ? k : m), 0);
@@ -42,7 +43,7 @@ function describeMagnetic({ result: { restricted, magnetic, properties: { nuclei
     if (!symbol) return 'Calculated';
     const shifts = atoms.flatMap((a, k) => (a.symbol === symbol ? [chemicalShift(symbol, magnetic.shieldings[k].isotropic, input)] : []));
     const [low, high] = [Math.min(...shifts), Math.max(...shifts)].map(v => fixed(v, symbol === 'H' ? 1 : 0));
-    return `δ(${symbol}) ${low === high ? low : `${low} to ${high}`}`;
+    return `δ(${symbol === 'H' ? '¹H' : '¹³C'}) ${low === high ? low : `${low} to ${high}`} ppm`;
 }
 
 // The main number of each group that has results, as values in tiles.js
@@ -58,17 +59,30 @@ export function describeGroups(now) {
         energy: converged ? [`${fixed(energy.total, 4)} Eh`, !describeSolution(result)[1]] : ['Not converged', false],
         structure: [short[point.kind] ?? point.name, !['slope', 'unknown', 'saddle'].includes(point.kind)],
         orbitals: [gap ? `Gap ${gap}` : 'No gap', true],
-        charges: [`${atoms[i].symbol} ${signed(hirshfeld[i], 2)}`, true],
+        charges: [`${atomName(atoms, i)} ${signed(hirshfeld[i], 2)} Hirshfeld`, true],
         magnetic: magnetic && [magnetic, true],
         interaction: interaction?.parts && [`${fixed(interaction.energy * KJ, 1)} kJ/mol`, true],
-        path: path?.points ? [`${fixed((energy.total - path.ends[0].energy) * KJ, 1)} kJ/mol`, true] : point.kind === 'transition' && ['Top found', true],
+        path: path?.points ? [`Barrier ${fixed((energy.total - path.ends[0].energy) * KJ, 1)} kJ/mol`, true] : point.kind === 'transition' && ['TS found', true],
     };
     if (vibrations?.modes) {
         const { length } = imaginaryOf(vibrations.modes);
         found.vibrations = [length ? `${length} imaginary` : plural(vibrations.modes.length, 'mode'), !['slope', 'saddle'].includes(point.kind)];
     }
-    if (excited?.states) found.excited = [excited.states.length ? `${electronvolts(excited.states[0].energy)} eV` : 'None found', !excited.unstable.length];
+    if (excited?.states) {
+        const [first] = excited.states;
+        const name = excited.edge ? `${excited.edge} 1s` : first?.spin ? stateName(excited, 0) : 'First';
+        found.excited = [first ? `${name} ${electronvolts(first.energy)} eV` : 'None found', !excited.unstable.length];
+    }
     return Object.fromEntries(Object.entries(found).filter(([, value]) => value).map(([key, [text, fine]]) => [key, [text, fine ? 'done' : 'warning']]));
+}
+
+// What a calculation was of, for results that are not of now, the input in the panel, or null if there is a mistake in that
+export function describeSource({ input, result: { atoms } }, now) {
+    const { grid, guess } = input;
+    const [mine, other] = [[input, atoms], [now, now?.atoms]].map(([its, on]) => its && `${formulaOf(on)} (charge ${signed(its.charge, 0)}, multiplicity ${its.multiplicity}), ${levelOf(its)}`);
+    // The same in these words, so tell what else is not
+    const more = mine !== other ? '' : !sameGeometry(now.atoms, atoms) ? ', at another geometry' : now.grid !== grid ? `, with the ${grid} grid` : now.guess !== guess ? ', from another starting guess' : '';
+    return `${mine}${more}`;
 }
 
 export function showSummary({ result }) {

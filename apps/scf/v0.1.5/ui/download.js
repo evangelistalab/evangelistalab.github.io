@@ -2,7 +2,7 @@
 
 import { $, all, el, svg } from './dom.js';
 import { numbersOf } from './charts.js';
-import { levelOf } from './names.js';
+import { formulaOf, levelOf, optionsOf } from './names.js';
 import { titleOf, toPdf, toPng, toSvg } from './plot-files.js';
 import { collectResults, csv, cube, manyXyz, psi4Input, pyscfInput, report, resultsJson } from '../engine/index.js';
 
@@ -30,45 +30,55 @@ function fileButton(label, title, act) {
 }
 const section = (name, about, ...buttons) => el('section', {}, el('h3', {}, name), el('div', { className: 'qc-chips' }, ...buttons), el('p', { className: 'qc-small' }, about));
 
-// getState() returns { input, result, excited, formula, conformers, conditions }: what an input file is for, the result that belongs to it
-// or null, and the conformers or null; getOrigin(plot) has the { formula, level, temperature } of what a plot shows, with null
-// if there is no temperature; view is the 3D view, and getMolden(bonds) gets a Molden file from the engine
+// getState() resolves to { now, problem, last, conformers, seen, conditions, date }: now is the input in the panel, or null, with what is
+// wrong with it or null; last is null or the last calculation, { input, result, conformers, source, hasOrbitals }, where source tells what
+// it was of if that is not now, else null; conformers may be null; seen has the { atoms, input } of the 3D view.
+// getOrigin(plot) has the { formula, level, temperature, isLast } of what a plot shows, with null if there is no temperature;
+// view is the 3D view, and getMolden(bonds) gets a Molden file from the engine
 export function createDownloads({ getState, getOrigin, view, getMolden }) {
     // ------------------------------------------------------------ sections of the dialog
-    // Each has the state, and the start of the names of its files, and returns the sections that make sense
+    // Each returns the sections that make sense. name: the start of the names of the files
 
-    function forResults({ input, result, ...state }, name) {
-        if (!result) return [];
+    const nameFor = (atoms, input) => `${plain(formulaOf(atoms))}_${plain(levelOf(input))}`;
+
+    function forResults({ last: { input, result, conformers }, conditions, date }, name) {
+        const state = { conditions, conformers, date, formula: formulaOf(input.atoms) };
         return [section('Results', 'Energies, geometry, orbital energies, properties, and spectra as lists of lines, all with their units.',
             fileButton('Report (text)', 'To read and print', () => save(report(collectResults(input, result, state), { formula: state.formula, level: levelOf(input) }), `${name}.txt`)),
             fileButton('Results (JSON)', 'For Python and other programs', () => save(resultsJson(input, result, state), `${name}.json`, 'application/json')))];
     }
 
-    function forPrograms({ input, result, excited }, name) {
-        const wants = { vibrations: Boolean(result?.vibrations?.modes), excited: result?.excited?.states ? input.excited ?? excited : null };
+    function forPrograms({ now, problem, last }) {
+        if (problem) return [section('Input for another program', `Not yet: ${problem}`)];
+        const input = { ...now, excited: null };
+        const name = nameFor(input.atoms, input);
+        const result = last && !last.source ? last.result : null;
+        const wants = { vibrations: Boolean(result?.vibrations?.modes), excited: result?.excited?.states ? optionsOf(result.excited) : null };
         const more = [...(wants.vibrations ? ['vibrations'] : []), ...(wants.excited ? ['excited states'] : [])].join(' and ');
         return [section('The same calculation in another program', `The energy at this geometry${more ? `, and the ${more},` : ''} with the same method and basis sets. The grids of DFT differ, which changes the last digits.`,
             fileButton('Psi4 input', 'Input file for Psi4', () => save(psi4Input(input, wants), `${name}.dat`)),
             fileButton('PySCF input', 'Python script for PySCF', () => save(pyscfInput(input, wants), `${name}.py`)))];
     }
 
-    function forOrbitals({ result }, name) {
-        if (!result) return [];
+    function forOrbitals({ last: { result, hasOrbitals } }, name) {
+        if (!hasOrbitals) return [];
         return [section('Orbitals', 'Molden files have the geometry, the basis set and all orbitals, for programs such as Jmol, IboView or Multiwfn.',
             fileButton('Molden file', 'Canonical orbitals', async () => save(await getMolden(false), `${name}.molden`)),
             ...(result.bonding ? [fileButton('Molden file of the bond orbitals', 'Intrinsic bond orbitals', async () => save(await getMolden(true), `${name}_bonds.molden`))] : []))];
     }
 
-    function forConformers({ conformers, formula }) {
+    function forConformers({ conformers }) {
         if (!conformers) return [];
         const { list, energies, level } = conformers;
+        const formula = formulaOf(list[0].atoms);
         const about = (c, k) => `${k + 1}: GFN2-xTB ${c.energy.toFixed(8)} Eh${typeof energies?.[k] === 'number' ? `, ${level} ${energies[k].toFixed(8)} Eh` : ''}`;
         return [section('Conformers', 'All geometries in one file, with their energies, from the lowest one on.',
             fileButton('Geometries (xyz)', 'A file with several geometries, for programs such as Jmol or VMD',
                 () => save(manyXyz(list.map((c, k) => ({ atoms: c.atoms, about: about(c, k) }))), `${plain(formula)}_conformers.xyz`)))];
     }
 
-    function forView({ input: { atoms } }, name) {
+    function forView({ seen: { atoms, input } }) {
+        const name = nameFor(atoms, input);
         const shown = view.getFields();
         return [section('3D view', shown ? `A picture as the view is now, without a background, or the numbers behind it: ${shown.caption}.` : 'A picture as the view is now, without a background.',
             fileButton('Picture (PNG)', 'As large as on the screen', async () => save(await view.takePicture(), `${name}.png`)),
@@ -89,13 +99,14 @@ export function createDownloads({ getState, getOrigin, view, getMolden }) {
             () => save(cube(atoms, values, { size, half, center: box.center.map((c, q) => c - box.half[q] + half[q]) }, 'Electrostatic potential'), `${name}_potential.cube`))];
     }
 
-    // Plots on the open pane
-    function forPlots() {
+    // Plots on the open pane, of the last calculation or of something else
+    function forPlots(ofLast) {
         const plots = all('.qc-pane:not([hidden]) .qc-plot').filter(node => node.getBoundingClientRect().width && numbersOf(node));
-        return plots.map(node => {
+        return plots.filter(node => getOrigin(node).isLast === ofLast).map(node => {
+            const { formula, level } = getOrigin(node);
             const { curve, lines } = numbersOf(node);
             const file = nameOf(node);
-            return section(titleOf(node), 'As it is on the page now, with its range and line width.',
+            return section(titleOf(node), `Of ${formula}, ${level}, as it is on the page now, with its range and line width.`,
                 fileButton('Curve (CSV)', 'A table to open in a spreadsheet', () => save(csv(curve.names, curve.rows), `${file}.csv`, 'text/csv')),
                 ...(lines ? [fileButton('Lines (CSV)', 'Positions and strengths without a width', () => save(csv(lines.names, lines.rows), `${file}_lines.csv`, 'text/csv'))] : []),
                 fileButton('Document (PDF)', 'Stays sharp at any size', () => savePdf(node)),
@@ -104,19 +115,21 @@ export function createDownloads({ getState, getOrigin, view, getMolden }) {
         });
     }
 
-    const PARTS = [forResults, forPrograms, forOrbitals, forConformers, forView, forPlots];
+    function sectionsFor(state) {
+        const { last } = state;
+        const name = last && nameFor(last.input.atoms, last.input);
+        const [results, orbitals] = last ? [forResults(state, name), forOrbitals(state, name)] : [[], []];
+        const [programs, conformers, picture, plots, others] = [forPrograms(state), forConformers(state), forView(state), forPlots(true), forPlots(false)];
+        if (!last?.source) return [...results, ...programs, ...orbitals, ...conformers, ...picture, ...plots, ...others];
+        // Results from before go apart from what is in the panel now
+        const heading = text => el('p', { className: 'qc-export-part' }, text);
+        const [before, now] = last.hasOrbitals ? [picture, []] : [[], picture];
+        return [heading(`Results from before: ${last.source}`), ...results, ...orbitals, ...before, ...plots, heading('The input as it is now'), ...programs, ...conformers, ...now, ...others];
+    }
 
-    function open() {
+    async function open() {
         $('export-error').textContent = '';
-        let sections;
-        try {
-            const state = getState();
-            const name = `${plain(state.formula)}_${plain(levelOf(state.input))}`;
-            sections = PARTS.flatMap(part => part(state, name));
-        } catch (err) {
-            sections = [el('p', { className: 'qc-error' }, err.message)];
-        }
-        $('export-items').replaceChildren(...sections);
+        $('export-items').replaceChildren(...sectionsFor(await getState()));
         $('export').showModal();
     }
     $('save').addEventListener('click', open);

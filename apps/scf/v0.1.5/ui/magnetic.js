@@ -1,6 +1,6 @@
 // Magnetic properties: NMR for closed shells, and EPR for electrons without a partner.
 
-import { $, fixed, superscript } from './dom.js';
+import { $, fixed, superscript, tellValue } from './dom.js';
 import { drawDerivative } from './charts.js';
 import { atomName, atomNames } from './names.js';
 import { createNMR } from './nmr.js';
@@ -76,7 +76,7 @@ export function createMagnetic(now, { fillTable, highlight }) {
 
     function drawEPR() {
         const width = 10 ** Number($('epr-width').value);
-        $('epr-width-value').textContent = `${width.toFixed(2)} mT`;
+        tellValue('epr-width', `${width.toFixed(2)} mT`);
         if (lines.length) drawDerivative($('epr-spectrum'), lines, width);
     }
     $('epr-width').addEventListener('input', drawEPR);

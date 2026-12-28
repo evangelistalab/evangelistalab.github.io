@@ -62,7 +62,7 @@ export function createTiles() {
     // to the input? running: the task that runs now, or null. nothingLeft: { task: is there nothing left to calculate? }
     function setState({ values, lasting, current, running, nothingLeft }) {
         for (const [key, tile] of Object.entries(tiles)) {
-            const [text, kind] = lasting[key] ?? values[key] ?? ['Not calculated', 'none'];
+            const [text, kind] = lasting[key] ?? values[key] ?? ['Not yet', 'none'];
             const mine = GROUPS[key].tasks.includes(running);
             const old = kind !== 'none' && !current && !running && !lasting[key];
             tile.lastChild.textContent = mine ? 'Calculating…' : old ? 'Out of date' : text;
@@ -76,16 +76,24 @@ export function createTiles() {
     // Offer to calculate what is missing or out of date
     function showActions() {
         const group = Object.keys(tiles).find(isOpen);
+        const held = document.activeElement;
         for (const button of all('[data-for]')) {
             const { dataset: { task } } = button;
             button.hidden = busy || !button.dataset.for.split(' ').includes(group) || Boolean(done[task]);
+            if (button === held && button.hidden) focus();
         }
+    }
+
+    // For the keyboard, when the button with the focus goes away: on to the tile that is open
+    function focus() {
+        tiles[Object.keys(tiles).find(isOpen)].focus({ preventScroll: true });
     }
 
     openTab('energy');
     return {
         openTab,
         setState,
+        focus,
 
         // Some only make sense for some molecules
         offer(group, on) {
