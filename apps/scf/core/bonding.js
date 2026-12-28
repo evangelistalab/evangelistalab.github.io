@@ -12,8 +12,9 @@ import { atomsGuess } from './guess.js';
 import { axpy, dot, eigh, matmul } from './linalg.js';
 import { inner, minus, norm, position, unit } from './vectors.js';
 
-const CONVERGED = 1e-10;                // largest angle of a rotation in the last round
-const MAX_ROUNDS = 200;
+const CONVERGED = 1e-8;                 // largest derivative by the angle of a pair of localized orbitals
+const MAX_SWEEPS = 100;                 // over all pairs
+const HELD = 1e-10;                     // most that the IAOs can miss of an occupied orbital
 export const WHOLE = 0.98;                     // the same if mixing it with others there makes no difference
 const PRESENT = 0.1;                    // smallest share of an atom in an orbital to be part of it
 const ALONE = 0.8;                      // smallest share of an orbital that belongs to one atom
@@ -46,38 +47,79 @@ function intrinsicOrbitals(O, no, A, m, S, n) {
     return orthogonalize(X, S, n, m);
 }
 
-// Rotate the orbitals c (m × no) in pairs until they are localized on groups of functions, the
-// ranges [from, to] of each atom, in place, and U (rows × no) with them
-export function localize(c, no, ranges, U) {
-    const turn = (M, i, j, cos, sin) => {
-        for (let k = 0; k < M.length; k += no) {
-            const [a, b] = [M[k + i], M[k + j]];
-            M[k + i] = cos * a + sin * b;
-            M[k + j] = cos * b - sin * a;
-        }
-    };
-    for (let round = 0; round < MAX_ROUNDS; round++) {
-        let most = 0;
-        for (let i = 0; i < no; i++) for (let j = 0; j < i; j++) {
-            let [A, B] = [0, 0];
-            for (const [from, to] of ranges) {
-                let [ii, jj, ij] = [0, 0, 0];
-                for (let k = from * no; k < to * no; k += no) {
-                    ii += c[k + i] ** 2;
-                    jj += c[k + j] ** 2;
-                    ij += c[k + i] * c[k + j];
-                }
-                A += 6 * (ii * ii + jj * jj) * ij * ij + ii ** 3 * jj + ii * jj ** 3 - ii ** 4 - jj ** 4;
-                B += 4 * ij * (ii ** 3 - jj ** 3);
-            }
-            if (Math.hypot(A, B) < 1e-14) continue;         // the angle does not matter
-            const angle = Math.atan2(B, -A) / 4;
-            if (Math.abs(angle) < CONVERGED) continue;
-            most = Math.max(most, Math.abs(angle));
-            for (const M of [c, U]) turn(M, i, j, Math.cos(angle), Math.sin(angle));
-        }
-        if (!most) return;
+// How Σ n⁴ over two orbitals and all atoms changes when they mix by an angle φ. On an atom with charges
+// n_i and n_j and n_ij between them, one gets m + u and the other m − u, for m = (n_i + n_j)/2 and
+// u = Re z exp(−2iφ), z = (n_i − n_j)/2 + i n_ij, and the sum is 2 (m⁴ + 6 m² u² + u⁴). With t = 4φ this is
+//
+//   constant + Re [V exp(−it) + W exp(−2it)],   V = Σ_A (6 m² + |z|²) z²,   W = Σ_A z⁴/4.
+//
+// Returns the real and imaginary parts of V and W, for charges Q (atoms × no × no)
+function mixing(Q, no, i, j) {
+    let [Vr, Vi, Wr, Wi] = [0, 0, 0, 0];
+    for (let A = 0; A < Q.length; A += no * no) {
+        const [ii, jj, y] = [Q[A + i * no + i], Q[A + j * no + j], Q[A + i * no + j]];
+        const x = (ii - jj) / 2;
+        const [r, s] = [x * x - y * y, 2 * x * y];          // z²
+        const weight = 1.5 * (ii + jj) ** 2 + x * x + y * y;
+        Vr += weight * r;
+        Vi += weight * s;
+        Wr += (r * r - s * s) / 4;
+        Wi += r * s / 2;
     }
+    return [Vr, Vi, Wr, Wi];
+}
+
+// The t from −π to π where that is largest: the best of some points, improved by Newton's method
+function bestMixing([Vr, Vi, Wr, Wi]) {
+    const value = t => Vr * Math.cos(t) + Vi * Math.sin(t) + Wr * Math.cos(2 * t) + Wi * Math.sin(2 * t);
+    let t = 0;
+    for (let k = -7; k <= 8; k++) if (value(k * Math.PI / 8) > value(t)) t = k * Math.PI / 8;
+    for (let k = 0; k < 20; k++) {
+        const slope = Vi * Math.cos(t) - Vr * Math.sin(t) + 2 * (Wi * Math.cos(2 * t) - Wr * Math.sin(2 * t));
+        const curvature = -Vr * Math.cos(t) - Vi * Math.sin(t) - 4 * (Wr * Math.cos(2 * t) + Wi * Math.sin(2 * t));
+        if (curvature >= 0) break;
+        const step = Math.max(-0.2, Math.min(0.2, -slope / curvature));
+        t += step;
+        if (Math.abs(step) < 1e-14) break;
+    }
+    return t;
+}
+
+// Mix the orbitals c (m × no) in pairs until they are localized on groups of functions, the ranges
+// [from, to] of each atom, in place, and C (rows × no) with them. As in Forte2, this works with the
+// charges of the pairs of orbitals on each atom, and ends at a maximum: where there is no slope, and no
+// pair would gain from mixing either way, as it would at a saddle point. Returns false if it does not get there.
+export function localize(c, no, ranges, C) {
+    const Q = new Float64Array(ranges.length * no * no);
+    ranges.forEach(([from, to], A) => {
+        const mine = c.subarray(from * no, to * no);
+        Q.set(matmul(mine, mine, no, to - from, no, { ta: true }), A * no * no);
+    });
+    const U = Float64Array.from({ length: no * no }, (_, k) => (k % (no + 1) ? 0 : 1));
+    // Mix the numbers at i and j, for all rows or columns, which are step apart
+    const mix = (M, start, i, j, step, cos, sin) => {
+        for (let k = 0, [p, q] = [start + i, start + j]; k < no; k++, p += step, q += step) [M[p], M[q]] = [cos * M[p] + sin * M[q], cos * M[q] - sin * M[p]];
+    };
+    let converged = false;
+    for (let sweep = 0; sweep < MAX_SWEEPS && !converged; sweep++) {
+        converged = true;
+        for (let i = 1; i < no; i++) for (let j = 0; j < i; j++) {
+            const parts = mixing(Q, no, i, j);
+            const [Vr, Vi, Wr, Wi] = parts;
+            // The first and second derivatives by the angle
+            if (Math.abs(4 * (Vi + 2 * Wi)) < CONVERGED && -16 * (Vr + 4 * Wr) < CONVERGED) continue;
+            converged = false;
+            const angle = bestMixing(parts) / 4;
+            const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+            for (let A = 0; A < Q.length; A += no * no) {
+                mix(Q, A, i, j, no, cos, sin);
+                mix(Q, A, i * no, j * no, 1, cos, sin);
+            }
+            mix(U, 0, i, j, no, cos, sin);
+        }
+    }
+    for (const M of [c, C]) M.set(matmul(M, U, M.length / no, no, no));
+    return converged;
 }
 
 // Any mixture of orbitals that are on the same atom alone is as localized as they are: take those
@@ -171,8 +213,13 @@ export function bondOrbitals({ basis: { n }, S, Os, Fs, free }) {
         const X = intrinsicOrbitals(O, no, A, m, S, n);
         if (!X) return null;
         const c = matmul(X, matmul(S, O, n, n, no), m, n, no, { ta: true });
+        for (let i = 0; i < no; i++) {
+            let held = 0;
+            for (let k = i; k < c.length; k += no) held += c[k] ** 2;
+            if (Math.abs(held - 1) > HELD) return null;
+        }
         const L = O.slice();
-        localize(c, no, ranges, L);
+        if (!localize(c, no, ranges, L)) return null;
         settle(c, no, ranges, L, matmul(L, matmul(Fs[s], L, n, n, no), no, n, no, { ta: true }));
         const FL = matmul(Fs[s], L, n, n, no);
         const energies = Array.from({ length: no }, (_, i) => {

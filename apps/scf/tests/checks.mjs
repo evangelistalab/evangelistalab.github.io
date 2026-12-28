@@ -12,7 +12,7 @@ if (build === 'plain') {
 
 const [
     { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors }, { polarizabilityDerivatives },
-    { findStationaryPoint }, { reactionPath }, { findParts }, { interactionEnergy }, { bondOrbitals, bonding }, { reducedCouplings }, { spinLines }, { calculate: runAll }, { closeJournal, listSaved, openJournal, useDisk }, { electronFlow }, { evaluateField },
+    { findStationaryPoint }, { reactionPath }, { findParts }, { interactionEnergy }, { bondOrbitals, bonding, localize }, { reducedCouplings }, { spinLines }, { calculate: runAll }, { closeJournal, listSaved, openJournal, useDisk }, { electronFlow }, { evaluateField },
     { loadXtb, openGfn2, openGfnff, startXtb }, { gibbsOf, populations, searchConformers }, { compareConformers }, { Flexible, flat }, { averageConformers }, { averageAtoms, averagePairs, findExchange },
     { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units, { density, dot }, { ELEMENTS }, { pdf }, { collectResults, resultsJson }, { report },
 ] = await Promise.all([
@@ -340,11 +340,20 @@ const kinds = {
         const { calc } = await calculate(key);
         const { charges, spins, powers, orbitals, Cs } = bonding(calc);
         const { basis: { n }, S, D } = calc;
+        // Localized orbitals must stay as they are if they are localized again
+        const { ranges, spins: found } = bondOrbitals(calc);
+        const changes = found.filter(({ no }) => no).map(({ c, no }) => {
+            const [once, others] = [c.slice(), new Float64Array(no)];
+            if (!localize(once, no, ranges, others)) return 1;
+            const more = once.slice();
+            return localize(more, no, ranges, others) ? Math.max(...more.map((x, k) => Math.abs(x - once[k]))) : 1;
+        });
         const again = Cs.map((C, s) => density(C, n, orbitals[s].length)).reduce((a, b) => a.map((x, i) => x + b[i]));
         return [
             ['charges', charges, expected.charges, 1e-4],
             ['spins', spins, expected.spins, 1e-4],
             ['localization', powers, expected.powers, 1e-4],
+            ['localized again', changes, changes.map(() => 0), 1e-9],
             ['electrons', (Cs.length === 1 ? 2 : 1) * dot(again, S), dot(D, S), 1e-9],
         ];
     },

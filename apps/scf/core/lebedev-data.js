@@ -1,6 +1,7 @@
 // Lebedev quadrature on the unit sphere, by number of points. Each entry is one
 // octahedral orbit [x, y, z, weight]: grid.js generates the other points from
-// all permutations and sign changes. Weights sum to 1.
+// all permutations and sign changes. Weights sum to 1. The numbers are from PySCF, which has
+// them from the routines of D. Laikov (see THIRD_PARTY.md).
 
 export const LEBEDEV = {
     50: [

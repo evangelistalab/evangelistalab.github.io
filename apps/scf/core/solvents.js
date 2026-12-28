@@ -1,6 +1,6 @@
 // Solvents: name, and the relative permittivity for a field that does not change, epsilon,
 // and for light, optical (the square of the refractive index). From the Minnesota Solvent
-// Descriptor Database.
+// Descriptor Database, as compiled in PySCF (see THIRD_PARTY.md).
 
 const solvent = (name, epsilon, index) => ({ name, epsilon, optical: index ** 2 });
 

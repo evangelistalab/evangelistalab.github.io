@@ -1,4 +1,5 @@
-// Data on the elements from H to Rn, by atomic number, and the names of the basis sets
+// Data on the elements from H to Rn, by atomic number, and the names of the basis sets.
+// Configurations, radii and masses are as compiled in PySCF (see THIRD_PARTY.md).
 
 export const ELEMENTS = [
     'H', 'He', 'Li', 'Be', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Na', 'Mg', 'Al', 'Si', 'P', 'S', 'Cl',
