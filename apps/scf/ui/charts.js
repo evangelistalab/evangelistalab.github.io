@@ -117,26 +117,38 @@ function addValues(f, [bottom, top], text) {
 // Height of a stick, not too small to pick it
 const visible = (height, [bottom, top]) => (height < 0 ? -1 : 1) * Math.max(Math.abs(height), 0.015 * (top - bottom));
 
+// The lines that are not too small to see
+const strongest = (lines, [bottom, top]) => lines.filter(l => Math.abs(l.height) > 0.015 * (top - bottom));
+
+// The numbers of a curve, and of one to compare with
+const together = (names, curve, other) => (other ? { names: [...names, `${names[1]}, one conformer`], rows: curve.map((row, i) => [...row, other[i][1]]) } : { names, rows: curve });
+
 // Spectrum of normal modes, with a Lorentzian line for each: infrared absorption, as ε, or with
 // dichroism the difference Δε between left and right circularly polarized light. lines: [{ at
 // (cm⁻¹), strength, key, title }], with intensities in km/mol, or rotatory strengths in 10⁻⁴⁴
 // esu² cm²; or with raman the cross-sections of scattering, in 10⁻³⁴ cm²/sr. width: full width at
-// half maximum in cm⁻¹; range: what to show, or null for all
-export function drawVibrations(node, lines, { width, range, dichroism, raman }, pick) {
+// half maximum in cm⁻¹; range: what to show, or null for all; few: leave out weak lines, if there are many; other: lines
+// of another spectrum to compare with, or null
+export function drawVibrations(node, lines, { width, range, dichroism, raman, few = false, other = null }, pick) {
     const [low, high] = range ?? [0, Math.max(4000, 500 * Math.ceil(Math.max(0, ...lines.map(l => l.at + 100)) / 500))];
     // Areas in L mol⁻¹ cm⁻², or in thousandths of that
-    const sticks = lines.map(l => ({ ...l, height: (dichroism ? 4.3545e-3 * l.at : raman ? 1 : 43.4294) * l.strength / (Math.PI * width / 2) }));
-    const curve = sample([low, high], v => sticks.reduce((s, l) => s + l.height / (1 + ((v - l.at) / (width / 2)) ** 2), 0), 2500);
-    const shown = sticks.filter(l => l.at >= low && l.at <= high);
-    const values = rangeOf([...curve.map(c => c[1]), ...shown.map(l => l.height)], raman ? 1e-4 : 0.01, dichroism);
+    const heights = list => list.map(l => ({ ...l, height: (dichroism ? 4.3545e-3 * l.at : raman ? 1 : 43.4294) * l.strength / (Math.PI * width / 2) }));
+    const curveOf = list => sample([low, high], v => list.reduce((s, l) => s + l.height / (1 + ((v - l.at) / (width / 2)) ** 2), 0), 2500);
+    const sticks = heights(lines);
+    const curve = curveOf(sticks);
+    const second = other && curveOf(heights(other));
+    const inside = sticks.filter(l => l.at >= low && l.at <= high);
+    const values = rangeOf([...curve, ...second ?? []].map(c => c[1]).concat(inside.map(l => l.height)), raman ? 1e-4 : 0.01, dichroism);
+    const shown = few ? strongest(inside, values) : inside;
     const unit = raman ? 'dσ/dΩ (10⁻³⁴ cm² sr⁻¹ per cm⁻¹)' : dichroism ? 'Δε (10⁻³ L mol⁻¹ cm⁻¹)' : 'ε (L mol⁻¹ cm⁻¹)';
     const strength = raman ? 'Cross-section (10⁻³⁴ cm²/sr)' : dichroism ? 'R (10⁻⁴⁴ esu² cm²)' : 'Intensity (km/mol)';
-    draw(node, { curve: { names: ['Wavenumber (cm⁻¹)', unit], rows: curve }, lines: { names: ['Wavenumber (cm⁻¹)', strength], rows: lines.map(l => [l.at, l.strength]) } }, size => {
+    draw(node, { curve: together(['Wavenumber (cm⁻¹)', unit], curve, second), lines: { names: ['Wavenumber (cm⁻¹)', strength], rows: lines.map(l => [l.at, l.strength]) } }, size => {
         // High wavenumbers on the left, as usual, but not in Raman spectra
         const f = frame(size, [52, 12, 24, 40], raman ? [low, high] : [high, low], values);
         addValues(f, values, unit);
         for (const v of ticks([low, high], size.width / 70)) f.tickX(v, v);
         f.labelX(raman ? 'Raman shift (cm⁻¹)' : 'Wavenumber (cm⁻¹)');
+        if (second) f.curve(second, 'qc-alone');
         f.curve(curve, 'qc-absorption');
         for (const l of shown) f.choice(l.at, visible(l.height, values), l.key, l.title, pick);
         return f.parts;
@@ -206,25 +218,29 @@ function colorOf(nm) {
 // rotatory strength in place of the dipole strength, so with 8/3 ω R for f. Each line is a
 // Gaussian in the energy. width: full width at half maximum in eV; unit: 'nm' or 'eV'; end:
 // energy of the highest state computed, beyond which the spectrum is not complete; edge: is it
-// one of X-rays, which starts at the first line? shift: what to add to the energies, in eV
-export function drawElectronic(node, lines, { width, unit, end, dichroism, edge = false, shift = 0 }, pick) {
+// one of X-rays, which starts at the first line? shift: what to add to the energies, in eV; few and other: as above
+export function drawElectronic(node, lines, { width, unit, end, dichroism, edge = false, shift = 0, few = false, other = null }, pick) {
     const sigma = width / (2 * Math.sqrt(Math.LN2)) * CM / EV;              // half width at 1/e, in cm⁻¹
     const convert = v => (unit === 'nm' ? NM_EV / v : v);                   // either way
-    const sticks = lines.map(l => ({ ...l, at: l.energy * EV + shift, height: 1.3062974e8 * l.strength / sigma }));
+    const heights = list => list.map(l => ({ ...l, at: l.energy * EV + shift, height: 1.3062974e8 * l.strength / sigma }));
+    const sticks = heights(lines);
     const last = end * EV + shift;
     const high = last + Math.max(0.5, 0.8 * width);
     const first = Math.min(...sticks.map(l => l.at));
     // Wavelengths have no end as the energy goes to zero
     const low = edge ? first - Math.max(1.5, 2 * width) : Math.max(0.8 * first, unit === 'nm' ? 0.1 * high : 0);
     const range = [low, high].map(convert).sort((a, b) => a - b);
-    const curve = sample(range, v => sticks.reduce((s, l) => s + l.height * Math.exp(-(((convert(v) - l.at) * CM / EV / sigma) ** 2)), 0));
+    const curveOf = list => sample(range, v => list.reduce((s, l) => s + l.height * Math.exp(-(((convert(v) - l.at) * CM / EV / sigma) ** 2)), 0));
+    const curve = curveOf(sticks);
+    const second = other && curveOf(heights(other));
     // Lines with opposite signs can cancel, and be higher than the curve
-    const shown = sticks.filter(l => l.at > low);
-    const values = rangeOf([...curve.map(c => c[1]), ...shown.map(l => l.height)], dichroism ? 0.1 : 1, dichroism);
+    const inside = sticks.filter(l => l.at > low);
+    const values = rangeOf([...curve, ...second ?? []].map(c => c[1]).concat(inside.map(l => l.height)), dichroism ? 0.1 : 1, dichroism);
+    const shown = few ? strongest(inside, values) : inside;
     const label = unit === 'nm' ? 'Wavelength (nm)' : `Energy (eV)${shift ? `, shifted by ${signed(shift, 1)}` : ''}`;
     const height = `${dichroism ? 'Δε' : 'ε'} (L mol⁻¹ cm⁻¹)`;
     const data = {
-        curve: { names: [label, height], rows: curve },
+        curve: together([label, height], curve, second),
         lines: { names: ['Energy (eV)', 'Wavelength (nm)', dichroism ? 'R (10⁻⁴⁰ esu² cm²)' : 'Oscillator strength'], rows: sticks.map(l => [l.at, NM_EV / l.at, dichroism ? 3 / 8 * l.strength / l.energy * ROTATORY : l.strength]) },
     };
     draw(node, data, size => {
@@ -242,6 +258,7 @@ export function drawElectronic(node, lines, { width, unit, end, dichroism, edge 
             const [from, to] = [NM_EV / (nm + 5), NM_EV / nm];
             if (from >= low && to <= high) strip(from, to, bottom, 5, { fill: colorOf(nm + 2.5), stroke: colorOf(nm + 2.5) });
         }
+        if (second) f.curve(second, 'qc-alone');
         f.curve(curve, 'qc-absorption');
         for (const l of shown) f.choice(convert(l.at), visible(l.height, values), l.key, l.title, pick);
         return f.parts;

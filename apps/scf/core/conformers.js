@@ -8,6 +8,7 @@ import { relax } from './relax.js';
 import { findFragments, isChiral, symmetryNumber } from './structure.js';
 import { KJ } from './units.js';
 import { now } from './usage.js';
+import { thermochemistry } from './vibrations.js';
 import { loadXtb, openGfn2, openGfnff, startXtb } from './xtb.js';
 
 export const WINDOW = 25;               // kJ/mol above the lowest, for the final list
@@ -22,6 +23,7 @@ const FIELD = { gain: 1e-6, force: 5e-4 };              // when to stop, in atom
 const ROUGH = { gain: 5e-5, force: 5e-3 };
 const FINE = { gain: 2e-6, force: 4e-4 };
 const BOLTZMANN = 3.166811563e-6;       // Eh/K
+const SOFT = 100;                       // cm⁻¹, for vibrations below it, whose entropy the harmonic model makes too large
 const ALIKE = 0.1;                      // Å, for the symmetry
 
 // ---------------------------------------------------------------- the jobs of the helpers
@@ -245,3 +247,8 @@ export function populations(list, temperature) {
     const sum = weights.reduce((a, b) => a + b, 0);
     return weights.map(w => w / sum);
 }
+
+// The Gibbs energy in Eh of a conformer { atoms, energy, modes } as an ideal gas at 1 atm, without its symmetry, which
+// is in the ways
+export const gibbsOf = ({ atoms, energy, modes }, multiplicity, temperature) => energy + thermochemistry(atoms,
+    modes.filter(m => m.frequency > 0).map(m => Math.max(m.frequency, SOFT)), multiplicity, { temperature, pressure: 101325 }).gibbs;

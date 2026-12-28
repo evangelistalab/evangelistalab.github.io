@@ -37,13 +37,30 @@ export function lebedev(n) {
 const BLOCK = 256;          // most points in a block
 const TILE = 32;            // points that the kernels and the graphics processor like to have together
 
-// The points around an atom, as [x, y, z, weight]
-function atomicPoints(atom, level, { shells = 1, larger = false } = {}) {
-    const heavy = atom.Z > 18;
+// The points on each sphere around an atom, from the outside in
+function spheresOf(Z, level, { shells = 1, larger = false } = {}) {
+    const heavy = Z > 18;
     let [nr, ...sizes] = GRIDS[level];
-    nr = Math.round(shells * (nr + (atom.Z > 54 ? 20 : atom.Z > 36 ? 15 : heavy ? 10 : 0)));
+    nr = Math.round(shells * (nr + (Z > 54 ? 20 : Z > 36 ? 15 : heavy ? 10 : 0)));
     if (heavy) sizes = sizes.map(n => LARGER[n]);
     if (larger) sizes = sizes.map(n => LARGER[n]);
+    return Array.from({ length: nr }, (_, i) => {
+        const f = (i + 1) / nr;
+        return sizes[f > 2 / 3 ? 0 : f > 1 / 2 ? 1 : 2];
+    });
+}
+
+// The number of shells around an atom, the points on the largest of them, and those on all.
+// accuracy: as for makeGrid
+export function shapeOf(Z, level, accuracy) {
+    const sizes = spheresOf(Z, level, accuracy);
+    return { shells: sizes.length, largest: Math.max(...sizes), points: sizes.reduce((a, b) => a + b) };
+}
+
+// The points around an atom, as [x, y, z, weight]
+function atomicPoints(atom, level, accuracy) {
+    const sizes = spheresOf(atom.Z, level, accuracy);
+    const nr = sizes.length;
     const scale0 = GRID_SCALE[atom.Z - 1] / Math.LN2;
     const points = [];
     for (let i = 1; i <= nr; i++) {
@@ -53,8 +70,7 @@ function atomicPoints(atom, level, { shells = 1, larger = false } = {}) {
         const lg = Math.log(2 / (1 - x));
         const r = scale * lg;
         const wr = Math.PI / (nr + 1) * Math.sin(t) * scale * (0.6 / (1 + x) * lg + 1 / (1 - x)) * r * r * 4 * Math.PI;
-        const f = i / nr;           // points run from the outside in
-        const sphere = lebedev(sizes[f > 2 / 3 ? 0 : f > 1 / 2 ? 1 : 2]);
+        const sphere = lebedev(sizes[i - 1]);
         for (let k = 0; k < sphere.length; k += 4) {
             points.push([atom.x + r * sphere[k], atom.y + r * sphere[k + 1], atom.z + r * sphere[k + 2], wr * sphere[k + 3]]);
         }

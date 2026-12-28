@@ -60,7 +60,7 @@
     container-type: inline-size;
 }
 
-.qc-results.qc-stale .qc-pane:not(#qc-pane-convergence, #qc-pane-conformers, .qc-live),
+.qc-results.qc-stale .qc-pane:not(#qc-pane-convergence, #qc-pane-conformers, #qc-pane-averages, .qc-live),
 .qc-other #qc-conformer-list {
     opacity: 0.45;
 }
@@ -177,7 +177,6 @@
 }
 
 .qc-panel textarea,
-.qc-panel select,
 .qc-panel input[type="number"] {
     box-sizing: border-box;
     width: 100%;
@@ -195,14 +194,17 @@
     resize: vertical;
 }
 
-.qc-panel select:disabled {
-    opacity: 0.45;
-}
-
 .qc-fields {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, 1fr);
     gap: 6px 10px;
+}
+
+#qc-electrons {
+    display: block;
+    padding: 5px 0;
+    font-variant-numeric: tabular-nums;
+    color: #1f1f1f;
 }
 
 .qc-wide {
@@ -227,6 +229,10 @@
     margin-bottom: 6px;
 }
 
+.qc-advanced .qc-menu {
+    margin-bottom: 6px;
+}
+
 /* The input in one line, on narrow screens */
 .qc-brief {
     display: none;
@@ -245,9 +251,20 @@
     padding: 2px 14px;
 }
 
-/* Menus of methods and basis sets: a button, and a list with groups of options */
+/* Menus: a button, and a list of options, maybe in groups */
 .qc-menu {
     position: relative;
+}
+
+.qc-menu:not(.qc-inline) > label {
+    display: block;
+    margin: 0;
+}
+
+.qc-inline {
+    display: flex;
+    align-items: center;
+    gap: 6px;
 }
 
 .qc-choice {
@@ -257,6 +274,7 @@
     gap: 8px;
     box-sizing: border-box;
     width: 100%;
+    min-height: 33px;
     padding: 3px 6px 3px 8px;
     font: 15px/1.5 var(--font);
     text-align: left;
@@ -267,7 +285,13 @@
     cursor: pointer;
 }
 
-.qc-choice:hover {
+.qc-choice:disabled {
+    color: var(--light-gray);
+    background: var(--hover);
+    cursor: default;
+}
+
+.qc-choice:not(:disabled):hover {
     border-color: var(--blue);
 }
 
@@ -301,6 +325,18 @@
     border: 1px solid var(--edge);
     border-radius: 8px;
     box-shadow: 0 8px 24px rgb(12 35 64 / 0.18);
+}
+
+/* Those of narrow menus */
+:is(.qc-conditions, .qc-inline) .qc-options {
+    width: max-content;
+    min-width: 100%;
+    max-width: 260px;
+}
+
+.qc-options.qc-left {
+    right: 0;
+    left: auto;
 }
 
 .qc-options.qc-above {
@@ -341,10 +377,34 @@
     transform: rotate(180deg);  /* to read from the bottom to the top */
 }
 
+/* Options with a picture */
+.qc-option.qc-pictured {
+    grid-template-columns: 38px 1fr auto;
+    padding-block: 5px;
+}
+
+.qc-option + .qc-option {
+    margin-top: 1px;
+}
+
+.qc-pictured .qc-about {
+    grid-column: 2 / -1;
+}
+
+.qc-dots {
+    grid-row: 1 / span 3;
+    align-self: center;
+    width: 36px;
+    fill: var(--blue);
+}
+
+.qc-dots .qc-nucleus {
+    fill: var(--navy);
+}
+
 /* Darker for more */
 .qc-group { --shade: var(--navy); }
-.qc-group:is([aria-label="HF"], [aria-label="minimal"]) { --shade: var(--light-gray); }
-.qc-group[aria-label="minimal"] { min-height: 52px; }
+.qc-group[aria-label="HF"] { --shade: var(--light-gray); }
 .qc-group:is([aria-label="GGA"], [aria-label="double zeta"]) { --shade: #3a7896; }
 .qc-group[aria-label="meta-GGA"] { --shade: var(--blue); min-height: 66px; }
 .qc-group:is([aria-label="hybrid"], [aria-label="triple zeta"]) { --shade: #1d4e79; }
@@ -813,10 +873,6 @@
     width: 5em;
 }
 
-.qc-slider select {
-    width: auto;
-}
-
 .qc-slider .qc-chips {
     margin: 0;
 }
@@ -909,6 +965,28 @@ button.qc-conformer span:last-child {
 
 button.qc-conformer[aria-pressed="true"] span:last-child {
     background: none;
+}
+
+/* What to calculate for the average spectra */
+.qc-offer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    margin: 4px 0 10px;
+}
+
+.qc-offer[hidden] {
+    display: none;
+}
+
+.qc-offer .qc-task {
+    flex: 0 1 auto;
+    white-space: normal;
+}
+
+.qc-offer input {
+    width: auto;
 }
 
 /* A bond orbital, and what it is made of */
@@ -1120,6 +1198,7 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 .qc-conditions {
     display: flex;
     flex-wrap: wrap;
+    align-items: flex-end;
     gap: 6px 14px;
     margin-bottom: 8px;
 }
@@ -1128,8 +1207,8 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     margin: 0 0 8px;
 }
 
-.qc-conditions label {
-    width: 150px;
+.qc-conditions > * {
+    width: 170px;
 }
 
 .qc-table {
@@ -1225,6 +1304,7 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 }
 
 .qc-curve.qc-absorption { stroke: var(--navy); }
+.qc-curve.qc-alone { stroke: var(--gold); stroke-width: 1.6; stroke-dasharray: 5 3; }
 .qc-curve.qc-change { stroke: var(--red); }
 .qc-curve.qc-residual { stroke: var(--light-blue); stroke-dasharray: 6 4; }
 .qc-point.qc-change { fill: var(--red); }

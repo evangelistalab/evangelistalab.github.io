@@ -79,6 +79,13 @@ export class Flexible {
             const cos = this.cosine(start, ends);
             return Math.abs(cos) > 0.5 ? [{ ends, sign: Math.sign(cos) }] : [];
         });
+        // Two double bonds in a row, as in an allene, hold the ends at a right angle, which can be chiral
+        this.axes = atoms.flatMap((_, i) => {
+            if (next[i].length !== 2 || next[i].some(j => order(i, j) < DOUBLE)) return [];
+            const ends = next[i].flatMap(j => next[j].filter(k => k !== i));
+            const twist = ends.length === 4 && next[i].every(j => next[j].length === 3) ? this.twist(start, ends) : 0;
+            return Math.abs(twist) > 0.2 ? [{ ends, sign: Math.sign(twist) }] : [];
+        });
         this.close = new Set(next.flatMap((some, i) => some.flatMap(j => [j, ...next[j]].map(k => i * n + k))));
         this.kinds = [...new Set(atoms.map(a => a.symbol))].sort();
     }
@@ -119,12 +126,19 @@ export class Flexible {
         return inner(u, v) / (norm(u) * norm(v) || Infinity);
     }
 
+    // How two atoms at one end of a line are turned against two at the other
+    twist(x, ends) {
+        const [a, b, c, d] = ends.map(i => at(x, i));
+        return inner(unit(cross(unit(minus(b, a)), unit(minus(d, c)))), unit(minus(plus(c, d), plus(a, b)))) || 0;
+    }
+
     // Is this still the same molecule, and not another isomer?
     isSame(x) {
         const atoms = withPositions(this.atoms, x);
         return sameBonds(atoms, this.atoms)
             && this.centers.every(({ atom, some, sign }) => this.senseOf(x, atom, some) * sign > 0)
-            && this.planes.every(({ ends, sign }) => this.cosine(x, ends) * sign > 0);
+            && this.planes.every(({ ends, sign }) => this.cosine(x, ends) * sign > 0)
+            && this.axes.every(({ ends, sign }) => this.twist(x, ends) * sign > 0);
     }
 
     // Do atoms that are not close along the bonds come too close?

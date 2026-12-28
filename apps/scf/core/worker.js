@@ -2,6 +2,7 @@
 // orbitals and densities of the last one for the 3D view. The page stops a
 // calculation by terminating the worker, which also ends its helpers.
 
+import { averageConformers } from './average.js';
 import { calculate, packLast } from './calculate.js';
 import { compareConformers } from './compare.js';
 import { memoryOfSearch, searchConformers, stopSearch, workOfSearch } from './conformers.js';
@@ -37,7 +38,7 @@ async function runSaved(input, about, before, report) {
     const recovered = await openJournal(input, about);
     if (recovered) report('recovered', recovered);
     try {
-        const now = input.conformers ? await compareConformers(input, report) : await calculate(input, report, before);
+        const now = input.average ? await averageConformers(input, report) : input.conformers ? await compareConformers(input, report) : await calculate(input, report, before);
         await closeJournal(true, { key: now.key, input: { ...input, atoms: now.result.atoms }, value: packLast(now) });
         return now;
     } catch (err) {

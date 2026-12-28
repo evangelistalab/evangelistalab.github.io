@@ -874,7 +874,7 @@ def reaction(key, step=0.05, count=40):
 
 
 CASES = {
-    energy: [f'{m} {b} {f}' for m in ['h', 'h2o', 'oh', 'o2', 'nh4+', 'ch2o', 'ch3cl'] for b in ['sto-3g', 'def2-svp'] for f in ['hf', *FUNCTIONALS]]
+    energy: [f'{m} def2-svp {f}' for m in ['h', 'h2o', 'oh', 'o2', 'nh4+', 'ch2o', 'ch3cl'] for f in ['hf', *FUNCTIONALS]]
     + ['hi def2-tzvp pbe', 'n2 cc-pvtz b3lyp', 'h2o pcseg-2 pbe0', 'ch2o def2-tzvpp hf', 'ch2o def2-svpd blyp', 'hi def2-tzvp wb97x-v', 'hi def2-tzvp wb97m-v'],
     gradient: [f'{m} def2-svp {f}' for m in ['h2o', 'ch2o', 'oh', 'hi'] for f in ['hf', 'b3lyp']] + ['o2 cc-pvtz pbe', 'hi high-l hf']
     + ['h2o def2-svp r2scan', 'o2 def2-svp r2scan', 'hi def2-svp cam-b3lyp', 'o2 def2-svp cam-b3lyp', 'hi def2-svp wb97x-v', 'o2 def2-svp wb97x-v', 'o2 def2-svp wb97m-v'],
@@ -891,7 +891,7 @@ CASES = {
            'cn def2-svp cam-b3lyp full N', 'h2o2 def2-svp hf full O', 'o2 def2-svp wb97x-v full O'],
     dichroism: [f'h2o2 def2-svp {f} {t}' for f in ['hf', 'b3lyp'] for t in ['tda', 'full']] + ['h2o2 def2-svp cam-b3lyp full', 'h2o2+ def2-svp b3lyp full'],
     properties: ['h2o def2-svp hf', 'hi def2-svp b3lyp', 'oh def2-svp pbe0', 'ch2o def2-tzvp pbe', 'o2 def2-tzvp hf', 'ch3cl def2-svp blyp'],
-    shieldings: ['h2o sto-3g hf', 'h2o def2-svp hf', 'h2o def2-svp pbe', 'h2o def2-svp b3lyp', 'ch2o def2-svp hf', 'ch2o def2-svp blyp',
+    shieldings: ['h2o def2-svp hf', 'h2o def2-svp pbe', 'h2o def2-svp b3lyp', 'ch2o def2-svp hf', 'ch2o def2-svp blyp',
                  'ch3cl def2-svp pbe0', 'n2 cc-pvtz hf', 'hi def2-svp hf', 'h2o high-l hf',
                  'h2o def2-svp r2scan', 'h2o def2-svp cam-b3lyp', 'ch2o def2-svp cam-b3lyp', 'h2o def2-svp wb97x-v', 'h2o def2-svp wb97m-v'],
     axial: ['h2o def2-svp hf', 'h2o def2-svp b3lyp', 'h2o def2-svp r2scan', 'h2o+ def2-svp hf', 'hi def2-svp hf', 'h2o2 def2-svp cam-b3lyp'],
@@ -899,7 +899,7 @@ CASES = {
     solvent: ['h2o def2-svp hf water', 'h2o+ def2-svp hf water', 'hi def2-svp hf toluene', 'h2o def2-svp b3lyp water', 'ch2o def2-svp cam-b3lyp chloroform'],
     interaction: ['h2o-dimer def2-svp hf', 'h2o-dimer def2-svp b3lyp', 'h2o-dimer def2-svp wb97x-v', 'cl-h2o def2-svpd pbe', 'o2-h2o def2-svp b3lyp',
                   'hi-h2o def2-svp hf', 'ch4-dimer cc-pvtz hf'],
-    bonding: ['h2o def2-svp hf', 'ch2o def2-tzvp pbe', 'ch3cl def2-svp b3lyp', 'hi def2-tzvp hf', 'o2 def2-svp hf', 'nh4+ sto-3g hf', 'cn def2-svp pbe', 'n2 cc-pvtz b3lyp'],
+    bonding: ['h2o def2-svp hf', 'ch2o def2-tzvp pbe', 'ch3cl def2-svp b3lyp', 'hi def2-tzvp hf', 'o2 def2-svp hf', 'nh4+ def2-svp hf', 'cn def2-svp pbe', 'n2 cc-pvtz b3lyp'],
     couplings: ['h2o def2-svp hf', 'h2o def2-svp b3lyp', 'h2o def2-svp pbe', 'h2o cc-pvtz hf', 'ch2o def2-svp b3lyp', 'n2 def2-svp cam-b3lyp', 'h2o def2-svp r2scan'],
     gshift: ['no2 def2-svp hf', 'no2 def2-svp pbe0', 'h2o+ def2-svp b3lyp', 'cn def2-svp pbe', 'o2 def2-svp hf', 'h2o+ def2-svp cam-b3lyp'],
 }

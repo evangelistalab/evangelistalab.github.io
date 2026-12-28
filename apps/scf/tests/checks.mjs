@@ -13,10 +13,10 @@ if (build === 'plain') {
 const [
     { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors }, { polarizabilityDerivatives },
     { findStationaryPoint }, { reactionPath }, { findParts }, { interactionEnergy }, { bondOrbitals, bonding }, { reducedCouplings }, { spinLines }, { calculate: runAll }, { closeJournal, listSaved, openJournal, useDisk }, { electronFlow }, { evaluateField },
-    { loadXtb, openGfn2, openGfnff, startXtb }, { populations, searchConformers }, { compareConformers }, { Flexible, flat },
+    { loadXtb, openGfn2, openGfnff, startXtb }, { gibbsOf, populations, searchConformers }, { compareConformers }, { Flexible, flat }, { averageConformers }, { averageAtoms, averagePairs, findExchange },
     { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units, { density, dot }, { ELEMENTS },
 ] = await Promise.all([
-    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path', 'parts', 'counterpoise', 'bonding', 'couplings', 'spins', 'calculate', 'journal', 'flow', 'fields', 'xtb', 'conformers', 'compare', 'flexible',
+    'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path', 'parts', 'counterpoise', 'bonding', 'couplings', 'spins', 'calculate', 'journal', 'flow', 'fields', 'xtb', 'conformers', 'compare', 'flexible', 'average', 'exchange',
     'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units', 'linalg', 'elements',
 ].map(name => import(`../core/${name}.js`)));
 if (buildOfKernels() !== { fma: 'kernels-fma', plain: 'kernels' }[build]) throw new Error(`This program cannot test the build ${build}.`);
@@ -89,13 +89,15 @@ const RESTARTS = {
     excited: ['h2o2', { excited: { count: 3, spins: 'both' } }, r => ({ excited: r.excited.states.map(s => s.energy) })],
     couplings: ['h2o', { magnetic: true, couplings: true }, r => ({ shieldings: r.magnetic.shieldings.map(s => s.isotropic), couplings: r.magnetic.couplings.list.map(c => c.J) })],
     interaction: ['h2o-dimer', { interaction: { chosen: null } }, r => ({ interaction: r.interaction.energy })],
+    // Two shapes of H₂O₂ that are not at a minimum, one closer to the energy of the other
+    average: ['h2o2', { magnetic: true, average: { orders: [[0, 1, 1], [0, 2, 1], [1, 3, 1]], optimize: true } }, r => ({ members: r.average.members.map(m => m.energy), shieldings: r.average.members.map(m => m.shieldings), merged: r.average.merged })],
 };
 // The spin and atoms, at the start and the end, of the bond orbitals that change
 const FLOWS = {
     'hcn-ts': ['0 0-1>1, 0 0>0-2, 0 1-2>0-1'],
     'h3-ts': ['0 0-1>1, 0 2>0-2, 1 0-1>0-2', '0 0-2>2, 0 1>0-1, 1 0-2>0-1'],        // the two ends are the same
 };
-const RESTART_LIMITS = { vibrations: 0.05, path: 1e-6, ends: 1e-7, flow: 1e-4, excited: 1e-6, shieldings: 1e-3, couplings: 1e-3, interaction: 1e-7, energy: 1e-7 };
+const RESTART_LIMITS = { members: 1e-7, merged: 0, vibrations: 0.05, path: 1e-6, ends: 1e-7, flow: 1e-4, excited: 1e-6, shieldings: 1e-3, couplings: 1e-3, interaction: 1e-7, energy: 1e-7 };
 
 // Each returns the quantities to compare: [name, found, expected, limit]
 const kinds = {
@@ -379,11 +381,12 @@ const kinds = {
         const [name, tasks, numbers] = RESTARTS[key];
         const { charge = 0, multiplicity = 1 } = molecules[name];
         const input = { atoms: atomsOf(name), charge, multiplicity, method: 'pbe0', basis: 'def2-svp', dispersion: false, solvent: null, grid: 'coarse', guess: 'sap', along: null, ...tasks };
+        if (tasks.average) input.conformers = [0, 0.05].map((d, k) => ({ k, ways: 1, known: null, atoms: input.atoms.map((a, i) => ({ ...a, x: a.x + (i ? 0 : d) })) }));
         const run = async disk => {
             let iterations = 0;
             useDisk(disk, { soon: 0, every: 0 });
             await openJournal(input, null);
-            const { result } = await runAll(input, kind => { iterations += kind === 'iteration' ? 1 : 0; });
+            const { result } = await (tasks.average ? averageConformers : runAll)(input, kind => { iterations += kind === 'iteration' ? 1 : 0; });
             await closeJournal(true);
             return { iterations, energy: result.energy.total, ...numbers(result) };
         };
@@ -448,13 +451,75 @@ const kinds = {
             // The central bond, and the energies with another method
             const turned = list.map(({ atoms }) => Math.abs(structure.findDihedrals(atoms, structure.findBonds(atoms)).find(d => d.slice(0, 4).every(i => atoms[i].symbol === 'C'))[4]));
             out.push(['dihedral', turned, [180, 65], 5]);
-            const other = { ...input, method: 'hf', dispersion: false, basis: 'sto-3g', grid: 'coarse', guess: 'sap', conformers: [...list].reverse() };
+            const other = { ...input, method: 'hf', dispersion: false, basis: 'def2-svp', grid: 'coarse', guess: 'sap', conformers: [...list].reverse() };
             const { result } = await compareConformers(other, () => {});
             const expected = [];
             for (const { atoms } of other.conformers) expected.push((await runSCF({ ...other, atoms }, () => {}, { tolerance: 1e-7 })).energy.total);
             out.push(['compared', result.conformers, expected, 1e-6]);
             out.push(['lowest compared', result.energy.total, Math.min(...result.conformers), 1e-6]);
         }
+        return out;
+    },
+
+    // Which atoms are the same on average
+    async exchange(name) {
+        // The numbers of atoms that trade places, and if the molecule can turn into its mirror image
+        const [classes, mirrored] = {
+            butane: [[2, 2, 4, 6], true], methylcyclohexane: [[1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3], true], alanine: [[1, 1, 1, 1, 1, 1, 1, 1, 2, 3], false],
+        }[name];
+        const atoms = atomsOf(name);
+        const n = atoms.length;
+        startXtb(await loadXtb());
+        const work = openGfn2({ numbers: atoms.map(a => ELEMENTS.indexOf(a.symbol) + 1), charge: 0, unpaired: 0, solvent: null }, flat(atoms));
+        const flexible = new Flexible(atoms, work.bondOrders(flat(atoms)));
+        work.close();
+        const exchange = findExchange(flexible);
+        const values = atoms.map((_, i) => Math.sin(i + 1));
+        const averages = averageAtoms(values, exchange);
+        const counts = new Map();
+        for (const v of averages) counts.set(v.toFixed(9), (counts.get(v.toFixed(9)) ?? 0) + 1);
+        // The mean over all permutations of a random walk through them, for the pairs
+        const rows = atoms.map((_, i) => atoms.map((__, j) => Math.cos(3 * i * j + i + j)));
+        const found = averagePairs(rows, exchange);
+        const kept = exchange.swaps.map(swap => Math.max(...found.flatMap((row, i) => row.map((v, j) => Math.abs(v - found[swap[i]][swap[j]])))));
+        // A molecule with its atoms renamed by any of them is the same one or its mirror image
+        const same = exchange.swaps.map(swap => {
+            const x = flat(swap.map(i => atoms[i]));
+            return Number(flexible.isSame(x) || flexible.isSame(x.map((v, q) => (q % 3 ? v : -v))));
+        });
+        return [
+            ['numbers', [...counts.values()].sort((a, b) => a - b), classes, 0], ['mirrored', Number(exchange.mirrored), Number(mirrored), 0],
+            ['mean', averages.reduce((a, b) => a + b, 0), values.reduce((a, b) => a + b, 0), 1e-12], ['pairs', Math.max(0, ...kept), 0, 1e-12], ['isomer', same, same.map(() => 1), 0],
+        ];
+    },
+
+    async average(key) {
+        const input = { ...inputOf(key), grid: 'coarse', guess: 'sap', excited: null, optimize: false };
+        const { list, orders } = await searchConformers(input, () => {});
+        const n = input.atoms.length;
+        const average = { orders: structure.findBonds(input.atoms).map(([i, j]) => [i, j, orders[i * n + j]]), optimize: true };
+        // The second one twice, so that it has to notice
+        const three = [...list, list[1]].map((c, k) => ({ ...c, k, known: null }));
+        const { result } = await averageConformers({ ...input, conformers: three, average, vibrations: true, magnetic: true }, () => {});
+        const { members, merged, lost, mirrored } = result.average;
+        const out = [
+            ['numbers', members.map(m => m.k), [1, 0], 0], ['merged', merged, [[2, 1]], 0], ['lost', lost.length, 0, 0], ['mirrored', Number(mirrored), 1, 0],
+        ];
+        for (const { atoms, energy, modes, shieldings } of members) {
+            // The same without the others, with the mean of each kind of atom by hand
+            const { result: alone } = await runAll({ ...input, atoms, vibrations: true, magnetic: true }, () => {});
+            const mean = [[0, 3], [1, 2], [4, 5, 6, 11, 12, 13], [7, 8, 9, 10]];
+            const expected = [];
+            for (const some of mean) for (const i of some) expected[i] = some.reduce((sum, j) => sum + alone.magnetic.shieldings[j].isotropic, 0) / some.length;
+            out.push(['energy', energy, alone.energy.total, 1e-8], ['shieldings', shieldings, expected, 1e-4], ['frequencies', modes.map(m => m.frequency), alone.vibrations.modes.map(m => m.frequency), 0.02]);
+            // Without low frequencies, the Gibbs energy is the usual one
+            const high = modes.filter(m => m.frequency > 100);
+            out.push(['Gibbs energy', gibbsOf({ atoms, energy, modes: high }, 1, 350), energy + vibration.thermochemistry(atoms, high.map(m => m.frequency), 1, { temperature: 350, pressure: 101325 }).gibbs, 1e-10]);
+        }
+        const [gauche, anti] = members;
+        const shares = T => populations(members, T);
+        const ratio = T => 2 * Math.exp(-(gauche.energy - anti.energy) * units.KJ * 1000 / (8.314462618 * T));
+        for (const T of [200, 298.15, 600]) out.push([`shares at ${T} K`, shares(T), [ratio(T) / (1 + ratio(T)), 1 / (1 + ratio(T))], 1e-7]);
         return out;
     },
 
@@ -468,7 +533,7 @@ const kinds = {
             ['rotations', ['h2o2', 'ch3cl', 'nh4+', 'o2'].map(name => structure.symmetryNumber(atomsOf(name))), [2, 3, 12, 2], 0],
             ['chiral', ['h2o2', 'ch3cl', 'nh4+', 'o2', 'ch4-dimer'].map(name => Number(structure.isChiral(atomsOf(name)))), [1, 0, 0, 0, 0], 0],
             ['molecules', ['h2o2', 'ch4-dimer'].map(name => structure.findMolecules(atomsOf(name)).map(atoms => atoms.length)), [[4], [5, 5]], 0],
-            ['functions', await Promise.all(['sto-3g', 'def2-tzvpd', 'cc-pvtz'].map(async set => countFunctions(await loadSet(set), atomsOf('ch3cl')))), [17, 110, 106], 0],
+            ['functions', await Promise.all(['def2-svp', 'def2-tzvpd', 'cc-pvtz'].map(async set => countFunctions(await loadSet(set), atomsOf('ch3cl')))), [47, 110, 106], 0],
             ['missing element', Number(missingFrom(await loadSet('cc-pvtz'), atomsOf('hi')) === 'I'), 1, 0],
             // Two coupled spins, 10 Hz apart with J = 8 Hz: ½ (±√(10² + 8²) ± 8), and three of which two are the same
             ['two spins', spinLines([0, 10], [[0, 8], [8, 0]]).flatMap(({ at, weight }) => [at - 5, weight]),
@@ -503,7 +568,7 @@ process.on('message', async name => {
     const [kind, ...key] = name.split(' ').slice(0, -2);
     const program = name.split(' ').at(-2);
     try {
-        if (!references.has(program)) references.set(program, ['structure', 'restart', 'flow', 'conformers'].includes(kind) ? {} : read(`references/${program}.json`));
+        if (!references.has(program)) references.set(program, ['structure', 'restart', 'flow', 'conformers', 'exchange', 'average'].includes(kind) ? {} : read(`references/${program}.json`));
         const compared = await kinds[kind](key.join(' '), references.get(program)[kind]?.[key.join(' ')], program);
         process.send({ errors: compared.map(([quantity, found, expected, limit]) => ({ quantity, error: difference(found, expected), limit })) });
     } catch (err) {

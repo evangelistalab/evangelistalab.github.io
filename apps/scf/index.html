@@ -82,6 +82,7 @@
                 <div class="qc-fields">
                     <label>Charge <input type="number" id="qc-charge" value="0" step="1"></label>
                     <label>Multiplicity <input type="number" id="qc-multiplicity" value="1" min="1" step="1"></label>
+                    <label title="Of all atoms, with their cores, less the charge">Electrons <output id="qc-electrons"></output></label>
                     <div class="qc-wide qc-menu">
                         <label for="qc-method-button">Method</label>
                         <select id="qc-method" hidden></select>
@@ -96,29 +97,43 @@
                             aria-expanded="false" aria-controls="qc-bases"></button>
                         <div id="qc-bases" class="qc-options" role="listbox" aria-label="Basis sets, with the number of functions for this molecule" hidden></div>
                     </div>
-                    <label class="qc-wide">Solvent <select id="qc-solvent">
-                            <option value="">None (gas phase)</option>
-                        </select></label>
+                    <div class="qc-wide qc-menu">
+                        <label for="qc-solvent-button">Solvent</label>
+                        <select id="qc-solvent" hidden>
+                            <option value="" data-note="gas phase">None</option>
+                        </select>
+                    </div>
                     <details class="qc-wide qc-advanced">
                         <summary>Advanced <span id="qc-advanced" class="qc-hint"></span></summary>
-                    <label class="qc-wide">Dispersion correction <select id="qc-dispersion">
+                    <div class="qc-wide qc-menu">
+                        <label for="qc-dispersion-button">Dispersion correction</label>
+                        <select id="qc-dispersion" hidden>
                             <option value="none">None</option>
-                            <option value="d3">D3(BJ)</option>
+                            <option value="d3" data-about="Adds the attraction at a distance, at almost no cost">D3(BJ)</option>
                             <option value="own" hidden>Part of the method</option>
-                        </select></label>
-                    <label class="qc-wide">Starting guess <select id="qc-guess">
-                            <option value="sap">Atomic potentials (SAP)</option>
-                            <option value="sad">Atomic densities (SAD)</option>
-                        </select></label>
-                    <label class="qc-wide">DFT grid <select id="qc-grid">
-                            <option value="coarse">Coarse</option>
-                            <option value="medium" selected>Medium</option>
-                            <option value="fine">Fine</option>
-                        </select></label>
-                    <label class="qc-wide">Graphics processor (GPU) <select id="qc-gpu" title="A graphics processor needs WebGPU, and is only used for molecules that are large enough to gain from it">
-                            <option value="use">Use it if it helps</option>
+                        </select>
+                    </div>
+                    <div class="qc-wide qc-menu">
+                        <label for="qc-guess-button">Starting guess</label>
+                        <select id="qc-guess" hidden>
+                            <option value="sap" data-note="SAP" data-about="Orbitals in the field of all atoms">Atomic potentials</option>
+                            <option value="sad" data-note="SAD" data-about="The sum of the densities of all atoms">Atomic densities</option>
+                        </select>
+                    </div>
+                    <div class="qc-wide qc-menu">
+                        <label for="qc-grid-button">DFT grid</label>
+                        <select id="qc-grid" hidden></select>
+                        <button type="button" id="qc-grid-button" class="qc-choice" role="combobox" aria-haspopup="listbox"
+                            aria-expanded="false" aria-controls="qc-grids"></button>
+                        <div id="qc-grids" class="qc-options" role="listbox" aria-label="Grids, with the number of points for this molecule and functional" hidden></div>
+                    </div>
+                    <div class="qc-wide qc-menu">
+                        <label for="qc-gpu-button">Graphics processor (GPU)</label>
+                        <select id="qc-gpu" title="A graphics processor needs WebGPU" hidden>
+                            <option value="use" data-about="For molecules that are large enough to gain from it">Use it if it helps</option>
                             <option value="no">Do not use it</option>
-                        </select></label>
+                        </select>
+                    </div>
                     </details>
                 </div>
             </section>
@@ -201,6 +216,7 @@
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-energy" data-tab="energy" aria-controls="qc-pane-energy">Energy</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-structure" data-tab="structure" aria-controls="qc-pane-structure">Structure</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-conformers" data-tab="conformers" aria-controls="qc-pane-conformers">Conformers</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-averages" data-tab="averages" aria-controls="qc-pane-averages">Average spectra</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-atoms" data-tab="atoms" aria-controls="qc-pane-atoms">Atoms &amp; bonds</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-electronic" data-tab="electronic" aria-controls="qc-pane-electronic">Electronic</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-bonding" data-tab="bonding" aria-controls="qc-pane-bonding">Bonds</button>
@@ -238,12 +254,88 @@
                         The search tries many random shapes with a force field, GFN-FF, improves the best ones with a
                         fast approximate method, GFN2-xTB, and lists all within 25 kJ/mol of the lowest one.</p>
                     <div data-with="conformers">
+                        <div class="qc-conditions"><label>Temperature (K) <input type="number" id="qc-shares-temperature" value="298.15" min="1" step="10"></label></div>
                         <p id="qc-conformers-other" class="qc-small" hidden>These are the conformers of another molecule or isomer.</p>
                         <div id="qc-conformer-list" class="qc-list" role="group" aria-label="Conformers: select one to load it"></div>
                         <p id="qc-conformers-warning" class="qc-small"></p>
-                        <p class="qc-small"><span id="qc-conformers-note"></span> Select a conformer to load it. Energies in kJ/mol. The share of each at 25 °C follows from its energy and
+                        <p class="qc-small"><span id="qc-conformers-note"></span> Select a conformer to load it. Energies in kJ/mol. The share of each at this temperature follows from its energy and
                             the number of ways to have that shape, where a mirror image counts too. It leaves out the
                             vibrations. The search is random, so now and then it misses a shape, mostly of higher energy.</p>
+                    </div>
+                </div>
+                <div role="tabpanel" id="qc-pane-averages" aria-labelledby="qc-tab-averages" class="qc-pane" hidden>
+                    <p id="qc-mean-first">A flexible molecule goes from one shape to another all the time, so a measured spectrum is an average
+                        over its conformers. Find them first, and then calculate their spectra here.</p>
+                    <div id="qc-mean" hidden>
+                        <div role="group" aria-label="Average spectrum" class="qc-chips">
+                            <button type="button" id="qc-mean-nmr" class="qc-chip">NMR</button>
+                            <button type="button" id="qc-mean-ir" class="qc-chip">Infrared</button>
+                            <button type="button" id="qc-mean-raman" class="qc-chip">Raman</button>
+                            <button type="button" id="qc-mean-vcd" class="qc-chip">Vibrational CD</button>
+                            <button type="button" id="qc-mean-uv" class="qc-chip">UV–vis</button>
+                            <button type="button" id="qc-mean-cd" class="qc-chip">Electronic CD</button>
+                        </div>
+                        <p id="qc-mean-none">Not calculated yet. This takes about as long as the same spectrum of one conformer, times their number,
+                            and optimizing the geometries often longer than that: minutes for 30 atoms.</p>
+                        <p id="qc-mean-alone" hidden>There is only one conformer of low energy, so its own spectrum is the average.</p>
+                        <p id="qc-mean-open" hidden>This is for molecules with all electrons in pairs.</p>
+                        <div id="qc-mean-offer" class="qc-offer">
+                            <button type="button" id="qc-mean-calculate" class="qc-task"></button>
+                            <label><input type="checkbox" id="qc-mean-optimize" checked> Optimize their geometries with this method first</label>
+                            <span id="qc-mean-optimize-note" class="qc-small"></span>
+                        </div>
+                        <p id="qc-mean-cancels" hidden>Each shape of this molecule is as common as its mirror image, and the circular dichroism of the
+                            two cancels, so the average spectrum is zero.</p>
+                        <div id="qc-mean-about">
+                            <div class="qc-conditions">
+                                <label>Temperature (K) <input type="number" id="qc-mean-temperature" value="298.15" min="1" step="10"></label>
+                                <div id="qc-mean-weights-label" class="qc-menu">
+                                    <label for="qc-mean-weights-button">Shares from</label>
+                                    <select id="qc-mean-weights" hidden>
+                                        <option value="energy">Energies</option>
+                                        <option value="gibbs" data-about="Include the vibrations and rotations of each shape">Gibbs energies</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div id="qc-mean-plot">
+                                <div class="qc-slider">
+                                    <label for="qc-mean-width">Line width</label>
+                                    <input type="range" id="qc-mean-width">
+                                    <span id="qc-mean-width-value"></span>
+                                    <span id="qc-mean-units" role="group" aria-label="Unit" class="qc-chips">
+                                        <button type="button" id="qc-mean-nm" class="qc-chip" aria-pressed="true">nm</button>
+                                        <button type="button" id="qc-mean-ev" class="qc-chip" aria-pressed="false">eV</button>
+                                    </span>
+                                </div>
+                                <svg id="qc-mean-spectrum" class="qc-plot" role="img"></svg>
+                            </div>
+                            <div id="qc-mean-nmr-part" class="qc-split">
+                                <div class="qc-list"><table class="qc-table">
+                                        <thead><tr><th scope="col">Atoms</th><th scope="col" title="Average chemical shift in ppm">δ</th><th scope="col" title="From the lowest to the highest shift among the conformers">Range</th></tr></thead>
+                                        <tbody id="qc-mean-shifts"></tbody></table></div>
+                                <div id="qc-mean-nmr-panel">
+                                    <div id="qc-mean-elements" class="qc-chips" role="group" aria-label="Nuclei in the average spectrum"></div>
+                                    <div class="qc-slider">
+                                        <div id="qc-mean-spectrometer-label" hidden class="qc-menu qc-inline">
+                                            <label for="qc-mean-spectrometer-button">Spectrometer</label>
+                                            <select id="qc-mean-spectrometer" title="Frequency for ¹H" hidden>
+                                                <option value="60">60 MHz</option>
+                                                <option value="300">300 MHz</option>
+                                                <option value="400" selected>400 MHz</option>
+                                                <option value="600">600 MHz</option>
+                                                <option value="800">800 MHz</option>
+                                            </select>
+                                        </div>
+                                        <button type="button" id="qc-mean-whole" class="qc-chip" hidden>Whole spectrum</button>
+                                    </div>
+                                    <svg id="qc-mean-resonances" class="qc-plot" role="img" aria-label="Calculated average NMR spectrum"></svg>
+                                    <p id="qc-mean-zoom-note" class="qc-small" aria-live="polite"></p>
+                                    <p id="qc-mean-nmr-note" class="qc-small"></p>
+                                </div>
+                            </div>
+                            <p id="qc-mean-warnings" class="qc-small qc-error"></p>
+                            <p id="qc-mean-members" class="qc-small"></p>
+                        </div>
                     </div>
                 </div>
                 <div role="tabpanel" id="qc-pane-atoms" aria-labelledby="qc-tab-atoms" class="qc-pane" hidden>
@@ -309,10 +401,16 @@
                                 <div id="qc-nmr-panel">
                                     <div id="qc-elements" class="qc-chips" role="group" aria-label="Nuclei in the spectrum"></div>
                                     <div class="qc-slider">
-                                        <label id="qc-spectrometer-label" hidden>Spectrometer <select id="qc-spectrometer" title="Frequency for ¹H">
-                                                <option value="60">60 MHz</option><option value="300">300 MHz</option><option value="400" selected>400 MHz</option>
-                                                <option value="600">600 MHz</option><option value="800">800 MHz</option>
-                                            </select></label>
+                                        <div id="qc-spectrometer-label" hidden class="qc-menu qc-inline">
+                                            <label for="qc-spectrometer-button">Spectrometer</label>
+                                            <select id="qc-spectrometer" title="Frequency for ¹H" hidden>
+                                                <option value="60">60 MHz</option>
+                                                <option value="300">300 MHz</option>
+                                                <option value="400" selected>400 MHz</option>
+                                                <option value="600">600 MHz</option>
+                                                <option value="800">800 MHz</option>
+                                            </select>
+                                        </div>
                                         <button type="button" id="qc-whole" class="qc-chip" hidden>Whole spectrum</button>
                                     </div>
                                     <svg id="qc-resonances" class="qc-plot" role="img" aria-label="Calculated NMR spectrum"></svg>
@@ -371,17 +469,28 @@
                 </div>
                 <div role="tabpanel" id="qc-pane-excited" aria-labelledby="qc-tab-excited" class="qc-pane" hidden>
                     <div class="qc-conditions">
-                        <label>Electrons from <select id="qc-edge"><option value="">Valence orbitals</option></select></label>
+                        <div class="qc-menu">
+                            <label for="qc-edge-button">Electrons from</label>
+                            <select id="qc-edge" hidden>
+                                <option value="">Valence orbitals</option>
+                            </select>
+                        </div>
                         <label>States <input type="number" id="qc-count" value="10" min="1" max="100" step="1"></label>
-                        <label>Spin <select id="qc-spins">
+                        <div class="qc-menu">
+                            <label for="qc-spins-button">Spin</label>
+                            <select id="qc-spins" hidden>
                                 <option value="singlet">Singlets</option>
                                 <option value="triplet">Triplets</option>
                                 <option value="both">Both</option>
-                            </select></label>
-                        <label>Theory <select id="qc-theory">
-                                <option value="full"></option>
-                                <option value="tamm"></option>
-                            </select></label>
+                            </select>
+                        </div>
+                        <div class="qc-menu">
+                            <label for="qc-theory-button">Theory</label>
+                            <select id="qc-theory" hidden>
+                                <option value="full" data-about="The complete equations"></option>
+                                <option value="tamm" data-about="Leaves out a small part, and is safer for triplets"></option>
+                            </select>
+                        </div>
                     </div>
                     <div data-without="excited">
                         <p>Which light does the molecule absorb, and which electrons move when it does? Visible and
@@ -461,13 +570,16 @@
                                         <label for="qc-infrared-width">Line width</label>
                                         <input type="range" id="qc-infrared-width" min="8" max="48" step="4" value="24">
                                         <span id="qc-infrared-width-value"></span>
-                                        <label id="qc-laser-label" hidden>Laser <select id="qc-laser">
+                                        <div id="qc-laser-label" hidden class="qc-menu qc-inline">
+                                            <label for="qc-laser-button">Laser</label>
+                                            <select id="qc-laser" hidden>
                                                 <option value="488">488 nm</option>
                                                 <option value="532" selected>532 nm</option>
                                                 <option value="633">633 nm</option>
                                                 <option value="785">785 nm</option>
                                                 <option value="1064">1064 nm</option>
-                                            </select></label>
+                                            </select>
+                                        </div>
                                         <span role="group" aria-label="Range" class="qc-chips">
                                             <button type="button" id="qc-infrared-all" class="qc-chip" aria-pressed="true">All</button>
                                             <button type="button" id="qc-fingerprint" class="qc-chip" aria-pressed="false" title="600 to 1800 cm⁻¹">Fingerprint</button>
@@ -632,9 +744,7 @@
                 else uses separate sets (unrestricted). If this does not settle, a slower method takes over that lowers
                 the energy at every step. At the end, the program tests if small changes of the orbitals can lower the
                 energy, and if so goes on to a lower solution.</p>
-            <p>The orbitals are combinations of Gaussian functions on each atom. A minimal basis, STO-3G, has just
-                enough of them to hold the core and valence electrons. It is quick and gives sensible orbitals, but
-                energies, dipoles and barriers from it are not quantitative. Double-zeta sets (def2-SVP, pcseg-1,
+            <p>The orbitals are combinations of Gaussian functions on each atom. Double-zeta sets (def2-SVP, pcseg-1,
                 cc-pVDZ) have two functions for each valence orbital, and are good for a first look. Triple-zeta sets
                 (def2-TZVP, pcseg-2, cc-pVTZ) are the usual choice for results to rely on. The menu tells how many
                 functions each set has for your molecule: the memory for the integrals grows with the square of that
@@ -648,7 +758,9 @@
                 error this makes in the total energy is below 0.001 E<sub>h</sub> for the examples we checked, up to
                 benzene, and it is what makes the program fast enough for a web page.</p>
             <p>DFT adds an exchange–correlation energy that depends on the density at each point in space, summed
-                over a grid of points around every atom. The menu sorts the functionals by what else they use, on the
+                over a grid of points around every atom, on spheres (shells) of different sizes. The menu under Advanced tells how
+                many points each grid has for your molecule and functional, without those that hardly count because
+                they are close to another atom. The menu of methods sorts the functionals by what else they use, on the
                 rungs of what is called Jacob's ladder. GGAs (PBE and BLYP) add the gradient of the density, and
                 meta-GGAs (r²SCAN) also the density of the kinetic energy. Hybrids (PBE0 and B3LYP) replace part of
                 their exchange by that of Hartree–Fock, which is exact. Range-separated hybrids (CAM-B3LYP, ωB97X-D,
@@ -721,6 +833,11 @@
                 configuration of each center as they are. GFN2-xTB is hundreds of times faster than DFT, but its energies are often wrong by several
                 kJ/mol, enough to change the order, so compare the lowest ones with a better method that includes
                 dispersion. Large rings and metal complexes can have shapes that this search does not find.</p>
+            <p>Average spectra add up those of the conformers within 12 kJ/mol of the lowest one, up to 10, each by its share. The shares
+                depend on the temperature. They come from the energies, or, once there are vibrations, from the Gibbs
+                energies, where vibrations below 100 cm⁻¹ count as 100 cm⁻¹, as <a href="https://doi.org/10.1021/jp205508z">Truhlar and
+                co-workers</a> suggest. For NMR, atoms that trade places as the shape changes get the same shift. Small basis sets make
+                hydrogen bonds inside a molecule too strong, and with them the shares of such shapes.</p>
             <p>X-rays can excite the 1s electrons of an atom. Each element absorbs them from another energy on, its K-edge, so
                 the spectrum shows the surroundings of the atoms of one element, such as the carbons. The equations are the same as
                 for other excited states, but only these 1s electrons can move. The spacing and the heights of the first

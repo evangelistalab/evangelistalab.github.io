@@ -92,7 +92,6 @@ export const MASSES = [
 // Orbital basis sets, whose files are in basis/: name, how many functions there are for each
 // valence orbital, and in a few words about it
 export const BASES = {
-    'sto-3g': { name: 'STO-3G', zeta: 'minimal', about: 'Quick and rough, H to Xe' },
     'def2-svp': { name: 'def2-SVP', zeta: 'double zeta', about: 'H to Rn' },
     'def2-svpd': { name: 'def2-SVPD', zeta: 'double zeta', about: 'Adds diffuse functions' },
     'pcseg-1': { name: 'pcseg-1', zeta: 'double zeta', about: 'For DFT, H to Kr' },
