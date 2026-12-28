@@ -14,10 +14,10 @@ const [
     { runSCF }, { nuclearGradient }, { nuclearHessian }, { excitedStates }, { principal, properties }, { potentialAt }, { dispersion }, { axialTensors }, { polarizabilityDerivatives },
     { findStationaryPoint }, { reactionPath }, { findParts }, { interactionEnergy }, { bondOrbitals, bonding }, { reducedCouplings }, { spinLines }, { calculate: runAll }, { closeJournal, listSaved, openJournal, useDisk }, { electronFlow }, { evaluateField },
     { loadXtb, openGfn2, openGfnff, startXtb }, { gibbsOf, populations, searchConformers }, { compareConformers }, { Flexible, flat }, { averageConformers }, { averageAtoms, averagePairs, findExchange },
-    { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units, { density, dot }, { ELEMENTS },
+    { METHODS }, { countFunctions, loadSet, makeAtoms, missingFrom }, { buildOfKernels, loadKernels }, { SOLVENTS }, magnetic, structure, vibration, units, { density, dot }, { ELEMENTS }, { pdf }, { resultsJson },
 ] = await Promise.all([
     'scf', 'gradient', 'hessian', 'excited', 'properties', 'potential', 'dispersion', 'dichroism', 'raman', 'stationary', 'path', 'parts', 'counterpoise', 'bonding', 'couplings', 'spins', 'calculate', 'journal', 'flow', 'fields', 'xtb', 'conformers', 'compare', 'flexible', 'average', 'exchange',
-    'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units', 'linalg', 'elements',
+    'functionals', 'basis', 'native', 'solvents', 'magnetic', 'structure', 'vibrations', 'units', 'linalg', 'elements', 'pdf', 'results-file',
 ].map(name => import(`../core/${name}.js`)));
 if (buildOfKernels() !== { fma: 'kernels-fma', plain: 'kernels' }[build]) throw new Error(`This program cannot test the build ${build}.`);
 
@@ -81,6 +81,10 @@ function makeDisk(tables = { about: new Map(), entries: new Map() }) {
         }),
     };
 }
+
+// Numbers in the file of results that need no unit
+const PURE = new Set(['charge', 'multiplicity', 'size', 'electrons', 'iteration', 'error', 'step', 'occupied', 'atoms', 'share', 'mayerOrder', 'wibergOrder', 'charges', 'unpairedElectrons', 'spinSquared',
+    'quadrupoleIsotope', 'quadrupoleAsymmetry', 'hyperfineIsotope', 'ramanDepolarization', 'displacements', 'symmetryNumber', 'oscillatorStrength', 'transitions', 'naturalTransitionWeights', 'gTensorPrincipal']);
 
 // What to calculate for the tests of restarts
 const RESTARTS = {
@@ -408,6 +412,31 @@ const kinds = {
         return [...out, ['left on disk', (await listSaved()).length, 0, 0]];
     },
 
+    // The file with all results: each number has a unit or needs none, and is the one of the calculation
+    async results(key) {
+        const [name] = key.split(' ');
+        const { charge = 0, multiplicity = 1 } = molecules[name];
+        const input = { atoms: atomsOf(name), charge, multiplicity, method: 'b3lyp', basis: 'def2-svp', dispersion: true, solvent: 'water', grid: 'coarse', guess: 'sap', along: null,
+            vibrations: true, raman: true, magnetic: true, couplings: multiplicity === 1, excited: { count: 2, spins: 'both', tamm: false, edge: null } };
+        const { result } = await runAll(input, () => {});
+        const file = JSON.parse(resultsJson(input, result, { conditions: { temperature: 298.15, pressure: 1, symmetry: 2 }, date: new Date() }));
+        const { units: named, version, ...content } = file;
+        let missing = 0;
+        const visit = (value, names) => {
+            if (typeof value === 'number' && !names.some(n => named[n] || PURE.has(n))) missing++;
+            else if (value && typeof value === 'object') for (const [n, inner] of Object.entries(value)) visit(inner, Array.isArray(value) ? names : [...names, n]);
+        };
+        visit(content, []);
+        const failed = ['vibrations', 'excitedStates', 'magnetic', 'thermochemistry'].filter(n => !file[n] || file[n].error).length;
+        return [
+            ['without a unit', missing, 0, 0], ['failed', failed, 0, 0],
+            ['parts of the energy', Object.values(file.energyParts).reduce((a, b) => a + b), file.energy, 1e-9],
+            ['energy', file.energy, result.energy.total, 0],
+            ['wavenumbers', file.vibrations.modes.map(m => m.wavenumber), result.vibrations.modes.map(m => m.frequency), 0],
+            ['electronvolts', file.excitedStates.states.map(s => s.energyEv), result.excited.states.map(s => s.energy * units.EV), 1e-9],
+        ];
+    },
+
     async tight_binding(key, expected) {
         const [name, method, solvent = null] = key.split(' ');
         const { charge = 0, multiplicity = 1 } = molecules[name];
@@ -527,7 +556,14 @@ const kinds = {
         const atoms = atomsOf('h2o2');
         const [[, , , , angle]] = structure.findDihedrals(atoms, structure.findBonds(atoms));
         const hexagon = Array.from({ length: 6 }, (_, k) => ({ symbol: 'C', x: 1.4 * Math.cos(k * Math.PI / 3), y: 1.4 * Math.sin(k * Math.PI / 3), z: 0 }));
+        // Where a PDF file says that its objects are, and how long the drawing is
+        const file = pdf([{ text: 'Δε (10⁻³ L)', x: 9, y: 9, size: 12, fill: [0, 0, 0] }, { circle: [5, 5, 2], fill: [1, 0, 0] }, { points: [[0, 0], [9, 9]], stroke: [0, 0, 1], dash: [2, 1] }], { width: 90, height: 60, title: 'C₂' });
+        const table = Number(file.match(/startxref\n(\d+)/)[1]);
+        const starts = Array.from(file.slice(table).matchAll(/^(\d{10}) 00000 n $/gm), m => Number(m[1]));
+        const [, length, stream] = file.match(/Length (\d+) >>\nstream\n([^]*)\nendstream/);
         return [
+            ['pdf table', [file.startsWith('xref', table), ...starts.map((at, k) => file.startsWith(`${k + 1} 0 obj`, at))].map(Number), new Array(9).fill(1), 0],
+            ['pdf drawing', [Number(length), Math.max(...Array.from(file, c => c.charCodeAt(0))) < 128 ? 1 : 0], [stream.length, 1], 0],
             ['dihedral', angle, 2 * Math.atan2(0.8, 0.45) * 180 / Math.PI, 1e-9],
             ['rings', structure.findRings(hexagon, structure.findBonds(hexagon)), [[0, 1, 2, 3, 4, 5]], 0],
             ['rotations', ['h2o2', 'ch3cl', 'nh4+', 'o2'].map(name => structure.symmetryNumber(atomsOf(name))), [2, 3, 12, 2], 0],
@@ -568,7 +604,7 @@ process.on('message', async name => {
     const [kind, ...key] = name.split(' ').slice(0, -2);
     const program = name.split(' ').at(-2);
     try {
-        if (!references.has(program)) references.set(program, ['structure', 'restart', 'flow', 'conformers', 'exchange', 'average'].includes(kind) ? {} : read(`references/${program}.json`));
+        if (!references.has(program)) references.set(program, ['structure', 'results', 'restart', 'flow', 'conformers', 'exchange', 'average'].includes(kind) ? {} : read(`references/${program}.json`));
         const compared = await kinds[kind](key.join(' '), references.get(program)[kind]?.[key.join(' ')], program);
         process.send({ errors: compared.map(([quantity, found, expected, limit]) => ({ quantity, error: difference(found, expected), limit })) });
     } catch (err) {

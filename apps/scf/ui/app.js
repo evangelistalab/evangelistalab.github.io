@@ -95,7 +95,15 @@ createDownloads({
     getState() {
         const current = isCurrent();
         const now = readInput({ excited: true });
-        return { input: { ...now, excited: null }, excited: now.excited, result: current ? result : null, formula: formulaOf(now.atoms), conformers: conformers.fits(now) ? conformers.get() : null };
+        return {
+            input: { ...now, excited: null }, excited: now.excited, result: current ? result : null, formula: formulaOf(now.atoms),
+            conformers: conformers.fits(now) ? conformers.get() : null, conditions: results.getConditions(), date: new Date(),
+        };
+    },
+    // The input may have changed since then
+    getOrigin(node) {
+        const { atoms, level, temperature = null } = node.closest('#qc-pane-averages') ? averages.getOrigin() : { atoms: input.atoms, level: levelOf(input) };
+        return { formula: formulaOf(atoms), level, temperature };
     },
     view,
     ask: what => new Promise((resolve, reject) => {

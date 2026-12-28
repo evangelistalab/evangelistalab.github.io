@@ -32,6 +32,7 @@ export function createNMR(prefix, highlight) {
         }));
         part('nmr-panel').hidden = !element;
         if (!element) return;
+        part('resonances').setAttribute('aria-label', `Calculated ${prefix ? 'average ' : ''}${superscript(ISOTOPES[element][0])}${element} NMR spectrum`);
         const mine = atoms.map((_, i) => i).filter(i => atoms[i].symbol === element);
         const lines = signals(shifts, mine, element === 'H' ? 0.03 : 0.3).map(({ value, atoms: some }) => ({ value, atoms: some, name: some.map(nameOf).join(', '), title: `${some.map(nameOf).join(', ')}: ${fixed(value, 2)} ppm` }));
         const megahertz = Number(part('spectrometer').value);

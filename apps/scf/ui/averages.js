@@ -202,6 +202,11 @@ export function createAverages({ calculate, pick, getTemperature, highlight }) {
             if (what === 'raman') delete averages.vibrations;
             if (!Object.values(KINDS[kind]).includes(what) && !(kind === 'nmr' && what === 'couplings')) kind = { vibrations: 'ir', raman: 'raman', excited: 'uv' }[what] ?? 'nmr';
         },
+        // The method and atoms of what is on the page, as in levelOf
+        getOrigin() {
+            const { average } = choose();
+            return { atoms: average.members[0].atoms, level: average.level, temperature: getTemperature() };
+        },
         clear() {
             averages = {};
             nmr.clear();

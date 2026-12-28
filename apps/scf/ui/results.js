@@ -12,11 +12,10 @@ import { ISOTOPES } from '../core/isotopes.js';
 import { averaged, chemicalShift, hyperfineLines, rotors } from '../core/spectra.js';
 import { averagedCouplings } from '../core/spins.js';
 import { findAngles, findBonds, findDihedrals, findMolecules, isChiral, massOf, momentsOfInertia, rotationalConstants, symmetryNumber } from '../core/structure.js';
-import { EV, G_ELECTRON, KJ, ROTATORY } from '../core/units.js';
+import { ATM, EV, G_ELECTRON, KJ, ROTATORY } from '../core/units.js';
 import { between, norm } from '../core/vectors.js';
 import { crossSection, rateConstant, thermochemistry } from '../core/vibrations.js';
 
-const ATM = 101325;             // Pa
 const ROOM = 298.15;            // K
 const FINGERPRINT = [600, 1800]; // cm⁻¹, where most vibrations are of many atoms
 
@@ -27,18 +26,19 @@ const PARTS = {
     raman: 'Raman scattering', interaction: 'interaction energy', path: 'reaction path',
 };
 
-// Results that share a tile, with their tabs, and the tasks that calculate them
+// Results that share a tile, with their tabs, and the tasks that calculate them. From left to right,
+// the calculations get more demanding
 const GROUPS = {
     energy: { name: 'Energy', tabs: ['energy', 'convergence'], tasks: ['energy'] },
     structure: { name: 'Structure', tabs: ['structure'], tasks: ['optimize'] },
-    conformers: { name: 'Conformers', tabs: ['conformers', 'averages'], tasks: ['conformers', 'compare', 'average'] },
-    vibrations: { name: 'Vibrations', tabs: ['vibrations', 'thermo'], tasks: ['vibrations', 'raman'] },
     orbitals: { name: 'Orbitals', tabs: ['electronic', 'bonding'], tasks: [] },
     charges: { name: 'Charges', tabs: ['atoms', 'nuclei'], tasks: [] },
+    interaction: { name: 'Interaction', tabs: ['interaction'], tasks: ['interaction'] },
+    vibrations: { name: 'Vibrations', tabs: ['vibrations', 'thermo'], tasks: ['vibrations', 'raman'] },
     excited: { name: 'Excited states', tabs: ['excited'], tasks: ['excited'] },
     magnetic: { name: 'NMR', tabs: ['magnetic'], tasks: ['magnetic', 'couplings'] },
+    conformers: { name: 'Conformers', tabs: ['conformers', 'averages'], tasks: ['conformers', 'compare', 'average'] },
     path: { name: 'Reaction', tabs: ['path'], tasks: ['transition', 'path'] },
-    interaction: { name: 'Interaction', tabs: ['interaction'], tasks: ['interaction'] },
 };
 const groupOf = tab => Object.keys(GROUPS).find(key => GROUPS[key].tabs.includes(tab));
 
@@ -486,9 +486,12 @@ export function createResults({ show, getPoint, highlight }) {
     choose(['infrared-all', 'fingerprint'], drawModes);
     choose(['infrared-ir', 'infrared-raman', 'infrared-cd'], () => result?.vibrations?.modes && showVibrations());
 
+    // In K and atm, with the number of rotations that leave the molecule unchanged
+    const getConditions = () => Object.fromEntries(['temperature', 'pressure', 'symmetry'].map(id => [id, Number($(id).value)]));
+
     function showThermochemistry() {
         if (!result?.vibrations?.modes) return;
-        const [temperature, pressure, symmetry] = ['temperature', 'pressure', 'symmetry'].map(id => Number($(id).value));
+        const { temperature, pressure, symmetry } = getConditions();
         if (!(temperature > 0 && pressure > 0 && symmetry >= 1)) return;
         const contributions = (molecule, modes, rotations) => thermochemistry(molecule, modes.map(m => m.frequency), Math.round(result.nAlpha - result.nBeta) + 1,
             { temperature, pressure: pressure * ATM, symmetry: rotations });
@@ -724,6 +727,7 @@ export function createResults({ show, getPoint, highlight }) {
     updateNeeds();
     return {
         openTab,
+        getConditions,
         setState,
         setConformers(value) {
             shapes = value;

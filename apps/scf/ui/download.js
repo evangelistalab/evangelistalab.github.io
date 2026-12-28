@@ -1,11 +1,16 @@
-// The dialog that saves results as files for other programs.
+// The dialog that saves results as files for other programs, and the buttons that save plots.
 
-import { $, all, el } from './dom.js';
-import { numbersOf } from './charts.js';
+import { $, all, el, svg } from './dom.js';
+import { numbersOf, withCopy } from './charts.js';
 import { levelOf } from './names.js';
 import { csv, cube, manyXyz, psi4Input, pyscfInput } from '../core/export.js';
+import { pdf } from '../core/pdf.js';
+import { resultsJson } from '../core/results-file.js';
 
 const STYLES = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linejoin', 'opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor'];
+
+const PAGE = { width: 640, height: 320, margin: 8 };    // of a plot in a PDF file, in pixels, on any screen
+const THINNER = 0.6;                    // lines there than on the page
 
 // Letters and numbers for the name of a file
 const plain = text => text.normalize('NFKD').replaceAll('ω', 'w').replace(/[^\w.+-]+/g, '-').replace(/^-+|-+$/g, '');
@@ -32,6 +37,35 @@ function standalone(node) {
     return new XMLSerializer().serializeToString(copy);
 }
 
+// A color of the page as numbers from 0 to 1, or null if there is nothing to see
+function colorOf(text) {
+    const [r, g, b, alpha = 1] = (text.match(/[\d.]+/g) ?? []).map(Number);
+    return b === undefined || !alpha ? null : [r, g, b].map(v => v / 255);
+}
+
+// The shapes of a plot, as pdf wants them
+function shapesOf(node) {
+    const shapes = [];
+    for (const part of node.querySelectorAll('line, polyline, circle, rect, text')) {
+        const style = getComputedStyle(part);
+        const value = name => Number(part.getAttribute(name));
+        const look = { fill: colorOf(style.fill), stroke: colorOf(style.stroke), width: THINNER * parseFloat(style.strokeWidth), dash: (style.strokeDasharray.match(/[\d.]+/g) ?? []).map(Number) };
+        const [x, y, w, h] = ['x', 'y', 'width', 'height'].map(value);
+        if (part.tagName === 'text') shapes.push({ text: part.textContent, x, y, size: parseFloat(style.fontSize), bold: Number(style.fontWeight) >= 600, anchor: style.textAnchor, fill: look.fill });
+        else if (part.tagName === 'circle') shapes.push({ ...look, circle: ['cx', 'cy', 'r'].map(value) });
+        else if (part.tagName === 'rect') shapes.push({ ...look, points: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], closed: true });
+        else if (part.tagName === 'line') shapes.push({ ...look, fill: null, points: [['x1', 'y1'], ['x2', 'y2']].map(ends => ends.map(value)) });
+        else shapes.push({ ...look, points: part.getAttribute('points').split(' ').map(p => p.split(',').map(Number)) });
+    }
+    return shapes;
+}
+
+// What a plot is, such as 'Infrared spectrum'
+function titleOf(node) {
+    const title = node.getAttribute('aria-label').replace('Calculated ', '').split(' at every ')[0];
+    return `${title[0].toUpperCase()}${title.slice(1)}`;
+}
+
 async function toPicture(text, { width, height }, scale = 3) {
     const picture = new Image();
     picture.src = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }));
@@ -45,9 +79,10 @@ async function toPicture(text, { width, height }, scale = 3) {
     return new Promise(resolve => { canvas.toBlob(resolve, 'image/png'); });
 }
 
-// getState() returns { input, result, excited, formula, conformers }: what an input file is for, the result that belongs to it
-// or null, and the conformers or null; view is the 3D view, and ask(what) gets a Molden file from the worker
-export function createDownloads({ getState, view, ask }) {
+// getState() returns { input, result, excited, formula, conformers, conditions }: what an input file is for, the result that belongs to it
+// or null, and the conformers or null; getOrigin(plot) has the { formula, level, temperature } of what a plot shows, with null
+// if there is no temperature; view is the 3D view, and ask(what) gets a Molden file from the worker
+export function createDownloads({ getState, getOrigin, view, ask }) {
     const button = (label, title, act) => {
         const node = el('button', { type: 'button', className: 'qc-chip', title }, label);
         node.addEventListener('click', async () => {
@@ -61,6 +96,25 @@ export function createDownloads({ getState, view, ask }) {
         return node;
     };
     const section = (name, about, ...buttons) => el('section', {}, el('h3', {}, name), el('div', { className: 'qc-chips' }, ...buttons), el('p', { className: 'qc-small' }, about));
+
+    const nameOf = node => {
+        const { formula, level, temperature } = getOrigin(node);
+        return `${plain(formula)}_${plain(level)}_${plain(titleOf(node))}${temperature ? `_${temperature}K` : ''}`;
+    };
+    const savePdf = node => {
+        const { formula, level, temperature } = getOrigin(node);
+        const title = `${titleOf(node)} of ${formula}, ${level}${temperature ? ` at ${temperature} K` : ''}`;
+        save(withCopy(node, PAGE, copy => pdf(shapesOf(copy), { ...PAGE, title })), `${nameOf(node)}.pdf`, 'application/pdf');
+    };
+    // A button in the corner of each plot
+    for (const node of all('.qc-plot')) {
+        const figure = el('div', { className: 'qc-figure' });
+        const corner = el('button', { type: 'button', className: 'qc-icon qc-pdf', title: 'Download as a PDF file', ariaLabel: 'Download this plot as a PDF file' },
+            svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: 'M12 3v12M7 10l5 5 5-5M4 20h16' })), 'PDF');
+        corner.addEventListener('click', () => numbersOf(node) && savePdf(node));
+        node.replaceWith(figure);
+        figure.append(node, corner);
+    }
 
     // Plots on the open pane
     const plots = () => all('.qc-pane:not([hidden]) .qc-plot').filter(node => node.getBoundingClientRect().width && numbersOf(node));
@@ -80,9 +134,14 @@ export function createDownloads({ getState, view, ask }) {
         const wants = { vibrations: Boolean(result?.vibrations?.modes), excited: result?.excited?.states ? input.excited ?? state.excited : null };
         const more = [...(wants.vibrations ? ['vibrations'] : []), ...(wants.excited ? ['excited states'] : [])].join(' and ');
         const fields = view.getFields();
-        const sections = [section('The same calculation in another program', `The energy at this geometry${more ? `, and the ${more},` : ''} with the same method and basis sets. The grids of DFT differ, which changes the last digits.`,
+        const sections = [];
+        if (result) {
+            sections.push(section('Results', 'Energies, geometry, orbital energies, properties, and spectra as lists of lines, all with their units.',
+                button('Results (JSON)', 'For Python and other programs', () => save(resultsJson(input, result, state), `${name}.json`, 'application/json'))));
+        }
+        sections.push(section('The same calculation in another program', `The energy at this geometry${more ? `, and the ${more},` : ''} with the same method and basis sets. The grids of DFT differ, which changes the last digits.`,
             button('Psi4 input', 'Input file for Psi4', () => save(psi4Input(input, wants), `${name}.dat`)),
-            button('PySCF input', 'Python script for PySCF', () => save(pyscfInput(input, wants), `${name}.py`)))];
+            button('PySCF input', 'Python script for PySCF', () => save(pyscfInput(input, wants), `${name}.py`))));
         if (result) {
             sections.push(section('Orbitals', 'Molden files have the geometry, the basis set and all orbitals, for programs such as Jmol, IboView or Multiwfn.',
                 button('Molden file', 'Canonical orbitals', async () => save(await ask('canonical'), `${name}.molden`)),
@@ -116,13 +175,12 @@ export function createDownloads({ getState, view, ask }) {
         sections.push(section('3D view', fields ? `A picture as the view is now, without a background, or the numbers behind it: ${fields.caption}.` : 'A picture as the view is now, without a background.',
             button('Picture (PNG)', 'As large as on the screen', async () => save(await view.takePicture(), `${name}.png`)), ...cubes));
         for (const node of plots()) {
-            const title = node.getAttribute('aria-label').replace('Calculated ', '');
-            const about = `${title[0].toUpperCase()}${title.slice(1)}`;
             const { curve, lines } = numbersOf(node);
-            const file = `${name}_${plain(title)}`;
-            sections.push(section(about, 'As it is on the page now, with its range and line width.',
+            const file = nameOf(node);
+            sections.push(section(titleOf(node), 'As it is on the page now, with its range and line width.',
                 button('Curve (CSV)', 'A table to open in a spreadsheet', () => save(csv(curve.names, curve.rows), `${file}.csv`, 'text/csv')),
                 ...(lines ? [button('Lines (CSV)', 'Positions and strengths without a width', () => save(csv(lines.names, lines.rows), `${file}_lines.csv`, 'text/csv'))] : []),
+                button('Document (PDF)', 'Stays sharp at any size', () => savePdf(node)),
                 button('Picture (PNG)', 'With a white background', async () => save(await toPicture(standalone(node), node.getBoundingClientRect()), `${file}.png`)),
                 button('Drawing (SVG)', 'To edit and enlarge', () => save(standalone(node), `${file}.svg`, 'image/svg+xml'))));
         }

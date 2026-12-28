@@ -8,6 +8,23 @@ const drawings = new Map();
 // and its numbers, { curve, lines }, each { names, rows } or missing
 const numbers = new Map();
 export const numbersOf = node => numbers.get(node);
+
+// Call use(copy) with a copy of a plot in another size, which is on the page only for that long,
+// and with no line picked
+export function withCopy(node, { width, height }, use) {
+    const copy = node.cloneNode(false);
+    copy.removeAttribute('id');
+    copy.style.cssText = `position: absolute; left: -9999px; width: ${width}px; height: ${height}px`;
+    copy.append(...drawings.get(node)({ width, height }));
+    for (const part of copy.querySelectorAll('.qc-picked')) part.classList.remove('qc-picked');
+    for (const part of copy.querySelectorAll('.qc-near')) part.remove();        // these are only there to be clicked
+    node.after(copy);
+    try {
+        return use(copy);
+    } finally {
+        copy.remove();
+    }
+}
 const sizes = new ResizeObserver(entries => {
     for (const { target, contentRect } of entries) if (contentRect.width) target.replaceChildren(...drawings.get(target)(contentRect));
 });
@@ -38,7 +55,7 @@ function frame({ width, height }, [left, right, top, bottom], xs, ys) {
             add('text', { x: left - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'qc-tick' }, text);
         },
         labelX: text => add('text', { x: (left + width - right) / 2, y: height - 4, 'text-anchor': 'middle', class: 'qc-axis-label' }, text),
-        curve: (points, name) => add('polyline', { points: points.map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(' '), class: `qc-curve ${name}` }),
+        curve: (points, name) => add('polyline', { points: points.map(p => `${x(p[0]).toFixed(2)},${y(p[1]).toFixed(2)}`).join(' '), class: `qc-curve ${name}` }),
         // A line of a spectrum, with what to do on events on it or close to it
         stick(at, to, title, events, attributes = {}) {
             const ends = { x1: x(at), x2: x(at), y1: y(0), y2: y(to) };
@@ -56,7 +73,7 @@ function frame({ width, height }, [left, right, top, bottom], xs, ys) {
         },
         // The same for a whole curve
         line(points, key, title, pick) {
-            const shape = { points: points.map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(' ') };
+            const shape = { points: points.map(p => `${x(p[0]).toFixed(2)},${y(p[1]).toFixed(2)}`).join(' ') };
             const group = svg('g', { class: `qc-line${isPicked(key) ? ' qc-picked' : ''}`, 'data-key': key }, svg('title', {}, title),
                 svg('polyline', { ...shape, class: 'qc-near' }), svg('polyline', shape));
             group.addEventListener('click', () => pick(key));

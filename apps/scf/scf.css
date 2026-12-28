@@ -1278,6 +1278,31 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     font-family: var(--font);
 }
 
+/* A plot, with a button in the corner next to the name of its axis */
+.qc-figure {
+    position: relative;
+}
+
+.qc-pdf {
+    position: absolute;
+    right: 0;
+    bottom: -3px;
+    display: flex;
+    gap: 3px;
+    align-items: center;
+    padding: 2px 4px;
+    font: 600 11px/1 var(--font);
+}
+
+.qc-pdf svg {
+    width: 14px;
+    height: 14px;
+}
+
+.qc-plot[style*="none"] + .qc-pdf {
+    display: none;
+}
+
 .qc-gridline {
     stroke: #eef0f3;
 }
