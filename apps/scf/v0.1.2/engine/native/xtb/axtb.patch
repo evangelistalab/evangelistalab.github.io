@@ -1,0 +1,219 @@
+diff --git a/crates/axtb/src/analytic.rs b/crates/axtb/src/analytic.rs
+index 73f8df7..b3b1d86 100644
+--- a/crates/axtb/src/analytic.rs
++++ b/crates/axtb/src/analytic.rs
+@@ -37,7 +37,7 @@ pub(crate) fn analytic_hessian(
+     let r = resp.scc_response(true)?;
+     let dipd = resp.dipole_derivatives(&r.ds);
+     let mut timings = r.timings.clone();
+-    let t0 = std::time::Instant::now();
++    let t0 = axtb_base::clock::Instant::now();
+     let nat = mol.nat();
+     let n3 = 3 * nat;
+     let nxi = resp.nxi();
+@@ -88,7 +88,7 @@ pub(crate) fn explicit(
+     let bas = &model.basis;
+     let n3 = 3 * mol.nat();
+     let parallel = threads > 1;
+-    let t0 = std::time::Instant::now();
++    let t0 = axtb_base::clock::Instant::now();
+     let mut h = extra_hessian.to_vec();
+     h.resize(n3 * n3, 0.0);
+     let vao = crate::xtb::vao(&st.pot, bas);
+@@ -110,7 +110,7 @@ pub(crate) fn explicit(
+         parallel,
+     );
+     timings.push(("explicit: integrals", t0.elapsed().as_secs_f64()));
+-    let t0 = std::time::Instant::now();
++    let t0 = axtb_base::clock::Instant::now();
+     let tg = model.term_geometry(mol, geo, parallel);
+     let s = st.moments();
+     let h2 = &mut Chain2 { h: &mut h, jacobians: &resp.jacobians };
+diff --git a/crates/axtb/src/calculator.rs b/crates/axtb/src/calculator.rs
+index 83ab061..7b5e754 100644
+--- a/crates/axtb/src/calculator.rs
++++ b/crates/axtb/src/calculator.rs
+@@ -214,7 +214,7 @@ impl Calculator {
+         }
+         let start = self.take_start();
+         self.mol.set_positions(positions)?;
+-        let t0 = std::time::Instant::now();
++        let t0 = axtb_base::clock::Instant::now();
+         let mut out = match opts.method.unwrap_or(HessianMethod::Analytic) {
+             HessianMethod::Numerical => {
+                 self.numerical_hessian(start, opts.step.unwrap_or(NUMERICAL_STEP), opts.accuracy)
+@@ -236,7 +236,7 @@ impl Calculator {
+         let threads = scf.threads;
+         let run = || -> Result<(Hessian, ScfGuess)> {
+             let extra = &self.extra;
+-            let t0 = std::time::Instant::now();
++            let t0 = axtb_base::clock::Instant::now();
+             // a guess from a distant geometry can hurt; retry once from scratch
+             let ladder = RetryLadder::warm_then_fresh(start.is_some());
+             let ((reference, st), _) = ladder.climb(|rung| {
+@@ -272,7 +272,7 @@ impl Calculator {
+         let mut scf = self.scf_options(&Want::ENERGY);
+         scf.accuracy = accuracy.unwrap_or(NUMERICAL_ACCURACY).min(scf.accuracy);
+         scf.threads = 1;
+-        let t0 = std::time::Instant::now();
++        let t0 = axtb_base::clock::Instant::now();
+         let reference = self.threads.install(|| self.run(&self.mol, &scf, start.as_ref(), true))?;
+         let mut timings = vec![("reference scf", t0.elapsed().as_secs_f64())];
+         let guess = reference.guess();
+@@ -282,7 +282,7 @@ impl Calculator {
+             let r = self.run(&mol, &scf, Some(&guess), true)?;
+             Ok((r.gradient.unwrap(), r.dipole))
+         };
+-        let t0 = std::time::Instant::now();
++        let t0 = axtb_base::clock::Instant::now();
+         let parallel = self.threads.parallel();
+         let nh = self.threads.install(|| {
+             fd::numerical_hessian(&self.mol.positions, step, fd::Displacement::ForwardBack, parallel, point)
+diff --git a/crates/axtb/src/hessian.rs b/crates/axtb/src/hessian.rs
+index 0658a36..61ead12 100644
+--- a/crates/axtb/src/hessian.rs
++++ b/crates/axtb/src/hessian.rs
+@@ -92,7 +92,7 @@ pub(crate) fn response_hessian(
+     let r = resp.scc_response(false)?;
+     let dipd = resp.dipole_derivatives(&r.ds);
+     let mut timings = r.timings.clone();
+-    let t0 = std::time::Instant::now();
++    let t0 = axtb_base::clock::Instant::now();
+     let lay = resp.lay;
+     let nat = lay.nat;
+     let n3 = 3 * nat;
+diff --git a/crates/axtb/src/response/scc.rs b/crates/axtb/src/response/scc.rs
+index 52f3df4..d6b72b9 100644
+--- a/crates/axtb/src/response/scc.rs
++++ b/crates/axtb/src/response/scc.rs
+@@ -568,10 +568,10 @@ impl Response<'_> {
+     /// Solve the coupled-perturbed SCC equations for all displacements.
+     pub fn scc_response(&self, skeleton_hessian: bool) -> Result<SccResponse> {
+         let mut timings = Vec::new();
+-        let mut t0 = std::time::Instant::now();
+-        let mut lap = |name: &'static str, t0: &mut std::time::Instant| {
++        let mut t0 = axtb_base::clock::Instant::now();
++        let mut lap = |name: &'static str, t0: &mut axtb_base::clock::Instant| {
+             timings.push((name, t0.elapsed().as_secs_f64()));
+-            *t0 = std::time::Instant::now();
++            *t0 = axtb_base::clock::Instant::now();
+         };
+         let chi0 = self.chi0();
+         lap("chi0", &mut t0);
+diff --git a/crates/base/src/clock.rs b/crates/base/src/clock.rs
+new file mode 100644
+index 0000000..e3c42ef
+--- /dev/null
++++ b/crates/base/src/clock.rs
+@@ -0,0 +1,19 @@
++//! The time of a calculation, which WebAssembly does not have by itself: there it is always zero.
++#[cfg(not(target_arch = "wasm32"))]
++pub use std::time::Instant;
++
++#[cfg(target_arch = "wasm32")]
++#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
++pub struct Instant;
++
++#[cfg(target_arch = "wasm32")]
++impl Instant {
++    pub fn now() -> Self { Self }
++    pub fn elapsed(&self) -> std::time::Duration { std::time::Duration::ZERO }
++    pub fn duration_since(&self, _: Self) -> std::time::Duration { std::time::Duration::ZERO }
++}
++#[cfg(target_arch = "wasm32")]
++impl std::ops::Sub for Instant {
++    type Output = std::time::Duration;
++    fn sub(self, _: Self) -> std::time::Duration { std::time::Duration::ZERO }
++}
+diff --git a/crates/base/src/lib.rs b/crates/base/src/lib.rs
+index dd54df3..cc0f460 100644
+--- a/crates/base/src/lib.rs
++++ b/crates/base/src/lib.rs
+@@ -60,3 +60,4 @@ pub mod units;
+ pub use error::{Error, Result};
+ pub use method::Method;
+ pub use molecule::{check_positions, Molecule, MIN_ATOM_DISTANCE};
++pub mod clock;
+diff --git a/crates/base/src/method/composite.rs b/crates/base/src/method/composite.rs
+index 615adbc..58b72c8 100644
+--- a/crates/base/src/method/composite.rs
++++ b/crates/base/src/method/composite.rs
+@@ -16,7 +16,7 @@ use super::{
+ use crate::threads::Threads;
+ use crate::{Error, Result};
+ use std::sync::Arc;
+-use std::time::Instant;
++use crate::clock::Instant;
+ 
+ /// A named value of a composite's description.
+ #[derive(Clone, Debug, PartialEq)]
+diff --git a/crates/base/src/timing.rs b/crates/base/src/timing.rs
+index cbb0e4c..12abdf5 100644
+--- a/crates/base/src/timing.rs
++++ b/crates/base/src/timing.rs
+@@ -1,7 +1,7 @@
+ // SPDX-License-Identifier: LGPL-3.0-or-later
+ //! Wall time per named phase (the `timings` of a calculation).
+ 
+-use std::time::Instant;
++use crate::clock::Instant;
+ 
+ /// Wall time per phase (seconds), in the order the phases first ran.
+ pub type Timings = Vec<(&'static str, f64)>;
+diff --git a/crates/gfnff/src/energy.rs b/crates/gfnff/src/energy.rs
+index 0593ea2..7e00b14 100644
+--- a/crates/gfnff/src/energy.rs
++++ b/crates/gfnff/src/energy.rs
+@@ -477,10 +477,10 @@ pub fn evaluate_full(
+     let p = &model.param;
+     let thr = &model.thr;
+     let mut timings = Vec::new();
+-    let mut t = std::time::Instant::now();
+-    let mut lap = |name: &'static str, t: &mut std::time::Instant| {
++    let mut t = axtb_base::clock::Instant::now();
++    let mut lap = |name: &'static str, t: &mut axtb_base::clock::Instant| {
+         timings.push((name, t.elapsed().as_secs_f64()));
+-        *t = std::time::Instant::now();
++        *t = axtb_base::clock::Instant::now();
+     };
+     let mut e = Energies::default();
+     let mut grad = vec![[0.0f64; 3]; n];
+diff --git a/crates/gfnff/src/hessian.rs b/crates/gfnff/src/hessian.rs
+index 8b060c2..50d8948 100644
+--- a/crates/gfnff/src/hessian.rs
++++ b/crates/gfnff/src/hessian.rs
+@@ -599,18 +599,18 @@ pub(crate) fn hessian(topo: &Topology, model: &Model, xyz: &[[f64; 3]], threads:
+     let n = topo.natoms();
+     let n3 = 3 * n;
+     let mut timings = Vec::new();
+-    let t0 = std::time::Instant::now();
++    let t0 = axtb_base::clock::Instant::now();
+     let (ev, st) = energy::evaluate_full(topo, model, xyz, true, true, threads)?;
+     let st = st.unwrap();
+     timings.push(("energy+gradient", t0.elapsed().as_secs_f64()));
+-    let t1 = std::time::Instant::now();
++    let t1 = axtb_base::clock::Instant::now();
+     let ctx = Ctx::new(topo, model, xyz, &st);
+     // columns written straight into one column-major buffer (column col = chunk col)
+     let mut hbuf = vec![0.0f64; n3 * n3];
+     let fill = |col: usize, chunk: &mut [f64]| chunk.copy_from_slice(&ctx.column(col / 3, col % 3));
+     threads.install(|| for_slices(&mut hbuf, n3.max(1), threads.parallel(), fill));
+     timings.push(("columns", t1.elapsed().as_secs_f64()));
+-    let t2 = std::time::Instant::now();
++    let t2 = axtb_base::clock::Instant::now();
+     // EEQ charge response: H -= R^T [M^-1 R]_q
+     let mut dipd = vec![[0.0f64; 3]; n3];
+     {
+@@ -709,10 +709,10 @@ pub(crate) fn numerical_hessian(
+     step: f64,
+     threads: &Threads,
+ ) -> Result<FfHessian> {
+-    let t0 = std::time::Instant::now();
++    let t0 = axtb_base::clock::Instant::now();
+     let reference = energy::evaluate(topo, model, xyz, true, threads)?;
+     let mut timings = vec![("energy+gradient", t0.elapsed().as_secs_f64())];
+-    let t1 = std::time::Instant::now();
++    let t1 = axtb_base::clock::Instant::now();
+     // gradient and EEQ dipole (about the origin) of a displaced structure
+     let point = |x: &[[f64; 3]]| -> Result<(Vec<[f64; 3]>, [f64; 3])> {
+         let e = energy::evaluate(topo, model, x, true, &Threads::sequential())?;

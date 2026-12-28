@@ -1,0 +1,102 @@
+// The tiles above the results, one for each group of them with its most important number, the tabs of the group that is
+// open, and the buttons that calculate more for it.
+
+import { $, all, center, el } from './dom.js';
+
+// Results that share a tile, with their tabs, and the tasks that calculate them. From left to right,
+// the calculations get more demanding
+const GROUPS = {
+    energy: { name: 'Energy', tabs: ['energy', 'convergence'], tasks: ['energy'] },
+    structure: { name: 'Structure', tabs: ['structure'], tasks: ['optimize'] },
+    orbitals: { name: 'Orbitals', tabs: ['electronic', 'bonding'], tasks: [] },
+    charges: { name: 'Charges', tabs: ['atoms', 'nuclei'], tasks: [] },
+    interaction: { name: 'Interaction', tabs: ['interaction'], tasks: ['interaction'] },
+    vibrations: { name: 'Vibrations', tabs: ['vibrations', 'thermo'], tasks: ['vibrations', 'raman'] },
+    excited: { name: 'Excited states', tabs: ['excited'], tasks: ['excited'] },
+    magnetic: { name: 'NMR', tabs: ['magnetic'], tasks: ['magnetic', 'couplings'] },
+    conformers: { name: 'Conformers', tabs: ['conformers', 'averages'], tasks: ['conformers', 'compare', 'average'] },
+    path: { name: 'Reaction', tabs: ['path'], tasks: ['transition', 'path'] },
+};
+const groupOf = tab => Object.keys(GROUPS).find(key => GROUPS[key].tabs.includes(tab));
+
+export function createTiles() {
+    const tabs = all('.qc-tab');
+    const recent = {};          // the last tab of each group
+    let done = {};              // tasks with nothing left to calculate
+    let busy = false;           // is one running?
+
+    const tiles = Object.fromEntries(Object.entries(GROUPS).map(([key, { name, tabs: [first] }]) => {
+        const tile = el('button', { type: 'button', className: 'qc-tile', dataset: { group: key } }, el('strong', {}, name), el('span'));
+        tile.addEventListener('click', () => openTab(recent[key] ?? first));
+        return [key, tile];
+    }));
+    $('groups').append(...Object.values(tiles));
+    const isOpen = group => tiles[group].getAttribute('aria-pressed') === 'true';
+
+    function openTab(name, focus = false) {
+        const group = groupOf(name);
+        recent[group] = name;
+        for (const tab of tabs) {
+            const on = tab.dataset.tab === name;
+            tab.setAttribute('aria-selected', on);
+            tab.tabIndex = on ? 0 : -1;
+            tab.hidden = groupOf(tab.dataset.tab) !== group;
+            $(`pane-${tab.dataset.tab}`).hidden = !on;
+            if (on && focus) tab.focus({ preventScroll: true });
+        }
+        for (const [key, tile] of Object.entries(tiles)) tile.setAttribute('aria-pressed', key === group);
+        center($('groups'), tiles[group]);
+        showActions();
+    }
+    for (const tab of tabs) {
+        tab.addEventListener('click', () => openTab(tab.dataset.tab));
+        tab.addEventListener('keydown', e => {
+            const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+            const { tabs: mine } = GROUPS[groupOf(tab.dataset.tab)];
+            if (step) openTab(mine[(mine.indexOf(tab.dataset.tab) + step + mine.length) % mine.length], true);
+        });
+    }
+
+    // values: by group, [text, kind], for the results that there are. The kind is done, or warning if something is
+    // not as it should be. lasting: the same for those that do not go with the other results. current: do these belong
+    // to the input? running: the task that runs now, or null. nothingLeft: { task: is there nothing left to calculate? }
+    function setState({ values, lasting, current, running, nothingLeft }) {
+        for (const [key, tile] of Object.entries(tiles)) {
+            const [text, kind] = lasting[key] ?? values[key] ?? ['Not calculated', 'none'];
+            const mine = GROUPS[key].tasks.includes(running);
+            const old = kind !== 'none' && !current && !running && !lasting[key];
+            tile.lastChild.textContent = mine ? 'Calculating…' : old ? 'Out of date' : text;
+            tile.dataset.kind = mine ? 'busy' : old ? 'old' : kind;
+        }
+        done = nothingLeft;
+        busy = Boolean(running);
+        showActions();
+    }
+
+    // Offer to calculate what is missing or out of date
+    function showActions() {
+        const group = Object.keys(tiles).find(isOpen);
+        for (const button of all('[data-for]')) {
+            const { dataset: { task } } = button;
+            button.hidden = busy || !button.dataset.for.split(' ').includes(group) || Boolean(done[task]);
+        }
+    }
+
+    openTab('energy');
+    return {
+        openTab,
+        setState,
+
+        // Some only make sense for some molecules
+        offer(group, on) {
+            tiles[group].hidden = !on;
+            if (!on && isOpen(group)) openTab('energy');
+        },
+
+        // For electrons without a partner, the magnetic properties are others
+        nameMagnetic(name) {
+            $('tab-magnetic').textContent = name;
+            tiles.magnetic.firstChild.textContent = name;
+        },
+    };
+}

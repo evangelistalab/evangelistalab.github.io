@@ -1,0 +1,31 @@
+# See build.sh, which puts axtb next to the folder of this file
+[package]
+name = "xtb-web"
+version = "0.1.0"
+edition = "2021"
+license = "LGPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[lib]
+name = "xtb"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+axtb = { path = "../axtb/crates/axtb" }
+axtb-base = { path = "../axtb/crates/base" }
+axtb-gfnff = { path = "../axtb/crates/gfnff" }
+
+[patch.crates-io]
+gemm-common = { path = "../axtb/third_party/gemm-common" }
+private-gemm-x86 = { path = "../axtb/third_party/private-gemm-x86" }
+faer-traits = { path = "../axtb/third_party/faer-traits" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
