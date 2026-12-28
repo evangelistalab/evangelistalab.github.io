@@ -6,6 +6,8 @@ import { createViewer } from './viewer.js';
 import { KJ } from '../engine/index.js';
 
 const PAIRS = { most: 4, weight: 0.02 };                // natural orbitals worth a button
+// The buttons for fields of the whole molecule
+const FIELDS = new Map([['density', 'total'], ['spin-density', 'spin'], ['potential', 'potential']]);
 const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 // Different things need different isovalues: remember one for each kind
@@ -18,6 +20,7 @@ export function createView(evaluate, tell) {
     const viewer = createViewer($('viewer'));
     let result = null;
     let shown = null;
+    let plain = false;              // does the user want to see only the molecule?
     let drawn = null;               // the fields in the view, with what they are and the box
     let latest = 0;                 // id of the latest field asked for
     let waiting = false;            // for a field
@@ -68,6 +71,7 @@ export function createView(evaluate, tell) {
         }
         const before = shown;
         shown = what;
+        plain = false;
         latest++;                   // forget a field that is still on its way
         next = null;
         if (going) {
@@ -87,6 +91,26 @@ export function createView(evaluate, tell) {
         }
         describe();
         return undefined;
+    }
+
+    // Show only the molecule
+    function hide() {
+        leavePath();
+        if (shown?.mode !== undefined) viewer.vibrate(null);
+        shown = null;
+        latest++;                   // forget a field that is still on its way
+        next = null;
+        clearFields();
+        describe();
+    }
+
+    // The user picked something. What is there already goes away, except for a vibration, which stops, and
+    // a path, which has buttons of its own.
+    function pick(what) {
+        const stays = what.mode !== undefined || what.point !== undefined;
+        if (stays || !shown || keyOf(shown) !== keyOf(what)) return show(what);
+        plain = true;
+        return hide();
     }
 
     // The atoms went on to a point of the path
@@ -142,7 +166,11 @@ export function createView(evaluate, tell) {
             $('place').value = shown.point;
         }
         $('pairs').hidden = shown?.state === undefined;
-        $('shown').textContent = shown ? caption(shown) : '';
+        $('shown').textContent = shown ? caption(shown) : result ? 'Select an orbital to see it here' : '';
+        $('shown').classList.toggle('qc-idle', !shown);
+        $('hide').hidden = !shown;
+        $('isovalue').disabled = !shown;
+        for (const id of FIELDS.keys()) $(id).disabled = !result;
         if (shown?.state !== undefined) drawPairs();
         tell(shown);
     }
@@ -176,7 +204,7 @@ export function createView(evaluate, tell) {
         const chip = (label, title, what, on) => {
             const button = el('button', { type: 'button', className: 'qc-chip', title }, label);
             button.setAttribute('aria-pressed', on);
-            button.addEventListener('click', () => show({ state, ...what }));
+            button.addEventListener('click', () => (on ? pick(shown) : show({ state, ...what })));
             return button;
         };
         $('pairs').replaceChildren(
@@ -226,13 +254,21 @@ export function createView(evaluate, tell) {
         $('labels').setAttribute('aria-pressed', on);
         viewer.setLabels(on);
     });
-    for (const [id, density] of [['density', 'total'], ['spin-density', 'spin'], ['potential', 'potential']]) {
+    for (const [id, density] of FIELDS) {
         $(id).dataset.key = keyOf({ density });
-        $(id).addEventListener('click', () => result && show({ density }));
+        $(id).addEventListener('click', () => pick({ density }));
     }
+    // First the orbital that moves along a path, and then the path
+    $('hide').addEventListener('click', () => {
+        if (typeof shown.flow === 'number') return show({ point: shown.point, flow: null });
+        plain = true;
+        return hide();
+    });
 
     return {
         show,
+        pick,
+        isPlain: () => plain,
         highlight: viewer.highlight,
         takePicture: viewer.takePicture,
         // { what, fields, potential, box, caption }, or null
@@ -247,17 +283,13 @@ export function createView(evaluate, tell) {
         setResult(value) {
             result = value;
             $('spin-density').hidden = result.restricted;
+            describe();
         },
 
         // Forget the result: its orbitals are gone
         clear() {
-            leavePath();
-            if (shown?.mode !== undefined) viewer.vibrate(null);
+            hide();
             result = null;
-            shown = null;
-            latest++;
-            next = null;
-            clearFields();
             describe();
         },
     };

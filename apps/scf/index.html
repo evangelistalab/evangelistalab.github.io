@@ -43,7 +43,7 @@
     </header>
     <main class="qc">
         <div class="qc-intro">
-            <h1>Hartree–Fock and DFT in Your Browser <span class="qc-tag">Experimental</span></h1>
+            <h1>Hartree–Fock and DFT in Your Browser <span class="qc-tag">Experimental</span> <span class="qc-version">v0.1.1</span></h1>
         </div>
 
         <div id="qc-saved" class="qc-saved" role="region" aria-label="Saved calculation" hidden>
@@ -179,21 +179,24 @@
                     <h2 id="qc-view-heading">3D view</h2>
                     <div class="qc-chips">
                         <button type="button" id="qc-labels" class="qc-chip" aria-pressed="false">Labels</button>
-                        <button type="button" id="qc-density" class="qc-chip" aria-pressed="false">Density</button>
-                        <button type="button" id="qc-potential" class="qc-chip" aria-pressed="false" title="Electrostatic potential on the surface of the molecule">Potential</button>
-                        <button type="button" id="qc-spin-density" class="qc-chip" aria-pressed="false" hidden>Spin density</button>
+                        <button type="button" id="qc-density" class="qc-chip" aria-pressed="false" disabled>Density</button>
+                        <button type="button" id="qc-potential" class="qc-chip" aria-pressed="false" disabled title="Electrostatic potential on the surface of the molecule">Potential</button>
+                        <button type="button" id="qc-spin-density" class="qc-chip" aria-pressed="false" disabled hidden>Spin density</button>
                     </div>
                 </div>
                 <div id="qc-viewer" class="qc-viewer">
                     <canvas aria-label="3D view of the molecule and of what is selected"></canvas>
                     <div id="qc-halves" class="qc-halves" hidden><span>Hole</span><span>Electron</span></div>
                 </div>
-                <p id="qc-shown" class="qc-shown" aria-live="polite"></p>
+                <div class="qc-caption">
+                    <p id="qc-shown" class="qc-shown" aria-live="polite"></p>
+                    <button type="button" id="qc-hide" class="qc-icon" title="Hide this" aria-label="Hide what the 3D view shows" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+                </div>
                 <div id="qc-pairs" class="qc-chips qc-middle" role="group" aria-label="Views of the excited state" hidden></div>
                 <div id="qc-scale" class="qc-scale" hidden><span></span><i></i><span></span></div>
                 <div id="qc-iso" class="qc-slider">
                     <label for="qc-isovalue">Isovalue</label>
-                    <input type="range" id="qc-isovalue" min="-3" max="-0.7" step="0.05">
+                    <input type="range" id="qc-isovalue" min="-3" max="-0.7" step="0.05" disabled>
                     <span id="qc-isovalue-value"></span>
                 </div>
                 <div id="qc-travel" class="qc-slider" hidden>

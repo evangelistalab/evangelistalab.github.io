@@ -21,20 +21,24 @@ export function buildOfKernels() {
 }
 
 const load = remember(async name => {
-    const module = await WebAssembly.compile(await (await openFile(`../native/${name}.wasm`)).arrayBuffer());
+    const bytes = await (await openFile(`../native/${name}.wasm`)).arrayBuffer();
+    const module = await WebAssembly.compile(bytes);
     startKernels(module);
-    return module;
+    return name === 'kernels' ? bytes : module;
 });
 
-// Load the kernels and start them in this thread. Resolves to the module, for other
-// threads to start without having to compile it again.
+// Load the kernels and start them in this thread. Resolves to what other threads need to
+// start them: the module or, for the build that Safari runs, its bytes. Safari from 16.4
+// to about 26.1 can crash when threads share a module with SIMD, because it takes code for
+// one kind of memory as done for the other: https://bugs.webkit.org/show_bug.cgi?id=255461
 export async function loadKernels() {
     const build = buildOfKernels();
     if (!build) throw new Error('This browser is too old for the calculations: they need WebAssembly with SIMD.');
     return load(build);
 }
 
-export function startKernels(module) {
+export function startKernels(code) {
+    const module = code instanceof WebAssembly.Module ? code : new WebAssembly.Module(code);
     kernels = new WebAssembly.Instance(module, {}).exports;
     kernels._initialize?.();
     kernels.init();

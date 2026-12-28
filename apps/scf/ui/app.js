@@ -73,7 +73,7 @@ let compared = null;            // conformers with an energy from the latest cal
 const panel = createPanel();
 const engine = new Engine({ onMemory: showMemory, onUsage: showUsage });
 const view = createView(evaluate, what => results.setMode(what?.mode));
-const results = createResults({ show: what => view.show(what), getPoint: () => view.getPoint(), highlight: atoms => view.highlight(atoms) });
+const results = createResults({ show: what => view.pick(what), getPoint: () => view.getPoint(), highlight: atoms => view.highlight(atoms) });
 const getTemperature = () => Number($('shares-temperature').value);
 const conformers = createConformers({ pick: takeConformer, getTemperature });
 const averages = createAverages({
@@ -484,7 +484,7 @@ function finish() {
     if (input.path && result.path.points) view.show({ point: 0, playing: true });
     else if (vibrating) view.show({ mode: 0 });
     else if (exciting) view.show({ state: 0, pair: 0 });
-    else view.show({ orbital: Math.max(result.orbitals[0].no - 1, 0), spin: 0 });
+    else if (!view.isPlain()) view.show({ orbital: Math.max(result.orbitals[0].no - 1, 0), spin: 0 });
     if (opens) results.openTab(opens);
 }
 

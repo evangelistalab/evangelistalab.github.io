@@ -20,7 +20,7 @@ class LocalPool {
 }
 
 class WorkerPool {
-    constructor(parts, module) {
+    constructor(parts, code) {
         this.parts = parts;
         this.calls = new Map();
         this.next = 0;
@@ -32,7 +32,7 @@ class WorkerPool {
             const worker = new Worker(new URL('engine-worker.js', import.meta.url), { type: 'module' });
             worker.onmessage = ({ data }) => this.receive(data);
             worker.onerror = e => this.fail(new Error(e.message || 'A helper worker failed to start.'));
-            worker.postMessage({ part, parts, module });
+            worker.postMessage({ part, parts, code });
             return worker;
         });
     }

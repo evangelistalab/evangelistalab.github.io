@@ -43,6 +43,14 @@
     border-radius: 999px;
 }
 
+.qc-version {
+    margin-left: 2px;
+    font-size: 14px;
+    font-weight: 400;
+    vertical-align: middle;
+    color: var(--light-gray);
+}
+
 /* The results are below the 3D view, close enough to see both */
 .qc-app {
     display: grid;
@@ -114,11 +122,28 @@
     cursor: pointer;
 }
 
-.qc-chip:hover,
 .qc-chip[aria-pressed="true"] {
     color: #ffffff;
     background: var(--blue);
     border-color: var(--blue);
+}
+
+.qc-chip:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+/* Lighter than one that is on. A touch screen keeps this after a tap, as if it was on. */
+@media (hover: hover) {
+    .qc-chip:not([aria-pressed="true"], :disabled):hover {
+        background: var(--hover);
+        border-color: var(--blue);
+    }
+
+    .qc-chip[aria-pressed="true"]:hover {
+        background: var(--navy);
+        border-color: var(--navy);
+    }
 }
 
 /* A button that shows two sheets, and a check mark once these are copied */
@@ -844,12 +869,24 @@
     border-radius: 999px;
 }
 
-.qc-shown {
+.qc-caption {
+    display: flex;
+    justify-content: center;
+    gap: 4px;
     margin: 2px 0 4px;
     min-height: 1.5em;
+}
+
+.qc-shown {
+    margin: 0;
     font-weight: 600;
     text-align: center;
     color: var(--navy);
+}
+
+.qc-shown.qc-idle {
+    font-weight: 400;
+    color: var(--light-gray);
 }
 
 .qc-slider {
@@ -901,8 +938,10 @@ button.qc-row {
     cursor: pointer;
 }
 
-button.qc-row:hover {
-    background: var(--hover);
+@media (hover: hover) {
+    button.qc-row:hover {
+        background: var(--hover);
+    }
 }
 
 button.qc-row[aria-pressed="true"] {
@@ -1521,5 +1560,13 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     .qc-panel textarea,
     .qc-panel input[type="number"] {
         font-size: 16px;
+    }
+}
+
+/* A finger needs more room */
+@media (pointer: coarse) {
+    #qc-hide {
+        margin: -8px 0;
+        padding: 10px;
     }
 }

@@ -66,6 +66,7 @@ export function createViewer(container) {
     const controls = new OrbitControls(camera, canvas);
     controls.enablePan = false;
     controls.enableDamping = true;
+    controls.addEventListener('change', () => { dirty = true; });       // a zoom is over before the next frame
 
     const surfaces = [createSurfaces(scene)];
     const molecule = new THREE.Group();

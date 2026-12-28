@@ -16,7 +16,7 @@ function buffersOf(value) {
 
 self.onmessage = async ({ data }) => {
     if (!engine) {
-        startKernels(data.module);
+        startKernels(data.code);
         part = data.part;
         engine = new Engine(part, data.parts);
         return;
