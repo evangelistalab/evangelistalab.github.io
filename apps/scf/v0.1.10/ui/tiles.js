@@ -89,12 +89,13 @@ export function createTiles(onOpen) {
 
     // values: by group, [text, kind], for the results that there are. The kind is done, or warning if something is
     // not as it should be. lasting: the same for those that do not go with the other results. current: do these belong
-    // to the input? running: the task that runs now, or null. nothingLeft: { task: is there nothing left to calculate? }
-    function setState({ values, lasting, current, running, nothingLeft }) {
+    // to the input? running: the task that runs now, or null. old: groups that do not, while the others
+    // do. nothingLeft: { task: is there nothing left to calculate? }
+    function setState({ values, lasting, current, running, old: some, nothingLeft }) {
         for (const [key, tile] of Object.entries(tiles)) {
             const [text, kind] = lasting[key] ?? values[key] ?? ['Not yet', 'none'];
             const mine = GROUPS[key].tasks.includes(running);
-            const old = kind !== 'none' && !current && !running && !lasting[key];
+            const old = kind !== 'none' && (!current || some.includes(key)) && !running && !lasting[key];
             tile.lastChild.textContent = mine ? 'Calculating…' : old ? 'Out of date' : text;
             tile.dataset.kind = mine ? 'busy' : old ? 'old' : kind;
         }

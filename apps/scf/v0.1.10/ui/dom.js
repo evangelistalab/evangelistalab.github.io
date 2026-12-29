@@ -98,6 +98,8 @@ export function tellValue(id, text, spoken = text) {
 export const fixed = (x, d) => (Math.abs(x) < 0.5 * 10 ** -d ? 0 : x).toFixed(d).replace('-', '−');
 export const signed = (x, d) => `${x >= 0.5 * 10 ** -d ? '+' : ''}${fixed(x, d)}`;
 export const plural = (k, what, many = `${what}s`) => `${k.toLocaleString('en-US')} ${k === 1 ? what : many}`;
+// Such as 'a, b and c'
+export const listOf = names => [names.slice(0, -1).join(', '), ...names.slice(-1)].filter(Boolean).join(' and ');
 export const seconds = ms => (ms < 950 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
 // Such as 3.2 × 10⁻⁵
 export function scientific(x) {

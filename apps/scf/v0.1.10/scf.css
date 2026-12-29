@@ -71,7 +71,9 @@
 }
 
 .qc-results.qc-stale .qc-pane:not(#qc-pane-convergence, #qc-pane-conformers, #qc-pane-averages, .qc-live),
-.qc-other #qc-conformer-list {
+.qc-other #qc-conformer-list,
+#qc-pane-excited.qc-old .qc-split,
+#qc-pane-interaction.qc-old :is(#qc-interactions, #qc-parts td:last-child) {
     opacity: 0.45;
 }
 
@@ -195,6 +197,10 @@
 .qc-small.qc-error {
     margin: 0 0 8px;
     color: var(--red);
+}
+
+.qc-small.qc-above {
+    margin: 0 0 8px;
 }
 
 /* Input */
@@ -609,6 +615,18 @@
     }
 }
 
+/* What to take away from the page */
+.qc-take {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-left: auto;
+}
+
+#qc-record {
+    min-width: 8.2em;           /* also for 'Copied' */
+}
+
 /* How hard the computer works */
 .qc-load {
     flex: none;
@@ -716,6 +734,11 @@
    the iterations and the path are those of the calculation that runs */
 .qc-source {
     margin-bottom: 10px;
+}
+
+.qc-source:empty,
+#qc-pane-excited.qc-old #qc-excited-count {
+    display: none;
 }
 
 .qc-results:has(:is(#qc-pane-conformers, #qc-pane-averages):not([hidden])) .qc-source,
@@ -1325,7 +1348,8 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     margin-bottom: 8px;
 }
 
-#qc-restore {
+#qc-restore,
+#qc-repair {
     margin: 0 0 8px;
 }
 
@@ -1376,10 +1400,35 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     color: var(--light-gray);
 }
 
+/* The charges and multiplicities of molecules */
+#qc-parts input {
+    width: 72px;
+    padding: 1px 4px;
+}
+
+/* If its numbers are too long even so, it scrolls, and the names of the rows stay */
+.qc-wide-table {
+    overflow-x: auto;
+}
+
+.qc-wide-table tbody th {
+    position: sticky;
+    left: 0;
+    background: #ffffff;
+}
+
+.qc-wide-table .qc-points:is(:hover, :focus) th {
+    background: inherit;
+}
+
 /* On a phone, the columns for the charges are as wide as their names need */
 @container (max-width: 480px) {
-    .qc-schemes :is(th, td) {
+    :is(.qc-schemes, .qc-wide-table) :is(th, td) {
         padding: 3px 2px;
+    }
+
+    #qc-parts input {
+        width: 58px;
     }
 
     .qc-schemes :is(th, td):nth-child(1) { width: 11%; }
@@ -1391,11 +1440,11 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 }
 
 @container (max-width: 330px) {
-    .qc-schemes :is(tbody, thead) :is(th, td) {
+    :is(.qc-schemes, .qc-wide-table) :is(tbody, thead) :is(th, td) {
         font-size: 13px;
     }
 
-    .qc-schemes thead tr th {
+    :is(.qc-schemes, .qc-wide-table) thead tr th {
         font-size: 12px;
     }
 
@@ -1424,11 +1473,6 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 .qc-total td {
     font-weight: 600;
     color: var(--navy);
-}
-
-#qc-parts input {
-    width: 72px;
-    padding: 1px 4px;
 }
 
 .qc-points:hover,
@@ -1690,12 +1734,11 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 
     /* The buttons on one line, and how it goes below */
     .qc-actions {
-        flex: 1 0 calc(100% - 100px);
+        flex: 1 0 100%;
         min-height: 30px;
     }
 
-    .qc-actions,
-    #qc-save {
+    .qc-actions {
         order: -1;
     }
 
@@ -1733,6 +1776,18 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     }
 }
 
+/* Next to the buttons that calculate, as there is no room after the numbers */
+@media (min-width: 801px) and (max-width: 920px) {
+    .qc-actions {
+        flex: 1 1 calc(100% - 205px);           /* with them on one line, and nothing else */
+    }
+
+    .qc-take {
+        flex-direction: row;
+        order: -1;
+    }
+}
+
 @media (max-width: 800px) {
     /* Not a grid, where the 3D view could not stick beyond its own cell */
     .qc-app {
@@ -1753,8 +1808,12 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
         min-height: 0;
     }
 
-    #qc-save {
-        order: 0;               /* after the status again */
+    .qc-take {
+        flex-direction: row;
+    }
+
+    .qc-tasks .qc-small {
+        flex-basis: 120px;
     }
 
     /* Room for the button next to the caption */

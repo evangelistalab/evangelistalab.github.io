@@ -34,7 +34,7 @@ export function createVibrations(now, { fillTable, show, showBarriers }) {
     };
 
     function showModes() {
-        const { result, input, atoms } = now;
+        const { result, input } = now;
         const { modes } = result.vibrations;
         const kind = kindNow();
         const point = describePoint(result, input).kind;
@@ -48,8 +48,6 @@ export function createVibrations(now, { fillTable, show, showBarriers }) {
             { key: `mode-${k}`, className: 'qc-row qc-mode', cells: [k + 1, wavenumber(mode.frequency), ...cellsOf[kind](mode)] })), pick));
         if (!modes.length) $('modes').textContent = 'An atom has no vibrations.';
         drawSpectrum();
-        $('symmetry').value = symmetryNumber(atoms);
-        showThermochemistry();
     }
 
     function drawSpectrum() {
@@ -107,5 +105,16 @@ export function createVibrations(now, { fillTable, show, showBarriers }) {
     }
     for (const id of ['temperature', 'pressure', 'symmetry']) $(id).addEventListener('input', showThermochemistry);
 
-    return { show: showModes, showThermochemistry, getConditions };
+    return {
+        // symmetry: the number that somebody has set for these results, or null for that of the geometry
+        show(symmetry) {
+            $('symmetry').value = symmetry ?? symmetryNumber(now.atoms);
+            showModes();
+            showThermochemistry();
+        },
+        showThermochemistry, getConditions,
+        setConditions({ temperature, pressure }) {
+            [$('temperature').value, $('pressure').value] = [temperature, pressure];
+        },
+    };
 }

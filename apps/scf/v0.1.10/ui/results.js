@@ -2,8 +2,8 @@
 
 import { $, all, wavenumber } from './dom.js';
 import { drawConvergence } from './charts.js';
-import { createExcited } from './excited.js';
-import { readParts, showInteraction } from './interaction.js';
+import { createExcited, describeStates } from './excited.js';
+import { createInteraction } from './interaction.js';
 import { createMagnetic } from './magnetic.js';
 import { describePoint } from './point.js';
 import { centerOrbitals, clearProperties, showProperties } from './properties.js';
@@ -15,8 +15,8 @@ import { createVibrations } from './vibrations.js';
 import { canCouple, findBonds } from '../engine/index.js';
 
 // show(what) puts something in the 3D view, getPoint() tells which point of a path is there,
-// highlight(atoms) marks some atoms, and onOpen() is called when other results come up
-export function createResults({ show, getPoint, highlight, onOpen }) {
+// highlight(atoms) marks some atoms, onOpen() is called when other results come up, and onParts as for createInteraction
+export function createResults({ show, getPoint, highlight, onOpen, onParts }) {
     // What is on the page, for all parts: the result, the input of its calculation, its atoms, after any optimization, and
     // the bonds between these. Without a result, the numbers stay on the page, but there is nothing behind them to show
     const now = { result: null, input: null, atoms: null, bonds: null };
@@ -28,6 +28,7 @@ export function createResults({ show, getPoint, highlight, onOpen }) {
     });
     const magnetic = createMagnetic(now, tools);
     const showExcited = createExcited(now, tools);
+    const interaction = createInteraction(now, { ...tools, onParts });
     const reaction = createReaction(now, { ...tools, onTurn });
     const vibrations = createVibrations(now, { ...tools, showBarriers: reaction.showBarriers });
 
@@ -53,9 +54,10 @@ export function createResults({ show, getPoint, highlight, onOpen }) {
         return Boolean(shieldings) && now.atoms.filter((a, i) => shieldings[i] && canCouple(a)).length > 1;
     }
 
-    // current: do the results belong to the input? running: the task that runs now, or null
-    function setState({ current, running = null }) {
-        state = { current, running };
+    // current: do the results belong to the input? running: the task that runs now, or null; old: those of excited and
+    // interaction that do not, while the others do
+    function setState({ current, running = null, old = [] }) {
+        state = { current, running, old };
         const { result } = now;
         if (!running && !result) values = {};
         const top = current && kindOfPoint() === 'transition';
@@ -65,10 +67,15 @@ export function createResults({ show, getPoint, highlight, onOpen }) {
             optimize: !['slope', 'unknown'].includes(kindOfPoint()),
             magnetic: Boolean(result.magnetic?.shieldings || result.magnetic?.g),       // more than what comes with the energy
             couplings: !canSplit() || Boolean(result.magnetic?.couplings?.list),
-            transition: top, path: Boolean(result.path?.points),
+            transition: top, path: Boolean(result.path?.points), ...Object.fromEntries(old.map(key => [key, false])),
         } : { couplings: true };
+        for (const [name, describe] of [['excited', () => describeStates(now)], ['interaction', interaction.describe]]) {
+            const isOld = current && old.includes(name);
+            $(`pane-${name}`).classList.toggle('qc-old', isOld);
+            $(`${name}-old`).textContent = isOld ? describe() : '';
+        }
         $('follow').classList.toggle('qc-second', !top);
-        tiles.setState({ values, lasting: { conformers: shapes.value }, current, running, nothingLeft: { ...done, conformers: Boolean(shapes.value), compare: shapes.worth < 2 } });
+        tiles.setState({ values, lasting: { conformers: shapes.value }, current, running, old, nothingLeft: { ...done, conformers: Boolean(shapes.value), compare: shapes.worth < 2 } });
     }
 
     // Parts of the page that need some results, or that offer to compute them
@@ -99,21 +106,22 @@ export function createResults({ show, getPoint, highlight, onOpen }) {
         nameMagnetic: tiles.nameMagnetic,
         focus: tiles.focus,
         getConditions: vibrations.getConditions,
+        setConditions: vibrations.setConditions,
         drawProfile,
         setState,
         setConformers(value) {
             shapes = value;
         },
 
-        // input: that of the calculation; atoms: after any optimization
-        setResult(result, input, atoms) {
+        // input: that of the calculation; atoms: after any optimization; wanted: as for interaction.js; symmetry: as for vibrations.js
+        setResult(result, input, atoms, { wanted, symmetry }) {
             Object.assign(now, { result, input, atoms, bonds: findBonds(atoms) });
             showProperties(now, tools);
             magnetic.show();
             if (result.excited?.states) showExcited();
-            if (result.interaction?.parts) showInteraction(now, tools);
+            if (result.interaction?.parts) interaction.show(wanted);
             if (result.path?.points) reaction.show();
-            if (result.vibrations?.modes) vibrations.show();
+            if (result.vibrations?.modes) vibrations.show(symmetry);
             showSummary(now);
             updateNeeds();
             values = describeGroups(now);
@@ -126,7 +134,8 @@ export function createResults({ show, getPoint, highlight, onOpen }) {
             clearProperties();
         },
 
-        readParts: () => readParts(now),
+        // Is the interaction energy for other charges and multiplicities of the molecules than these?
+        isForOthers: wanted => interaction.isOther(wanted),
 
         // The mode in the 3D view, or undefined: offer to go uphill along it
         setMode(mode) {

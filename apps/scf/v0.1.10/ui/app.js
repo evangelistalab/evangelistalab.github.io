@@ -2,15 +2,18 @@
 
 import { $, all, fixed, plural, seconds } from './dom.js';
 import { createAverages } from './averages.js';
+import { keep, newKey, recall } from './conditions.js';
 import { createConformers } from './conformers.js';
 import { createDownloads } from './download.js';
 import { EXAMPLES, createExamples } from './examples.js';
-import { formatGeometry, parseGeometry, sameGeometry } from './geometry.js';
+import { Mistake, formatGeometry, parseGeometry, sameGeometry } from './geometry.js';
 import { dressMenu } from './menu.js';
 import { showBuild, showMemory, showUsage } from './meters.js';
 import { formulaOf, levelOf, optionsOf } from './names.js';
 import { createPanel } from './panel.js';
 import { describePoint, largestForce, showPoint } from './point.js';
+import { turnPath } from './reaction.js';
+import { writeRecord } from './record.js';
 import { createResults } from './results.js';
 import { describeOutcome, describeSource } from './summary.js';
 import { createView } from './view.js';
@@ -50,6 +53,7 @@ const TASKS = {
 };
 const SAME = 1e-5;              // Eh, between energies of the same solution
 const PATIENCE = 1000;          // ms
+const KEEPS = ' The results from before are still here.';
 const KEPT = ['charge', 'multiplicity', 'method', 'dispersion', 'solvent', 'basis', 'grid', 'guess'];      // results are for these, and the atoms
 
 let run = 0;                    // id of the latest calculation
@@ -62,8 +66,9 @@ let written = '';               // geometry text at its start
 let input = null;               // of the latest calculation
 let molecule = [];              // its atoms, now
 let result = null;              // null while it runs
-// The last one that ended, which the numbers and plots on the page are of: { input, result, task, status }, where the last is
-// the text at its end
+let key = null;                 // of what goes with its results in conditions.js
+// The last one that ended, which the numbers and plots on the page are of: { input, result, task, status, key, when }, where
+// status is the text at its end
 let done = null;
 let away = false;               // does the engine not have its orbitals any more?
 let coming = null;              // a promise while they come back
@@ -72,10 +77,11 @@ let history = [];               // SCF iterations at the latest geometry
 let steps = [];                 // steps of the latest geometry optimization
 let optimizing = false;         // is it taking steps?
 let passed = [];                // points of the latest reaction path
+let made = null;                // the date of the results that come back, or null for new ones
 let saved = null;               // record of a calculation to go on with, from listSaved
 let one = null;                 // { index, count } of the conformer that has its turn
 let recovered = false;          // does this one go on with such a calculation?
-let chosen = null;              // charge and multiplicity of each molecule, if not found by the program
+let chosen = null;              // what the user made of the charge and multiplicity of each molecule: { parts, charge }, with the charge of all
 let original = null;            // geometry text before the program changed it, to go back
 let averaging = null;           // { what, optimize } of the latest average, as for averages.js
 let compared = null;            // conformers with an energy from the latest calculation
@@ -85,8 +91,9 @@ configure({ program: 'Evangelista Lab SCF app', database: 'scf-app' });
 const panel = createPanel();
 const engine = new Engine({ onMemory: showMemory, onUsage: showUsage });
 const view = createView(evaluate, what => results.setMode(what?.mode));
-const results = createResults({ show: what => view.pick(what), getPoint: () => view.getPoint(), highlight: atoms => view.highlight(atoms), onOpen: calmDown });
-const getTemperature = () => Number($('shares-temperature').value);
+const results = createResults({ show: what => view.pick(what), getPoint: () => view.getPoint(), highlight: atoms => view.highlight(atoms), onOpen: calmDown, onParts });
+let warmth = Number($('shares-temperature').value);     // K, for the shares of conformers
+const getTemperature = () => warmth;
 const conformers = createConformers({ pick: takeConformer, getTemperature });
 const averages = createAverages({
     calculate: (what, optimize) => start('average', { open: 'averages', average: { what, optimize } }),
@@ -128,10 +135,37 @@ function readInput(options = {}) {
         ...settings, atoms: sameGeometry(atoms, molecule) ? molecule : atoms,
         optimize: Boolean(options.optimize), transition: Boolean(options.transition), along: options.along ?? null, path: Boolean(options.path),
         vibrations: Boolean(options.vibrations), raman: Boolean(options.raman), magnetic: Boolean(options.magnetic), couplings: Boolean(options.couplings),
-        excited, interaction: options.interaction ? { chosen } : null, restore: Boolean(options.restore),
+        excited, interaction: options.interaction ? { chosen: findChosen(settings) } : null, restore: Boolean(options.restore),
         conformers: options.compare ? conformers.worth(settings) : options.average ? conformers.chosen(settings).list : null,
         average: options.average ? { orders: conformers.orders(), optimize: options.average.optimize, optimized: conformers.chosen(settings).optimized } : null,
     };
+}
+
+// The charge and multiplicity of each molecule that the user wants, if these are the molecules, or null: then the program finds them
+function findChosen({ atoms, charge }) {
+    if (chosen?.charge !== charge) return null;
+    return JSON.stringify(chosen.parts.map(p => p.atoms)) === JSON.stringify(findFragments(atoms)) ? chosen.parts : null;
+}
+
+// What is wrong with them, as a Mistake, or null
+function findWrongPart({ atoms, charge }, parts) {
+    const isWhole = parts.every(p => Number.isInteger(p.charge) && Number.isInteger(p.multiplicity) && p.multiplicity > 0);
+    for (const [k, p] of isWhole ? parts.entries() : []) {
+        const mistake = panel.findMistake({ ...p, atoms: p.atoms.map(i => atoms[i]) });
+        if (mistake) return new Mistake(`Molecule ${k + 1}: ${mistake.message}`, 'parts');
+    }
+    try {
+        checkParts(atoms, parts, charge);
+    } catch (err) {
+        return new Mistake(err.message, 'parts');
+    }
+    return null;
+}
+
+function onParts(parts) {
+    chosen = { parts, charge: input.charge };
+    compare();
+    checkEdits(false, { interaction: true });
 }
 
 // The same, or null if something is wrong: the next calculation tells what
@@ -143,8 +177,8 @@ function peekInput() {
     }
 }
 
-// What is wrong with an input, or with what a function returns as one, as { message, field, line }, where the last two
-// can be missing; or null
+// What is wrong with an input, or with what a function returns as one, as { message, field, line, repair }, where only the
+// first is sure to be there; or null
 async function findProblem(some) {
     let its;
     try {
@@ -156,13 +190,14 @@ async function findProblem(some) {
     const { problems } = await checkInput(its).catch(() => ({ problems: [] }));
     const together = problems.find(p => /on top of each other/.test(p.message));
     if (together) return { message: together.message, field: 'geometry', line: null };
-    return panel.findMistake(its) ?? problems[0] ?? null;
+    return panel.findMistake(its) ?? problems[0] ?? (its.interaction?.chosen ? findWrongPart(its, its.interaction.chosen) : null);
 }
 
 // Tell what is wrong with the input, or that nothing is, with null
 function setProblem(problem) {
     wrong = Boolean(problem);
     panel.mark(problem);
+    $('parts-error').textContent = problem?.field === 'parts' ? problem.message : '';
     if (problem) setStatus(problem.message, true);
 }
 
@@ -177,6 +212,17 @@ function isCurrent() {
     return Boolean(now) && now.atoms === molecule && KEPT.every(key => now[key] === input[key]);
 }
 
+// Results that are not for the settings next to them, which the others do not depend on
+function findOld() {
+    const { excited, interaction } = result ?? {};
+    const now = panel.getStates();
+    const others = !excited?.states ? [] : Object.entries(optionsOf(excited)).filter(([key, value]) => value !== now[key] && !(key === 'spins' && !result.restricted));
+    return [
+        ...(others.length ? ['excited'] : []),
+        ...(interaction?.parts && results.isForOthers(findChosen({ atoms: molecule, charge: input.charge })) ? ['interaction'] : []),
+    ];
+}
+
 // Tell what is known about the geometry, and if the results are of something else
 function compare() {
     offerInteraction();
@@ -187,7 +233,8 @@ function compare() {
     const current = isCurrent();
     showPoint(describePoint(current ? result : null, input));
     $('results').classList.toggle('qc-stale', !current);
-    results.setState({ current });
+    results.setState({ current, old: findOld() });
+    offerRecord();
     calmDown();
 }
 
@@ -196,6 +243,7 @@ function showSource() {
     // Most calculations take only a moment
     const old = Boolean(done) && !isCurrent() && (!isRunning() || performance.now() - started >= PATIENCE);
     $('source').hidden = !old;
+    labelRecord(old);
     $('back').hidden = isRunning();
     $('view-source').hidden = !(old && result);
     if (!old) return;
@@ -203,16 +251,17 @@ function showSource() {
     $('view-source').textContent = `${formulaOf(done.result.atoms)}, from before`;
 }
 
-// The input was edited: tell what is wrong with it, at once if tell, else only if there was something wrong before
-async function checkEdits(tell) {
+// The input was edited: tell what is wrong with it, at once if tell, else only if there was something wrong before. asks: as for
+// readInput
+async function checkEdits(tell, asks = {}) {
     if (isRunning()) return;
     const [mine, before] = [++edits, asked];
-    const problem = await findProblem(readInput);
+    const problem = await findProblem(() => readInput(asks));
     if (mine !== edits || before !== asked || isRunning()) return;
     if (problem && !tell && !wrong) return;
     setProblem(problem);
     if (problem) return;
-    if (isCurrent()) setStatus(...done.status);
+    if (isCurrent() && !findOld().length) setStatus(...done.status);
     else setStatus(done ? 'The input has changed: calculate again to update the results.' : '');
 }
 
@@ -230,6 +279,7 @@ function setRunning(running) {
     $('tasks').classList.toggle('qc-running', running);
     $('results').classList.toggle('qc-stale', running);
     $('results').classList.toggle('qc-working', running);
+    offerRecord();
     $('progress').removeAttribute('value');
     showConformers();
     if (!running) return;
@@ -251,6 +301,37 @@ function stopEngine() {
     asked++;
 }
 
+// The temperature and the like of the results on the page, or of those that the calculation which runs will have
+function keepConditions() {
+    if (!result && !(isRunning() && !['restore', 'conformers'].includes(task))) return;
+    const { temperature, pressure, symmetry } = results.getConditions();
+    if (!(temperature > 0 && pressure > 0 && symmetry >= 1)) return;
+    keep(key, { temperature, pressure, symmetry: result && symmetry, warmth, weights: averages.getWeights(), turned: Boolean(result?.path?.turned) });
+}
+
+// Put them on the page before the results that they belong to come back
+function bringConditions({ temperature, pressure, warmth: other, weights }) {
+    results.setConditions({ temperature, pressure });
+    setWarmth(other);
+    averages.setWeights(weights);
+}
+
+function setWarmth(value) {
+    warmth = value;
+    for (const id of ['shares-temperature', 'mean-temperature']) if (Number($(id).value) !== value) $(id).value = value;
+}
+
+// again: is it one from before? Then its molecules can have charges that the program would not find, and somebody may have
+// changed its symmetry number
+function showResult(again) {
+    const its = { atoms: molecule, charge: input.charge };
+    const { interaction } = result;
+    if (again && interaction?.parts && !findChosen(its)) {
+        chosen = { parts: interaction.parts.map(({ atoms, charge, multiplicity }) => ({ atoms, charge, multiplicity })), charge: its.charge };
+    }
+    results.setResult(result, input, molecule, { wanted: findChosen(its), symmetry: again ? recall(key)?.symmetry : null });
+}
+
 // After a calculation that did not end, go back to the results of the last one that did
 function goBack() {
     if (!done) {
@@ -258,11 +339,11 @@ function goBack() {
         return;
     }
     const other = formulaOf(molecule) !== formulaOf(done.result.atoms);
-    ({ result, input, task } = done);
+    ({ result, input, task, key } = done);
     [molecule, away, one, passed] = [result.atoms, true, null, []];
     [history, steps] = [result.history, result.optimization?.steps ?? []];
     view.setMolecule(molecule, { resetView: other });
-    results.setResult(result, input, molecule);
+    showResult(true);
     results.drawProgress(history, steps);
     $('steps-panel').hidden = !result.optimization;
     view.setResult(result);
@@ -325,10 +406,12 @@ function goOn() {
     markExample(null);
     molecule = its.atoms;
     panel.write(its);
-    chosen = its.interaction?.chosen ?? null;
+    chosen = its.interaction?.chosen ? { parts: its.interaction.chosen, charge: its.charge } : null;
     compared = its.conformers ?? null;
     averaging = about.averaging ?? null;
     averages.clear();
+    const before = recall(about.key);
+    if (before) bringConditions(before);
     if (compared) conformers.set({ list: compared, motions: null, orders: ordersOf(its), complete: true, charge: its.charge, multiplicity: its.multiplicity, solvent: its.solvent, energies: null });
     updateControls();
     const open = about.opens ?? TASKS[about.task]?.tab ?? null;
@@ -366,7 +449,8 @@ function refuse(problem, visit) {
     }
     compare();
     setProblem(problem);
-    if (visit) panel.visit(problem);
+    if (visit && problem.field === 'parts') results.openTab('interaction');
+    else if (visit) panel.visit(problem);
 }
 
 // Is the geometry in the box known to be a stationary point?
@@ -428,6 +512,8 @@ async function start(name, { resetView = false, open = null, optimize = false, a
     if (left) stopEngine();
     run++;
     [task, opens, input] = [name, open, next];
+    made = name === 'restore' && saved ? new Date(saved.when) : null;
+    key = ((made || exactly) && saved?.about.key) || newKey();
     setProblem(null);
     if (average) averaging = average;
     clear();
@@ -441,12 +527,13 @@ async function start(name, { resetView = false, open = null, optimize = false, a
     $('steps-panel').hidden = !optimizing;
     results.drawProgress(history, steps);
     setRunning(true);
+    keepConditions();
     setStatus('Starting…');
     recovered = false;
     one = null;
     hideSaved();
     showPoint({ kind: 'unknown', name: 'Calculating…', detail: '' });
-    const about = { task, opens, averaging: task === 'average' ? averaging : null };
+    const about = { task, opens, key, averaging: task === 'average' ? averaging : null };
     follow(engine.calculate(input, { about, onProgress: follower() }), value => {
         result = value;
         setRunning(false);
@@ -628,7 +715,10 @@ function receive(kind, value) {
 }
 
 function finish() {
-    const { optimization, vibrations, excited } = result;
+    const { optimization, vibrations, excited, interaction } = result;
+    if (input.restore && excited?.states) panel.writeStates(optionsOf(excited));
+    // Without an energy there are no boxes to change them: next time, the program finds them
+    if (interaction?.error) chosen = null;
     molecule = result.atoms;
     // The steps can all be from before, if it went on after the last one
     if (!steps.length && optimization && !sameGeometry(result.atoms, input.atoms)) steps = optimization.steps;
@@ -645,11 +735,13 @@ function finish() {
         if (average) averages.add(averaging.what, average, { input, level: levelOf(input), total: conformers.get().motions && conformers.get().list });
     }
     if (passed.length) view.setMolecule(molecule);
+    if (input.restore && result.path?.points && recall(key)?.turned) result.path = turnPath(result.path);
     const status = describeOutcome(result, input, { moved, steps, spent: `${seconds(performance.now() - started)}${recovered ? ' since it went on' : ''}` });
-    done = { input, result, task, status };
+    done = { input, result, task, status, key, when: made ?? new Date() };
     away = false;
     setStatus(...status);
-    results.setResult(result, input, molecule);
+    showResult(input.restore);
+    keepConditions();
     results.drawProgress(result.history, optimization?.steps ?? []);
     $('steps-panel').hidden = !optimization;
     view.setResult(result);
@@ -682,16 +774,19 @@ function load(example) {
     start('energy', { resetView: true });
 }
 
-$('shares-temperature').addEventListener('input', () => takeTemperature($('shares-temperature'), $('mean-temperature')));
-$('mean-temperature').addEventListener('input', () => takeTemperature($('mean-temperature'), $('shares-temperature')));
-
-// The temperature is in two places
-function takeTemperature(from, to) {
-    if (!(Number(from.value) > 0)) return;
-    to.value = from.value;
-    conformers.draw();
-    compare();
+// This temperature is in two places
+for (const id of ['shares-temperature', 'mean-temperature']) {
+    $(id).addEventListener('input', () => {
+        const value = Number($(id).value);
+        if (!(value > 0)) return;
+        setWarmth(value);
+        conformers.draw();
+        compare();
+    });
 }
+// After those that change what is on the page
+for (const id of ['temperature', 'pressure', 'symmetry', 'shares-temperature', 'mean-temperature', 'mean-weights']) $(id).addEventListener('input', keepConditions);
+$('turn').addEventListener('click', keepConditions);
 
 // A new setting repeats what runs now, or else the energy and any excited states,
 // magnetic properties or interaction energy of the last calculation. It never moves the atoms.
@@ -743,45 +838,35 @@ for (const id of ['charge', 'multiplicity', 'geometry']) $(id).addEventListener(
 for (const button of all('[data-task]')) {
     button.addEventListener('click', () => (button.dataset.task === 'conformers' ? search(true) : press(button)));
 }
-$('again').addEventListener('click', () => {
-    const parts = results.readParts();
-    try {
-        checkParts(molecule, parts, input.charge);
-    } catch (err) {
-        $('parts-error').textContent = err.message;
-        return;
-    }
-    chosen = parts;
-    start('interaction', { open: 'interaction' });
-});
+$('again').addEventListener('click', () => start('interaction', { open: 'interaction', visit: true }));
 $('stop').addEventListener('click', () => {
     if (!isRunning()) return;
     if (isSearching()) {
         stopSearch();
-        endSearch('Stopped.');
+        endSearch(`Stopped.${done ? KEEPS : ''}`);
         return;
     }
     stopEngine();
-    fail('Stopped.');
+    fail(`Stopped.${done ? KEEPS : ''}`);
     offerSaved();
 });
 $('geometry').addEventListener('keydown', e => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) start('energy', { visit: true });
 });
-$('geometry').addEventListener('input', () => {
+$('geometry').addEventListener('input', e => {
     markExample(null);
     compare();
-    checkEdits(false);
+    checkEdits(e.inputType === 'insertFromPaste');
 });
 // Put the input of the results in the panel again, but keep what was in the box for the geometry
 $('back').addEventListener('click', () => {
-    const { input: its, result: { atoms }, status } = done;
+    const { input: its, result: { atoms, excited }, status } = done;
     const [now, text] = [panel.getAtoms(), $('geometry').value];
     asked++;
     setProblem(null);
     markExample(null);
     panel.write({ ...its, atoms });
-    chosen = its.interaction?.chosen ?? null;
+    if (excited?.states) panel.writeStates(optionsOf(excited));
     if (!result) goBack();
     updateControls();
     setOriginal(now && sameGeometry(now, atoms) ? null : text, 'Back to the geometry before');
@@ -810,6 +895,39 @@ $('use').addEventListener('click', () => {
     if (isCurrent()) setOriginal($('geometry').value, 'Back to the transition state');
     panel.writeGeometry(atoms);
     compare();
+});
+
+// Is there a calculation to copy, whose results are on the page?
+function offerRecord() {
+    $('record').disabled = !(done && (result || (isRunning() && !isSearching())));
+}
+
+// before: are the results from before?
+let label = '';
+function labelRecord(before) {
+    const text = before ? 'Copy previous' : 'Copy summary';
+    if (text === label) return;
+    label = text;
+    if (!copied) $('record').textContent = label;
+}
+
+let copied = 0;                 // a timer, while the button tells that
+$('record').addEventListener('click', async () => {
+    const program = `Evangelista Lab SCF app ${all('.qc-version')[0].textContent}`;
+    try {
+        const theirs = conformers.fits({ ...done.input, atoms: done.result.atoms }) ? averages.collect() : [];
+        await navigator.clipboard.writeText(writeRecord(done, { conditions: results.getConditions(), averages: theirs, program }));
+    } catch {
+        $('record').textContent = label;
+        setStatus('This browser did not let the page copy the summary. The report under Export… has most of these numbers.', true);
+        return;
+    }
+    $('record').textContent = 'Copied';
+    clearTimeout(copied);
+    copied = setTimeout(() => {
+        copied = 0;
+        $('record').textContent = label;
+    }, 1500);
 });
 
 // Copy the geometry in the text box as an xyz file

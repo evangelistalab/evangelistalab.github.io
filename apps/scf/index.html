@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Titillium+Web:ital,wght@0,200;0,300;0,400;0,600;0,700;0,900;1,200;1,300;1,400;1,600;1,700&display=swap">
     <link rel="stylesheet" href="/css/styles.css">
-    <link rel="stylesheet" href="v0.1.8/scf.css">
+    <link rel="stylesheet" href="v0.1.10/scf.css">
     <link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
     <script type="importmap">
         {
@@ -43,7 +43,7 @@
     </header>
     <main class="qc">
         <div class="qc-intro">
-            <h1>Hartree–Fock and DFT in Your Browser <span class="qc-tag">Experimental</span> <span class="qc-version">v0.1.8</span></h1>
+            <h1>Hartree–Fock and DFT in Your Browser <span class="qc-tag">Experimental</span> <span class="qc-version">v0.1.10</span></h1>
         </div>
 
         <div id="qc-saved" class="qc-saved" role="region" aria-label="Saved calculation" hidden>
@@ -78,6 +78,7 @@
                 </div>
                 <textarea id="qc-geometry" rows="7" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off" aria-describedby="qc-geometry-error"></textarea>
                 <p id="qc-geometry-error" class="qc-small qc-error"></p>
+                <button type="button" id="qc-repair" class="qc-chip" hidden></button>
                 <p class="qc-point-status"><svg viewBox="0 0 30 24" aria-hidden="true"></svg><strong></strong><span></span></p>
                 <button type="button" id="qc-restore" class="qc-chip" hidden>Undo optimization</button>
                 <div class="qc-fields">
@@ -396,10 +397,10 @@
                         a pair spreads over three or more atoms. Their energies are averages, not those to remove an electron.</p>
                 </div>
                 <div role="tabpanel" id="qc-pane-nuclei" aria-labelledby="qc-tab-nuclei" class="qc-pane" hidden>
-                    <table class="qc-table">
+                    <div class="qc-wide-table"><table class="qc-table">
                         <thead><tr><th scope="col">Atom</th><th scope="col">Density (bohr⁻³)</th><th scope="col">Potential (E<sub>h</sub>/e)</th><th scope="col" title="Nuclear quadrupole coupling constant">e²qQ/h (MHz)</th><th scope="col" title="Asymmetry of the electric field gradient">η</th></tr></thead>
                         <tbody id="qc-nuclei"></tbody>
-                    </table>
+                    </table></div>
                     <p class="qc-small">What the electrons do at each nucleus. The electric field changes from one side of a
                         nucleus to the other, which splits the levels of those that are not round: e²qQ/h is their
                         quadrupole coupling, as seen in microwave, NQR and solid-state NMR spectra, and η tells how far the
@@ -517,7 +518,9 @@
                         <p class="qc-small qc-error" data-error="excited"></p>
                     </div>
                     <div data-with="excited">
+                        <p id="qc-excited-old" class="qc-small qc-saved qc-source"></p>
                         <p id="qc-excited-warning" class="qc-small qc-error"></p>
+                        <p id="qc-excited-count" class="qc-small qc-above"></p>
                         <div class="qc-split">
                             <div class="qc-list">
                                 <div class="qc-row qc-state qc-head" aria-hidden="true"><span></span><span>eV</span><span>nm</span><span id="qc-strength" title="Oscillator strength">f</span><span>Main transition</span></div>
@@ -644,15 +647,16 @@
                         <p class="qc-small qc-error" data-error="interaction"></p>
                     </div>
                     <div data-with="interaction">
+                        <p id="qc-interaction-old" class="qc-small qc-saved qc-source"></p>
                         <div class="qc-split qc-even">
                             <div><h3>Energies (kJ/mol)</h3>
                                 <table class="qc-table"><tbody id="qc-interactions"></tbody></table>
                                 <p class="qc-small">Negative if the molecules attract each other.</p></div>
                             <div><h3>Molecules</h3>
-                                <table class="qc-table">
+                                <div class="qc-wide-table"><table class="qc-table">
                                     <thead><tr><th scope="col">Molecule</th><th scope="col">Charge</th><th scope="col">Multiplicity</th><th scope="col" title="How much the basis functions of the other molecules lower its energy, in kJ/mol">Lowered by</th></tr></thead>
-                                    <tbody id="qc-parts"></tbody></table>
-                                <p id="qc-parts-error" class="qc-small qc-error" role="alert"></p>
+                                    <tbody id="qc-parts"></tbody></table></div>
+                                <p id="qc-parts-error" class="qc-small qc-error"></p>
                                 <button type="button" id="qc-again" class="qc-chip" title="With the charges and multiplicities in this table">Calculate again</button></div>
                         </div>
                         <p class="qc-small">Each molecule also uses the basis functions of the others to lower its energy (last column),
@@ -906,7 +910,7 @@
                 <a href="https://doi.org/10.1103/PhysRev.91.303">Ramsey's theory</a>; conformers with <a href="https://doi.org/10.1002/anie.202004239">GFN-FF</a> and
                 <a href="https://doi.org/10.1021/acs.jctc.8b01176">GFN2-xTB</a>, in a solvent with its ALPB model, both from
                 <a href="https://github.com/atomsforhumanity/axtb">axtb</a>, a separate program under the
-                <a href="v0.1.8/engine/native/xtb/COPYING.LESSER">LGPL</a> (<a href="v0.1.8/engine/native/xtb/README.md">source and changes</a>). The integrals and matrix products run in
+                <a href="v0.1.10/engine/native/xtb/COPYING.LESSER">LGPL</a> (<a href="v0.1.10/engine/native/xtb/README.md">source and changes</a>). The integrals and matrix products run in
                 WebAssembly, never as plain JavaScript, and larger calculations are shared among several web workers. For
                 these, a graphics processor does the exact exchange, and the integration of the functional, also for the response of the orbitals, if the browser has WebGPU. That only has numbers of 32 bits, so
                 for the exchange the matrices are split into integers, whose products are exact, and a small rest, much as in the scheme of
@@ -928,14 +932,14 @@
                 <a href="https://doi.org/10.1063/1.3511297">smoothly switched Gaussian charges</a>, up to 194 on the sphere around each atom, with 1.2
                 times the van der Waals radii of <a href="https://doi.org/10.1021/jp8111556">Bondi and of Mantina and coworkers</a>, and the potential of the fitted density. No spin–orbit coupling or, up to Kr, relativity is included. Basis sets and core
                 potentials are from the
-                <a href="https://www.basissetexchange.org">Basis Set Exchange</a>. The code is under the <a href="v0.1.8/LICENSE">MIT license</a>, and
-                <a href="v0.1.8/engine/THIRD_PARTY.md">other work in it</a> under that of its authors. The 3D view uses
+                <a href="https://www.basissetexchange.org">Basis Set Exchange</a>. The code is under the <a href="v0.1.10/LICENSE">MIT license</a>, and
+                <a href="v0.1.10/engine/THIRD_PARTY.md">other work in it</a> under that of its authors. The 3D view uses
                 <a href="https://threejs.org">three.js</a>.</p>
         </details>
     </main>
 
     <script src="/js/script.js"></script>
-    <script type="module" src="v0.1.8/ui/app.js"></script>
+    <script type="module" src="v0.1.10/ui/app.js"></script>
 </body>
 
 </html>
