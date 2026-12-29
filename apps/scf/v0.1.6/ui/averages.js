@@ -1,6 +1,6 @@
 // The spectra of a flexible molecule: averages over its conformers, by their shares at a temperature.
 
-import { $, choose, fixed, isPressed, percent } from './dom.js';
+import { $, choose, fixed, isPressed, percent, tellValue } from './dom.js';
 import { drawElectronic, drawVibrations } from './charts.js';
 import { atomName, electronvolts, nanometers } from './names.js';
 import { createNMR } from './nmr.js';
@@ -130,7 +130,7 @@ export function createAverages({ calculate, pick, getTemperature, highlight }) {
         const { value, ...limits } = WIDTHS[spectrum];
         Object.assign($('mean-width'), limits);
         $('mean-width').value = widths[spectrum];
-        $('mean-width-value').textContent = unit(widths[spectrum]);
+        tellValue('mean-width', unit(widths[spectrum]));
         $('mean-spectrum').setAttribute('aria-label', `Calculated average ${name} spectrum`);
         plot($('mean-spectrum'), members.flatMap((m, q) => linesFrom(m, shares[q])), {
             width: widths[spectrum], dichroism, few: true, other: members.length > 1 ? linesFrom(members[best], 1) : null, ...more(members),

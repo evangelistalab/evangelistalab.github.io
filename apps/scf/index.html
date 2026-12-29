@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Titillium+Web:ital,wght@0,200;0,300;0,400;0,600;0,700;0,900;1,200;1,300;1,400;1,600;1,700&display=swap">
     <link rel="stylesheet" href="/css/styles.css">
-    <link rel="stylesheet" href="v0.1.5/scf.css">
+    <link rel="stylesheet" href="v0.1.6/scf.css">
     <link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
     <script type="importmap">
         {
@@ -43,7 +43,7 @@
     </header>
     <main class="qc">
         <div class="qc-intro">
-            <h1>Hartree–Fock and DFT in Your Browser <span class="qc-tag">Experimental</span> <span class="qc-version">v0.1.5</span></h1>
+            <h1>Hartree–Fock and DFT in Your Browser <span class="qc-tag">Experimental</span> <span class="qc-version">v0.1.6</span></h1>
         </div>
 
         <div id="qc-saved" class="qc-saved" role="region" aria-label="Saved calculation" hidden>
@@ -191,6 +191,7 @@
                 <div class="qc-caption">
                     <p id="qc-shown" class="qc-shown" aria-live="polite"></p>
                     <button type="button" id="qc-hide" class="qc-icon" title="Hide this" aria-label="Hide what the 3D view shows" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+                    <button type="button" id="qc-fold" class="qc-fold" aria-label="Fold the 3D view" aria-expanded="true" aria-controls="qc-viewer">Fold</button>
                 </div>
                 <div id="qc-pairs" class="qc-chips qc-middle" role="group" aria-label="Views of the excited state" hidden></div>
                 <div id="qc-scale" class="qc-scale" hidden><span></span><i></i><span></span></div>
@@ -221,6 +222,7 @@
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-conformers" data-tab="conformers" aria-controls="qc-pane-conformers">Conformers</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-averages" data-tab="averages" aria-controls="qc-pane-averages">Average spectra</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-atoms" data-tab="atoms" aria-controls="qc-pane-atoms">Atoms &amp; bonds</button>
+                    <button type="button" role="tab" class="qc-tab" id="qc-tab-levels" data-tab="levels" aria-controls="qc-pane-levels">Orbitals</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-electronic" data-tab="electronic" aria-controls="qc-pane-electronic">Electronic</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-bonding" data-tab="bonding" aria-controls="qc-pane-bonding">Bonds</button>
                     <button type="button" role="tab" class="qc-tab" id="qc-tab-nuclei" data-tab="nuclei" aria-controls="qc-pane-nuclei">Nuclei</button>
@@ -362,6 +364,10 @@
                         density at each point, and the ESP ones are those that give the electrostatic potential around
                         the molecule. The IAO ones count the electrons in the orbitals of the free atoms, adapted to the
                         molecule, and hardly change with the basis set. Point at a row to see its atoms in the 3D view.</p>
+                </div>
+                <div role="tabpanel" id="qc-pane-levels" aria-labelledby="qc-tab-levels" class="qc-pane" hidden>
+                    <h3>Orbital energies (E<sub>h</sub>)</h3>
+                    <div id="qc-levels" class="qc-levels"></div>
                 </div>
                 <div role="tabpanel" id="qc-pane-electronic" aria-labelledby="qc-tab-electronic" class="qc-pane" hidden>
                     <div class="qc-columns">
@@ -709,11 +715,6 @@
                     </div>
                 </div>
             </section>
-
-            <section class="qc-panel qc-orbitals" aria-labelledby="qc-levels-heading">
-                <h2 id="qc-levels-heading">Orbital energies (E<sub>h</sub>)</h2>
-                <div id="qc-levels" class="qc-levels"></div>
-            </section>
         </div>
 
         <dialog id="qc-ask" class="qc-dialog" aria-labelledby="qc-ask-title" aria-describedby="qc-ask-text">
@@ -899,7 +900,7 @@
                 <a href="https://doi.org/10.1103/PhysRev.91.303">Ramsey's theory</a>; conformers with <a href="https://doi.org/10.1002/anie.202004239">GFN-FF</a> and
                 <a href="https://doi.org/10.1021/acs.jctc.8b01176">GFN2-xTB</a>, in a solvent with its ALPB model, both from
                 <a href="https://github.com/atomsforhumanity/axtb">axtb</a>, a separate program under the
-                <a href="v0.1.5/engine/native/xtb/COPYING.LESSER">LGPL</a> (<a href="v0.1.5/engine/native/xtb/README.md">source and changes</a>). The integrals and matrix products run in
+                <a href="v0.1.6/engine/native/xtb/COPYING.LESSER">LGPL</a> (<a href="v0.1.6/engine/native/xtb/README.md">source and changes</a>). The integrals and matrix products run in
                 WebAssembly, never as plain JavaScript, and larger calculations are shared among several web workers. For
                 these, a graphics processor does the exact exchange, and the integration of the functional, also for the response of the orbitals, if the browser has WebGPU. That only has numbers of 32 bits, so
                 for the exchange the matrices are split into integers, whose products are exact, and a small rest, much as in the scheme of
@@ -921,14 +922,14 @@
                 <a href="https://doi.org/10.1063/1.3511297">smoothly switched Gaussian charges</a>, up to 194 on the sphere around each atom, with 1.2
                 times the van der Waals radii of <a href="https://doi.org/10.1021/jp8111556">Bondi and of Mantina and coworkers</a>, and the potential of the fitted density. No spin–orbit coupling or, up to Kr, relativity is included. Basis sets and core
                 potentials are from the
-                <a href="https://www.basissetexchange.org">Basis Set Exchange</a>. The code is under the <a href="v0.1.5/LICENSE">MIT license</a>, and
-                <a href="v0.1.5/engine/THIRD_PARTY.md">other work in it</a> under that of its authors. The 3D view uses
+                <a href="https://www.basissetexchange.org">Basis Set Exchange</a>. The code is under the <a href="v0.1.6/LICENSE">MIT license</a>, and
+                <a href="v0.1.6/engine/THIRD_PARTY.md">other work in it</a> under that of its authors. The 3D view uses
                 <a href="https://threejs.org">three.js</a>.</p>
         </details>
     </main>
 
     <script src="/js/script.js"></script>
-    <script type="module" src="v0.1.5/ui/app.js"></script>
+    <script type="module" src="v0.1.6/ui/app.js"></script>
 </body>
 
 </html>

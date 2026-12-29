@@ -8,7 +8,7 @@ import { $, all, center, el } from './dom.js';
 const GROUPS = {
     energy: { name: 'Energy', tabs: ['energy', 'convergence'], tasks: ['energy'] },
     structure: { name: 'Structure', tabs: ['structure'], tasks: ['optimize'] },
-    orbitals: { name: 'Orbitals', tabs: ['electronic', 'bonding'], tasks: [] },
+    orbitals: { name: 'Orbitals', tabs: ['levels', 'electronic', 'bonding'], tasks: [] },
     charges: { name: 'Charges', tabs: ['atoms', 'nuclei'], tasks: [] },
     interaction: { name: 'Interaction', tabs: ['interaction'], tasks: ['interaction'] },
     vibrations: { name: 'Vibrations', tabs: ['vibrations', 'thermo'], tasks: ['vibrations', 'raman'] },
@@ -17,9 +17,13 @@ const GROUPS = {
     conformers: { name: 'Conformers', tabs: ['conformers', 'averages'], tasks: ['conformers', 'compare', 'average'] },
     path: { name: 'Reaction', tabs: ['path'], tasks: ['transition', 'path'] },
 };
+// Where the results are below the tiles and the 3D view, as in scf.css
+const narrow = window.matchMedia('(max-width: 800px)');
+const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
 const groupOf = tab => Object.keys(GROUPS).find(key => GROUPS[key].tabs.includes(tab));
 
-export function createTiles() {
+// onOpen(tab) is called when the results of a tab come up
+export function createTiles(onOpen) {
     const tabs = all('.qc-tab');
     const recent = {};          // the last tab of each group
     let done = {};              // tasks with nothing left to calculate
@@ -27,14 +31,24 @@ export function createTiles() {
 
     const tiles = Object.fromEntries(Object.entries(GROUPS).map(([key, { name, tabs: [first] }]) => {
         const tile = el('button', { type: 'button', className: 'qc-tile', dataset: { group: key } }, el('strong', {}, name), el('span'));
-        tile.addEventListener('click', () => openTab(recent[key] ?? first));
+        tile.addEventListener('click', () => {
+            openTab(recent[key] ?? first);
+            bringUp();
+        });
         return [key, tile];
     }));
     $('groups').append(...Object.values(tiles));
     const isOpen = group => tiles[group].getAttribute('aria-pressed') === 'true';
 
+    // On a phone, scroll until the tiles are at the top, for the results to come into sight below the 3D view
+    function bringUp() {
+        const { top } = $('tasks').getBoundingClientRect();
+        if (narrow.matches && top > 0) window.scrollBy({ top, behavior: stillness.matches ? 'auto' : 'smooth' });
+    }
+
     function openTab(name, focus = false) {
         const group = groupOf(name);
+        const other = $(`pane-${name}`).hidden;
         recent[group] = name;
         for (const tab of tabs) {
             const on = tab.dataset.tab === name;
@@ -47,6 +61,9 @@ export function createTiles() {
         for (const [key, tile] of Object.entries(tiles)) tile.setAttribute('aria-pressed', key === group);
         center($('groups'), tiles[group]);
         showActions();
+        if (!other) return;
+        $('results').scrollTop = 0;
+        onOpen(name);
     }
     for (const tab of tabs) {
         tab.addEventListener('click', () => openTab(tab.dataset.tab));
@@ -62,7 +79,7 @@ export function createTiles() {
     // to the input? running: the task that runs now, or null. nothingLeft: { task: is there nothing left to calculate? }
     function setState({ values, lasting, current, running, nothingLeft }) {
         for (const [key, tile] of Object.entries(tiles)) {
-            const [text, kind] = lasting[key] ?? values[key] ?? ['Not calculated', 'none'];
+            const [text, kind] = lasting[key] ?? values[key] ?? ['Not yet', 'none'];
             const mine = GROUPS[key].tasks.includes(running);
             const old = kind !== 'none' && !current && !running && !lasting[key];
             tile.lastChild.textContent = mine ? 'Calculating…' : old ? 'Out of date' : text;
@@ -76,16 +93,24 @@ export function createTiles() {
     // Offer to calculate what is missing or out of date
     function showActions() {
         const group = Object.keys(tiles).find(isOpen);
+        const held = document.activeElement;
         for (const button of all('[data-for]')) {
             const { dataset: { task } } = button;
             button.hidden = busy || !button.dataset.for.split(' ').includes(group) || Boolean(done[task]);
+            if (button === held && button.hidden) focus();
         }
+    }
+
+    // For the keyboard, when the button with the focus goes away: on to the tile that is open
+    function focus() {
+        tiles[Object.keys(tiles).find(isOpen)].focus({ preventScroll: true });
     }
 
     openTab('energy');
     return {
         openTab,
         setState,
+        focus,
 
         // Some only make sense for some molecules
         offer(group, on) {

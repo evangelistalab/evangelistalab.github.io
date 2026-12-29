@@ -54,17 +54,16 @@
     color: var(--light-gray);
 }
 
-/* The results are below the 3D view, close enough to see both */
+/* The results are next to the 3D view, and both fit on the screen */
 .qc-app {
     display: grid;
-    grid-template: "input tasks tasks" auto "input view orbitals" auto "input results results" 1fr / 300px minmax(0, 1fr) 270px;
+    grid-template: "input tasks tasks" auto "input view results" 1fr / 300px minmax(0, 1fr) minmax(0, 1fr);
     gap: 14px;
 }
 
 .qc-input { grid-area: input; }
 .qc-tasks { grid-area: tasks; }
 .qc-view { grid-area: view; }
-.qc-orbitals { grid-area: orbitals; }
 
 .qc-results {
     grid-area: results;
@@ -540,7 +539,7 @@
 
 .qc-tile {
     flex: 1 0 auto;
-    padding: 6px 11px 4px;
+    padding: 6px 9px 4px;
     font: 14px/1.4 var(--font);
     font-variant-numeric: tabular-nums;
     text-align: left;
@@ -709,7 +708,7 @@
 }
 
 .qc-results:has(:is(#qc-pane-conformers, #qc-pane-averages):not([hidden])) .qc-source,
-.qc-results.qc-busy:has(:is(#qc-pane-convergence, .qc-live):not([hidden])) .qc-source {
+.qc-results.qc-working:has(:is(#qc-pane-convergence, .qc-live):not([hidden])) .qc-source {
     display: none;
 }
 
@@ -840,6 +839,10 @@
 }
 
 /* 3D view */
+.qc-view {
+    position: relative;
+}
+
 #qc-view-source {
     margin-left: 6px;
     font-weight: 400;
@@ -944,6 +947,35 @@
     width: 5em;                 /* the same for Play and Stop */
 }
 
+/* Leaves only the caption of the 3D view, on narrow screens */
+.qc-fold {
+    display: none;
+    flex: none;
+    align-items: center;
+    gap: 7px;
+    padding: 0 4px;
+    font: 600 15px/1.5 var(--font);
+    color: var(--blue);
+    background: none;
+    border: 0;
+    cursor: pointer;
+}
+
+.qc-fold::after {
+    width: 6px;
+    height: 6px;
+    margin-top: 4px;
+    border: solid;
+    border-width: 2px 0 0 2px;
+    transform: rotate(45deg);
+    content: "";
+}
+
+.qc-folded .qc-fold::after {
+    margin-top: -4px;
+    transform: rotate(225deg);
+}
+
 /* Lists to pick from: orbitals, normal modes and excited states */
 .qc-row {
     display: grid;
@@ -971,7 +1003,13 @@ button.qc-row {
 }
 
 button.qc-row[aria-pressed="true"] {
+    color: var(--navy);
     background: var(--picked);
+    box-shadow: inset 2px 0 var(--navy);
+}
+
+button.qc-row[aria-pressed="true"] span {
+    color: inherit;
 }
 
 .qc-list {
@@ -1096,23 +1134,18 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     overflow-y: auto;
 }
 
-/* The list of orbitals is as tall as the 3D view */
-.qc-orbitals {
-    display: flex;
-    flex-direction: column;
-}
-
 .qc-levels {
     display: flex;
-    flex: 1 1 0px;
+    align-items: flex-start;    /* as tall as their orbitals, for the names of the spins to stick */
     gap: 8px;
-    min-height: 0;
+    max-height: 300px;
     overflow-y: auto;
 }
 
 .qc-column {
     flex: 1;
     min-width: 0;
+    max-width: 420px;
 }
 
 .qc-spin {
@@ -1313,6 +1346,50 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     font-size: 15px;
 }
 
+.qc-table .qc-subhead th {
+    padding-top: 9px;
+    font-size: 15px;
+    color: var(--light-gray);
+}
+
+/* On a phone, the columns for the charges are as wide as their names need */
+@container (max-width: 480px) {
+    .qc-schemes :is(th, td) {
+        padding: 3px 2px;
+    }
+
+    .qc-schemes :is(th, td):nth-child(1) { width: 11%; }
+    .qc-schemes :is(th, td):nth-child(2) { width: 19.5%; }
+    .qc-schemes :is(th, td):nth-child(3) { width: 17%; }
+    .qc-schemes :is(th, td):nth-child(4) { width: 21%; }
+    .qc-schemes :is(th, td):nth-child(5) { width: 14.5%; }
+    .qc-schemes :is(th, td):nth-child(6) { width: 17%; }
+}
+
+@container (max-width: 330px) {
+    .qc-schemes :is(tbody, thead) :is(th, td) {
+        font-size: 13px;
+    }
+
+    .qc-schemes thead tr th {
+        font-size: 12px;
+    }
+
+    /* What a bond orbital is made of goes on a line of its own */
+    .qc-local {
+        grid-template-columns: minmax(0, 1fr) 5.2em;
+        gap: 0 6px;
+    }
+
+    .qc-local span:last-child {
+        grid-column: 1 / -1;
+    }
+
+    .qc-state span:last-child {
+        white-space: normal;
+    }
+}
+
 .qc-list thead th {
     position: sticky;
     top: 0;
@@ -1499,14 +1576,67 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     color: var(--navy);
 }
 
-@media (max-width: 1100px) {
+/* As tall as what the tiles leave of the window. They stay in sight next to the longer input */
+@media (min-width: 1101px) {
     .qc-app {
-        grid-template: "input tasks" auto "input view" auto "input results" auto "input orbitals" 1fr / 280px minmax(0, 1fr);
+        --tall: clamp(430px, 100vh - 274px, 820px);
+        --more: calc(var(--tall) - 430px);              /* for the list and the plot to share */
+    }
+
+    :is(.qc-view, .qc-results) {
+        align-self: start;
+        height: var(--tall);
+    }
+
+    .qc-view {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .qc-viewer {
+        flex: 1;
+        height: auto;
+        min-height: 0;
+    }
+
+    .qc-results {
+        padding-top: 0;
+        overflow-y: auto;
+        scrollbar-width: thin;
+    }
+
+    .qc-results-head {
+        position: sticky;
+        top: 0;
+        z-index: 2;                 /* above the heads of the lists, which stick too */
+        margin: 0 0 5px;
+        padding-top: 6px;
+        background: #ffffff;
+    }
+
+    .qc-results .qc-list {
+        max-height: calc(176px + 0.5 * var(--more));
+    }
+
+    .qc-split .qc-plot {
+        height: min(142px + 0.5 * var(--more), 280px);
     }
 
     .qc-levels {
-        flex: none;
-        height: 260px;
+        max-height: calc(var(--tall) - 92px);
+    }
+}
+
+@media (min-width: 1101px) and (min-height: 520px) {
+    :is(.qc-view, .qc-results) {
+        position: sticky;
+        top: 62px;                  /* below the header of the site */
+    }
+}
+
+@media (max-width: 1100px) {
+    .qc-app {
+        grid-template: "input tasks" auto "input view" auto "input results" 1fr / 280px minmax(0, 1fr);
     }
 
     /* The buttons on one line, and how it goes below */
@@ -1533,15 +1663,81 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     }
 
     .qc-viewer {
-        height: 230px;
+        height: 170px;
+    }
+
+    /* All tiles at once */
+    .qc-groups {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        margin-bottom: 4px;
+        overflow: hidden;
+    }
+
+    .qc-tile {
+        padding: 5px 3px 3px 8px;
+        overflow: hidden;
+        font-size: 13px;
+        text-overflow: ellipsis;
+        border-top: 1px solid var(--line);
+        border-bottom-width: 3px;
+        box-shadow: -1px 0 var(--line);
+    }
+
+    .qc-tile strong {
+        font-size: 15px;
+    }
+
+    /* The last of ten */
+    .qc-groups:has([data-group="interaction"]:not([hidden])) .qc-tile:last-child {
+        grid-column: 1 / -1;
+    }
+
+    .qc-load,
+    .qc-tasks:not(.qc-running) .qc-actions:not(:has(> :not([hidden]))) {
+        display: none;
     }
 
     .qc-tasks {
-        order: 1;               /* below the 3D view */
+        min-height: 0;
     }
 
-    :is(.qc-results, .qc-orbitals) {
-        order: 2;
+    #qc-save {
+        order: 0;               /* after the status again */
+    }
+
+    /* Room for the button next to the caption */
+    .qc-caption {
+        align-items: center;
+    }
+
+    .qc-shown {
+        flex: 1;
+        font-size: 15px;
+        line-height: 1.3;
+    }
+
+    .qc-fold {
+        display: flex;
+    }
+
+    /* Out of sight, but still there for a picture of it */
+    .qc-folded .qc-viewer {
+        position: absolute;
+        left: -9999px;
+        width: calc(100% - 20px);
+    }
+
+    .qc-folded > :not(.qc-viewer, .qc-caption) {
+        display: none;
+    }
+
+    .qc-folded .qc-caption {
+        margin: 0;
+    }
+
+    .qc-folded .qc-shown {
+        text-align: left;
     }
 
     .qc-brief {
@@ -1589,10 +1785,64 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     }
 }
 
-/* A finger needs more room */
+/* A finger needs more room: about 40 px, some of it around the buttons that are smaller than that */
 @media (pointer: coarse) {
+    .qc :is(.qc-chip, .qc-task) {
+        position: relative;
+        min-height: 34px;
+    }
+
+    .qc .qc-view .qc-chip {
+        min-height: 28px;           /* this panel stays on the screen */
+    }
+
+    .qc :is(.qc-chip, .qc-task)::after {
+        content: "";
+        position: absolute;
+        inset: -4px -3px;
+    }
+
+    .qc .qc-view .qc-chip::after {
+        inset: -7px -3px;
+    }
+
+    .qc :is(.qc-choice, .qc-tab, .qc-fields input, .qc-dialog .qc-chip, .qc-dialog .qc-task) {
+        min-height: 40px;
+    }
+
+    .qc .qc-chips {
+        gap: 8px 6px;
+    }
+
+    .qc button.qc-row {
+        min-height: 36px;
+        align-items: center;
+    }
+
+    .qc input[type="range"] {
+        height: 34px;
+    }
+
+    #qc-status {
+        min-height: 34px;           /* of Stop */
+    }
+
+    .qc summary {
+        padding-block: 8px;
+    }
+
+    .qc .qc-pdf {
+        padding: 10px;
+        margin: -10px;
+    }
+
     #qc-hide {
         margin: -8px 0;
         padding: 10px;
+    }
+
+    .qc-fold {
+        min-height: 40px;
+        margin: -8px 0;
     }
 }

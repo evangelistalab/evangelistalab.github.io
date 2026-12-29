@@ -18,24 +18,37 @@ export function svg(name, attributes = {}, ...children) {
     return node;
 }
 
-// A button of a list, made of cells. The up and down keys move along the list.
-export function listButton(cells, properties, act) {
-    const button = el('button', { type: 'button', ...properties }, ...cells.map(text => el('span', {}, String(text))));
+// The Tab key stops only once at a list: at this button of it
+function stopAt(button) {
+    for (const other of button.parentElement.children) if (other instanceof HTMLButtonElement) other.tabIndex = other === button ? 0 : -1;
+}
+
+// A button of a list, made of cells. The arrow keys move along the list and pick what they come to, and Home and End go to
+// its ends. stop: does the Tab key stop here, until another one was used?
+export function listButton(cells, { label = null, stop = false, ...properties }, act) {
+    const button = el('button', { type: 'button', tabIndex: stop ? 0 : -1, ariaLabel: label, ...properties }, ...cells.map(text => el('span', {}, String(text))));
     button.addEventListener('click', act);
+    button.addEventListener('focus', () => stopAt(button));
     button.addEventListener('keydown', e => {
-        const next = { ArrowDown: button.nextElementSibling, ArrowUp: button.previousElementSibling }[e.key];
-        if (!(next instanceof HTMLButtonElement)) return;
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        const all = [...button.parentElement.children].filter(node => node instanceof HTMLButtonElement);
+        const k = all.indexOf(button);
+        const next = all[{ ArrowDown: k + 1, ArrowUp: k - 1, Home: 0, End: all.length - 1 }[e.key]];
+        if (!next) return;
         e.preventDefault();
         next.focus();
-        next.click();
+        if (next.getAttribute('aria-pressed') !== 'true') next.click();
     });
     return button;
 }
 
-// Buttons of a list, { key, cells, className, title }, that pick what to show
-export function pickList(items, pick) {
-    return items.map(({ key, cells, className, title = '' }) => {
-        const button = listButton(cells, { className, title, dataset: { key } }, () => pick(key));
+// Buttons of a list, { key, cells, className, title, label }, that pick what to show. label is for screen readers, if the cells
+// do not say enough. The Tab key stops at what is picked, or else at number first
+export function pickList(items, pick, first = 0) {
+    const picked = items.findIndex(({ key }) => isPicked(key));
+    const stop = picked < 0 ? first : picked;
+    return items.map(({ key, cells, className, title = '', label }, k) => {
+        const button = listButton(cells, { className, title, label, stop: k === stop, dataset: { key } }, () => pick(key));
         button.setAttribute('aria-pressed', isPicked(key));
         return button;
     });
@@ -59,7 +72,10 @@ export function markPicked(...keys) {
     picked = keys;
     for (const node of all('[data-key]')) {
         const on = isPicked(node.dataset.key);
-        if (node instanceof HTMLButtonElement) node.setAttribute('aria-pressed', on);
+        if (node instanceof HTMLButtonElement) {
+            node.setAttribute('aria-pressed', on);
+            if (on && node.matches('.qc-row')) stopAt(node);
+        }
         else node.classList.toggle('qc-picked', on);
     }
 }
@@ -69,6 +85,12 @@ export function center(list, item) {
     const [a, b] = [list, item].map(node => node.getBoundingClientRect());
     list.scrollTop += (b.top + b.bottom - a.top - a.bottom) / 2;
     list.scrollLeft += (b.left + b.right - a.left - a.right) / 2;
+}
+
+// Write what a slider stands for next to it, and tell it to screen readers, whose number is that of its position
+export function tellValue(id, text, spoken = text) {
+    $(`${id}-value`).textContent = text;
+    $(id).setAttribute('aria-valuetext', spoken);
 }
 
 // ---------------------------------------------------------------- numbers

@@ -289,7 +289,11 @@ export function createViewer(container) {
         renderer.setSize(width, height, false);
         dirty = true;
     };
-    new ResizeObserver(resize).observe(canvas.parentElement);
+    // Another size clears the canvas: draw at once, for it not to flicker
+    new ResizeObserver(() => {
+        resize();
+        render();
+    }).observe(canvas.parentElement);
     resize();
 
     function render() {

@@ -6,7 +6,7 @@ import { createExcited } from './excited.js';
 import { readParts, showInteraction } from './interaction.js';
 import { createMagnetic } from './magnetic.js';
 import { describePoint } from './point.js';
-import { clearProperties, showProperties } from './properties.js';
+import { centerOrbitals, clearProperties, showProperties } from './properties.js';
 import { createReaction, drawProfile } from './reaction.js';
 import { describeGroups, showSummary } from './summary.js';
 import { tableWriter } from './tables.js';
@@ -22,7 +22,7 @@ export function createResults({ show, getPoint, highlight }) {
     const now = { result: null, input: null, atoms: null, bonds: null };
     const tools = { fillTable: tableWriter(highlight), show: what => now.result && show(what), getPoint, highlight };
 
-    const tiles = createTiles();
+    const tiles = createTiles(name => name === 'levels' && centerOrbitals());
     const magnetic = createMagnetic(now, tools);
     const showExcited = createExcited(now, tools);
     const reaction = createReaction(now, { ...tools, onTurn });
@@ -93,6 +93,7 @@ export function createResults({ show, getPoint, highlight }) {
         openTab: tiles.openTab,
         offer: tiles.offer,
         nameMagnetic: tiles.nameMagnetic,
+        focus: tiles.focus,
         getConditions: vibrations.getConditions,
         drawProfile,
         setState,

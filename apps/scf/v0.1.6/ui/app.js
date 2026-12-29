@@ -210,9 +210,10 @@ function setStatus(text, isError = false) {
 const isRunning = () => $('tasks').classList.contains('qc-running');
 
 function setRunning(running) {
+    if (!running && document.activeElement === $('stop')) results.focus();
     $('tasks').classList.toggle('qc-running', running);
     $('results').classList.toggle('qc-stale', running);
-    $('results').classList.toggle('qc-busy', running);
+    $('results').classList.toggle('qc-working', running);
     $('progress').removeAttribute('value');
     showConformers();
     if (!running) return;
@@ -295,6 +296,11 @@ async function offerSaved({ results: ended = false } = {}) {
     const time = date.toLocaleString([], { timeStyle: 'short', ...(date.toDateString() === new Date().toDateString() ? {} : { dateStyle: 'medium' }) });
     $('saved').querySelector('p').textContent = kind === 'run' ? `Not finished: ${what}. The first ${seconds(spent)} are saved (${time}).` : `Your last results are saved: ${what} (${time}).`;
     $('continue').textContent = kind === 'run' ? 'Continue' : 'Show';
+}
+
+function hideSaved() {
+    if ($('saved').contains(document.activeElement)) results.focus();
+    $('saved').hidden = true;
 }
 
 // Go on with it, with its input in the panel
@@ -421,7 +427,7 @@ async function start(name, { resetView = false, open = null, optimize = false, a
     setStatus('Starting…');
     recovered = false;
     one = null;
-    $('saved').hidden = true;
+    hideSaved();
     showPoint({ kind: 'unknown', name: 'Calculating…', detail: '' });
     const about = { task, opens, averaging: task === 'average' ? averaging : null };
     follow(engine.calculate(input, { about, onProgress: follower() }), value => {
@@ -757,6 +763,7 @@ $('back').addEventListener('click', () => {
     if (!result) goBack();
     updateControls();
     setOriginal(now && sameGeometry(now, atoms) ? null : text, 'Back to the geometry before');
+    results.focus();
     compare();
     setStatus(...status);
 });
@@ -810,7 +817,7 @@ $('copy').addEventListener('click', async () => {
 
 $('continue').addEventListener('click', goOn);
 $('forget').addEventListener('click', async () => {
-    $('saved').hidden = true;
+    hideSaved();
     await forget(saved.id);
 });
 

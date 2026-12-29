@@ -22,6 +22,7 @@ function showEnergy({ result, input }, fillTable) {
     fillTable('energies', [
         ['Total energy', `${fixed(energy.total, 6)} Eh`, { strong: true }],
         ['', `${fixed(energy.total * EV, 3)} eV`],
+        ['Its parts, in Eh', '', { heading: true }],
         ['Nuclear repulsion', fixed(energy.nuclear, 6)],
         ['Kinetic', fixed(energy.kinetic, 6)],
         ['Electron–nucleus attraction', fixed(energy.attraction, 6)],
@@ -139,15 +140,25 @@ function showOrbitals({ result: { orbitals, restricted } }, show) {
         show({ orbital, spin });
     };
     $('levels').replaceChildren(...orbitals.map(({ eps, no }, spin) => {
+        const electrons = restricted ? '2 electrons' : `one ${'αβ'[spin]} electron`;
         const rows = Array.from(eps, (e, k) => ({
             key: keyOf({ orbital: k, spin }), title: `${electronvolts(e)} eV`,
             className: `qc-row qc-level${k < no ? ' qc-filled' : ''}${k === no && no > 0 ? ' qc-gap' : ''}`,
+            label: `Orbital ${k + 1}, ${orbitalName(k, no)}, ${k < no ? electrons : 'empty'}, ${fixed(e, 4)} Eh`,
             cells: [k + 1, k >= no ? '' : restricted ? '↑↓' : '↑↓'[spin], k === no - 1 || k === no ? orbitalName(k, no) : '', fixed(e, 4)],
         })).reverse();
-        return el('div', { className: 'qc-column' }, ...(restricted ? [] : [el('div', { className: 'qc-spin' }, spin === 0 ? 'α (↑)' : 'β (↓)')]), ...pickList(rows, pick));
+        // Begin at the HOMO
+        const list = el('div', { className: 'qc-column', role: 'group', ariaLabel: restricted ? 'Orbitals' : `Orbitals of the ${'αβ'[spin]} electrons` },
+            ...(restricted ? [] : [el('div', { className: 'qc-spin' }, spin === 0 ? 'α (↑)' : 'β (↓)')]), ...pickList(rows, pick, Math.min(eps.length - no, eps.length - 1)));
+        return list;
     }));
-    // The list is long: start at the gap
-    center($('levels'), $('levels').querySelector('.qc-filled'));
+    centerOrbitals();
+}
+
+// The list is long: start at what is picked, or else at the gap. This needs a list that is on the page
+export function centerOrbitals() {
+    const row = $('levels').querySelector('[aria-pressed="true"]') ?? $('levels').querySelector('.qc-filled');
+    if (row) center($('levels'), row);
 }
 
 // now: as in results.js. show(what) puts something in the 3D view
