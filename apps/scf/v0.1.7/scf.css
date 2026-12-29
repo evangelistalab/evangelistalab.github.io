@@ -54,17 +54,16 @@
     color: var(--light-gray);
 }
 
-/* The results are below the 3D view, close enough to see both */
+/* The results are next to the 3D view, and both fit on the screen */
 .qc-app {
     display: grid;
-    grid-template: "input tasks tasks" auto "input view orbitals" auto "input results results" 1fr / 300px minmax(0, 1fr) 270px;
+    grid-template: "input tasks tasks" auto "input view results" 1fr / 300px minmax(0, 1fr) minmax(0, 1fr);
     gap: 14px;
 }
 
 .qc-input { grid-area: input; }
 .qc-tasks { grid-area: tasks; }
 .qc-view { grid-area: view; }
-.qc-orbitals { grid-area: orbitals; }
 
 .qc-results {
     grid-area: results;
@@ -199,6 +198,17 @@
 }
 
 /* Input */
+.qc [aria-invalid="true"] {
+    border-color: var(--red);
+    outline-color: var(--red);
+    box-shadow: 0 0 0 1px var(--red);
+}
+
+.qc-input .qc-error {
+    margin: 2px 0 4px;
+    line-height: 1.35;
+}
+
 .qc-panel label {
     font-size: 15px;
     color: var(--gray);
@@ -709,7 +719,7 @@
 }
 
 .qc-results:has(:is(#qc-pane-conformers, #qc-pane-averages):not([hidden])) .qc-source,
-.qc-results.qc-busy:has(:is(#qc-pane-convergence, .qc-live):not([hidden])) .qc-source {
+.qc-results.qc-working:has(:is(#qc-pane-convergence, .qc-live):not([hidden])) .qc-source {
     display: none;
 }
 
@@ -840,6 +850,10 @@
 }
 
 /* 3D view */
+.qc-view {
+    position: relative;
+}
+
 #qc-view-source {
     margin-left: 6px;
     font-weight: 400;
@@ -858,6 +872,19 @@
     height: 100%;
     touch-action: none;
     cursor: grab;
+}
+
+.qc-viewer canvas:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: -2px;
+    border-radius: 6px;
+}
+
+#qc-reset {
+    position: absolute;
+    top: 2px;
+    right: 0;
+    background: rgb(255 255 255 / 0.7);
 }
 
 /* Names of the two halves of the view */
@@ -942,6 +969,35 @@
 
 :is(#qc-play, #qc-go) {
     width: 5em;                 /* the same for Play and Stop */
+}
+
+/* Leaves only the caption of the 3D view, on narrow screens */
+.qc-fold {
+    display: none;
+    flex: none;
+    align-items: center;
+    gap: 7px;
+    padding: 0 4px;
+    font: 600 15px/1.5 var(--font);
+    color: var(--blue);
+    background: none;
+    border: 0;
+    cursor: pointer;
+}
+
+.qc-fold::after {
+    width: 6px;
+    height: 6px;
+    margin-top: 4px;
+    border: solid;
+    border-width: 2px 0 0 2px;
+    transform: rotate(45deg);
+    content: "";
+}
+
+.qc-folded .qc-fold::after {
+    margin-top: -4px;
+    transform: rotate(225deg);
 }
 
 /* Lists to pick from: orbitals, normal modes and excited states */
@@ -1102,23 +1158,18 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     overflow-y: auto;
 }
 
-/* The list of orbitals is as tall as the 3D view */
-.qc-orbitals {
-    display: flex;
-    flex-direction: column;
-}
-
 .qc-levels {
     display: flex;
-    flex: 1 1 0px;
+    align-items: flex-start;    /* as tall as their orbitals, for the names of the spins to stick */
     gap: 8px;
-    min-height: 0;
+    max-height: 300px;
     overflow-y: auto;
 }
 
 .qc-column {
     flex: 1;
     min-width: 0;
+    max-width: 420px;
 }
 
 .qc-spin {
@@ -1549,14 +1600,92 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     color: var(--navy);
 }
 
-@media (max-width: 1100px) {
+/* In two rows, if one is not enough */
+@media (min-width: 921px) {
+    .qc-wrapped {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+
+    .qc-wrapped .qc-tile {
+        padding-block: 3px 1px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        border-top: 1px solid var(--line);
+        border-bottom-width: 3px;
+        box-shadow: -1px 0 var(--line);
+    }
+
+    .qc-wrapped:not(:has([data-group="interaction"]:not([hidden]))) .qc-tile:last-child {
+        grid-column: span 2;
+    }
+}
+
+/* As tall as what the tiles leave of the window. They stay in sight next to the longer input */
+@media (min-width: 1101px) {
     .qc-app {
-        grid-template: "input tasks" auto "input view" auto "input results" auto "input orbitals" 1fr / 280px minmax(0, 1fr);
+        --tall: clamp(430px, 100vh - 274px, 820px);
+        --more: calc(var(--tall) - 430px);              /* for the list and the plot to share */
+    }
+
+    .qc-app:has(.qc-wrapped) {
+        --tall: clamp(390px, 100vh - 318px, 820px);
+    }
+
+    :is(.qc-view, .qc-results) {
+        align-self: start;
+        height: var(--tall);
+    }
+
+    .qc-view {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .qc-viewer {
+        flex: 1;
+        height: auto;
+        min-height: 0;
+    }
+
+    .qc-results {
+        padding-top: 0;
+        overflow-y: auto;
+        scrollbar-width: thin;
+    }
+
+    .qc-results-head {
+        position: sticky;
+        top: 0;
+        z-index: 2;                 /* above the heads of the lists, which stick too */
+        margin: 0 0 5px;
+        padding-top: 6px;
+        background: #ffffff;
+    }
+
+    .qc-results .qc-list {
+        max-height: calc(176px + 0.5 * var(--more));
+    }
+
+    .qc-split .qc-plot {
+        height: min(142px + 0.5 * var(--more), 280px);
     }
 
     .qc-levels {
-        flex: none;
-        height: 260px;
+        max-height: calc(var(--tall) - 92px);
+    }
+}
+
+@media (min-width: 1101px) and (min-height: 520px) {
+    :is(.qc-view, .qc-results) {
+        position: sticky;
+        top: 62px;                  /* below the header of the site */
+    }
+}
+
+@media (max-width: 1100px) {
+    .qc-app {
+        grid-template: "input tasks" auto "input view" auto "input results" 1fr / 280px minmax(0, 1fr);
     }
 
     /* The buttons on one line, and how it goes below */
@@ -1575,6 +1704,35 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     }
 }
 
+/* All tiles at once */
+@media (max-width: 920px) {
+    .qc-groups {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        margin-bottom: 4px;
+        overflow: hidden;
+    }
+
+    .qc-tile {
+        padding: 5px 3px 3px 8px;
+        overflow: hidden;
+        font-size: 13px;
+        text-overflow: ellipsis;
+        border-top: 1px solid var(--line);
+        border-bottom-width: 3px;
+        box-shadow: -1px 0 var(--line);
+    }
+
+    .qc-tile strong {
+        font-size: 15px;
+    }
+
+    /* The last of ten */
+    .qc-groups:has([data-group="interaction"]:not([hidden])) .qc-tile:last-child {
+        grid-column: 1 / -1;
+    }
+}
+
 @media (max-width: 800px) {
     /* Not a grid, where the 3D view could not stick beyond its own cell */
     .qc-app {
@@ -1583,15 +1741,54 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     }
 
     .qc-viewer {
-        height: 230px;
+        height: 170px;
+    }
+
+    .qc-load,
+    .qc-tasks:not(.qc-running) .qc-actions:not(:has(> :not([hidden]))) {
+        display: none;
     }
 
     .qc-tasks {
-        order: 1;               /* below the 3D view */
+        min-height: 0;
     }
 
-    :is(.qc-results, .qc-orbitals) {
-        order: 2;
+    #qc-save {
+        order: 0;               /* after the status again */
+    }
+
+    /* Room for the button next to the caption */
+    .qc-caption {
+        align-items: center;
+    }
+
+    .qc-shown {
+        flex: 1;
+        font-size: 15px;
+        line-height: 1.3;
+    }
+
+    .qc-fold {
+        display: flex;
+    }
+
+    /* Out of sight, but still there for a picture of it */
+    .qc-folded .qc-viewer {
+        position: absolute;
+        left: -9999px;
+        width: calc(100% - 20px);
+    }
+
+    .qc-folded > :not(.qc-viewer, .qc-caption) {
+        display: none;
+    }
+
+    .qc-folded .qc-caption {
+        margin: 0;
+    }
+
+    .qc-folded .qc-shown {
+        text-align: left;
     }
 
     .qc-brief {
@@ -1693,5 +1890,10 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     #qc-hide {
         margin: -8px 0;
         padding: 10px;
+    }
+
+    .qc-fold {
+        min-height: 40px;
+        margin: -8px 0;
     }
 }

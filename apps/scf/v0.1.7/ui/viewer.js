@@ -22,6 +22,7 @@ const SPEED = 0.8;          // swings per second
 const CLOSER = 1.35;        // zoom for vibrations, which have no surfaces around the atoms
 const TRIP = 4;             // seconds from one end of a path to the other
 const REST = 0.7;           // seconds at each end
+const STEP = Math.PI / 18;  // of a turn with the keyboard
 const AXES = ['x', 'y', 'z'];
 const VIEW_DIR = new THREE.Vector3(0.35, 0.45, 1).normalize();
 const UP = new THREE.Vector3(0, 1, 0);
@@ -48,7 +49,8 @@ function createLabel(text) {
     return sprite;
 }
 
-export function createViewer(container) {
+// onTurn(on) tells if the user has turned the view, or it is as in the beginning again
+export function createViewer(container, onTurn) {
     const canvas = container.querySelector('canvas');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -66,6 +68,7 @@ export function createViewer(container) {
     const controls = new OrbitControls(camera, canvas);
     controls.enablePan = false;
     controls.enableDamping = true;
+    controls.addEventListener('start', () => onTurn(true));
     controls.addEventListener('change', () => { dirty = true; });       // a zoom is over before the next frame
 
     const surfaces = [createSurfaces(scene)];
@@ -95,6 +98,7 @@ export function createViewer(container) {
     let route = null;           // { stops, at, forward, wait, playing, tell, closer, all, box, frames, isovalue }: see travel and setFrames
     const blend = new Float32Array(SIZE ** 3);
     let showLabels = false;
+    let distance = 20;          // of the camera at first
     let dirty = true;           // is there anything new to draw?
 
     // Put the atoms, and the bonds between them, where they are now
@@ -158,14 +162,43 @@ export function createViewer(container) {
         drawBonds(findBonds(atoms));
         route = null;
         vibrate(null);
-        const distance = 2.1 * Math.max(...half);
+        distance = 2.1 * Math.max(...half);
         if (resetView) {
-            controls.target.set(0, 0, 0);
-            camera.position.copy(VIEW_DIR).multiplyScalar(distance);
+            reset();
         } else if (camera.position.length() < distance) {
             camera.position.setLength(distance);
         }
     }
+
+    // Look from where it was at first
+    function reset() {
+        // The last turn does not go on after this
+        controls.enableDamping = false;
+        controls.update();
+        controls.enableDamping = true;
+        controls.target.set(0, 0, 0);
+        camera.position.copy(VIEW_DIR).multiplyScalar(distance);
+        dirty = true;
+        onTurn(false);
+    }
+
+    // The same as with the mouse, for the keyboard
+    canvas.addEventListener('keydown', e => {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        const [turn, tilt] = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key] ?? [0, 0];
+        const zoom = { '+': 1 / 1.15, '=': 1 / 1.15, '-': 1.15 }[e.key] ?? 1;
+        if (e.key === '0' || e.key === 'Home') reset();
+        else if (turn || tilt || zoom !== 1) {
+            const place = new THREE.Spherical().setFromVector3(camera.position);
+            place.theta += turn * STEP;
+            place.phi += tilt * STEP;
+            place.radius *= zoom;
+            camera.position.setFromSpherical(place.makeSafe());
+            dirty = true;
+            onTurn(true);
+        } else return;
+        e.preventDefault();
+    });
 
     // Draw bonds between pairs of atoms, and no others; those with a limit (bohr) only while they are shorter
     function drawBonds(pairs, limitOf = () => null) {
@@ -289,7 +322,11 @@ export function createViewer(container) {
         renderer.setSize(width, height, false);
         dirty = true;
     };
-    new ResizeObserver(resize).observe(canvas.parentElement);
+    // Another size clears the canvas: draw at once, for it not to flicker
+    new ResizeObserver(() => {
+        resize();
+        render();
+    }).observe(canvas.parentElement);
     resize();
 
     function render() {
@@ -346,5 +383,5 @@ export function createViewer(container) {
         return new Promise(resolve => { canvas.toBlob(resolve); });
     }
 
-    return { takePicture, setMolecule, vibrate, setSwing, travel, setTravel, highlight, setLabels, setFields, setFrames, clearFields, setIsovalue, getBox: () => route?.box ?? box };
+    return { takePicture, reset, setMolecule, vibrate, setSwing, travel, setTravel, highlight, setLabels, setFields, setFrames, clearFields, setIsovalue, getBox: () => route?.box ?? box };
 }

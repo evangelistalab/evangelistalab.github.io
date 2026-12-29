@@ -152,8 +152,13 @@ function showOrbitals({ result: { orbitals, restricted } }, show) {
             ...(restricted ? [] : [el('div', { className: 'qc-spin' }, spin === 0 ? 'α (↑)' : 'β (↓)')]), ...pickList(rows, pick, Math.min(eps.length - no, eps.length - 1)));
         return list;
     }));
-    // The list is long: start at the gap
-    center($('levels'), $('levels').querySelector('.qc-filled'));
+    centerOrbitals();
+}
+
+// The list is long: start at what is picked, or else at the gap. This needs a list that is on the page
+export function centerOrbitals() {
+    const row = $('levels').querySelector('[aria-pressed="true"]') ?? $('levels').querySelector('.qc-filled');
+    if (row) center($('levels'), row);
 }
 
 // now: as in results.js. show(what) puts something in the 3D view

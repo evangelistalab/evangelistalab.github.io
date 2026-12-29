@@ -26,7 +26,7 @@ export function createReaction(now, { fillTable, show, getPoint, onTurn }) {
         const top = points.findIndex(p => p.s === 0);
         drawPath($('profile'), points.map(p => ({ s: p.s, energy: (p.energy - points[0].energy) * KJ })),
             { 0: start, [top]: 'Transition state', [points.length - 1]: end }, key => show({ point: Number(key.split('-')[1]) }));
-        showBonds([points[0], points[top], points.at(-1)].map(p => p.atoms));
+        showBonds([points[0], points[top], points.at(-1)].map(p => p.atoms), `From ${labels[0] === labels[1] ? 'the start to the end' : `${start} to ${end}`}`);
         showFlow();
         const lost = ends.flatMap((e, k) => (e.converged ? [] : [['start', 'end'][k]]));
         $('path-note').textContent = [
@@ -35,12 +35,14 @@ export function createReaction(now, { fillTable, show, getPoint, onTurn }) {
         ].join(' ');
     }
 
-    // Bonds that are not the same at both ends, with their lengths in three geometries
-    function showBonds(three) {
+    // Bonds that are not the same at both ends, with their lengths in three geometries, and way, the direction in words
+    function showBonds(three, way) {
         const [before, after] = [three[0], three[2]].map(list => new Map(findBonds(list).map(([i, j]) => [`${i} ${j}`, [i, j]])));
         const changes = [...[...before].filter(([key]) => !after.has(key)), ...[...after].filter(([key]) => !before.has(key))];
         const lengthsOf = pair => three.map(list => fixed(distanceOf(...pair.map(i => list[i])), 2));
-        fillTable('changes', changes.map(([key, pair]) => [`${atomNames(now.atoms, pair)} ${before.has(key) ? 'breaks' : 'forms'}`, lengthsOf(pair), { atoms: pair }]), 'None');
+        const names = changes.map(([key, pair]) => `${atomNames(now.atoms, pair)} ${before.has(key) ? 'breaks' : 'forms'}`);
+        fillTable('changes', changes.map(([, pair], k) => [names[k], lengthsOf(pair), { atoms: pair }]), 'None');
+        $('way').textContent = names.length ? `${way}: ${names.join(', ')}.` : '';
     }
 
     // The bond orbitals that are not the same at both ends

@@ -1,7 +1,7 @@
 // The input panel: the geometry and the settings, and what their menus tell about them.
 
 import { $, el, plural, signed } from './dom.js';
-import { formatGeometry, parseGeometry } from './geometry.js';
+import { Mistake, formatGeometry, parseGeometry } from './geometry.js';
 import { createGridMenu } from './grids.js';
 import { createMenu } from './menu.js';
 import { formulaOf, levelOf } from './names.js';
@@ -61,13 +61,46 @@ export function createPanel() {
     // excited states are not null
     function read({ excited = false } = {}) {
         const [charge, multiplicity, count] = ['charge', 'multiplicity', 'count'].map(id => Number($(id).value));
-        if (!Number.isInteger(charge)) throw new Error('The charge must be a whole number.');
-        if (!Number.isInteger(multiplicity) || multiplicity < 1) throw new Error('The multiplicity must be 1 or more.');
-        if (excited && !(Number.isInteger(count) && count >= 1 && count <= 100)) throw new Error('Ask for 1 to 100 excited states.');
+        if (!Number.isInteger(charge)) throw new Mistake('The charge must be a whole number.', 'charge');
+        if (!Number.isInteger(multiplicity) || multiplicity < 1) throw new Mistake('The multiplicity must be a whole number, 1 or more.', 'multiplicity');
+        if (excited && !(Number.isInteger(count) && count >= 1 && count <= 100)) throw new Mistake('Ask for 1 to 100 excited states.', 'count');
         return {
             atoms: parseGeometry($('geometry').value), charge, multiplicity, ...getLevel(), grid: $('grid').value, guess: $('guess').value, gpu: $('gpu').value === 'use',
             excited: excited ? { count, spins: $('spins').value, tamm: $('theory').value === 'tamm', edge: $('edge').value || null } : null,
         };
+    }
+
+    // What is wrong with the electrons of an input, as a Mistake, or null
+    function findMistake({ atoms, charge, multiplicity }) {
+        const electrons = atoms.reduce((sum, a) => sum + ELEMENTS.indexOf(a.symbol) + 1, -charge);
+        if (electrons < 1) return new Mistake('There are no electrons left: lower the charge.', 'charge');
+        const odd = electrons % 2 === 1;
+        if ((multiplicity % 2 === 0) === odd && multiplicity <= electrons + 1) return null;
+        const choice = electrons === 1 ? '2' : odd ? '2 for one unpaired electron' : electrons === 2 ? '1 or 3' : '1 if all are in pairs, or 3 for two unpaired ones';
+        return new Mistake(`${plural(electrons, 'electron')} ${electrons === 1 ? 'needs' : 'need'} an ${odd ? 'even' : 'odd'} multiplicity: ${choice}. Or check the charge.`, 'multiplicity');
+    }
+
+    // Show what is wrong with the input, { message, field, line }, next to its field; or that nothing is, with null
+    let marked = null;
+    function mark(problem) {
+        marked = problem?.field ?? null;
+        for (const id of ['geometry', 'charge', 'multiplicity', 'count']) {
+            if (id === marked) $(id).setAttribute('aria-invalid', 'true');
+            else $(id).removeAttribute('aria-invalid');
+        }
+        $('geometry-error').textContent = marked === 'geometry' ? problem.message : '';
+        $('electrons-error').textContent = ['charge', 'multiplicity'].includes(marked) ? problem.message : '';
+    }
+
+    // Go to the field with the mistake
+    function visit({ field, line }) {
+        if (!field) return;
+        if (field !== 'count') setOpen(true);
+        $(field).focus();
+        if (field !== 'geometry' || !Number.isInteger(line)) return;
+        const lines = $(field).value.split('\n');
+        const from = lines.slice(0, line).join('\n').length + (line ? 1 : 0);
+        $(field).setSelectionRange(from, from + lines[line].length);
     }
 
     // Put an input for the engine in the panel
@@ -178,6 +211,7 @@ export function createPanel() {
     const electrons = () => ($('edge').value ? 'edge' : 'valence');
     $('edge').addEventListener('change', () => { $('count').value = counts[electrons()]; });
     $('count').addEventListener('change', () => { counts[electrons()] = $('count').value; });
+    $('count').addEventListener('input', () => marked === 'count' && mark(null));
 
-    return { getAtoms, writeGeometry, tidyGeometry, getLevel, read, write, update, showBrief, setOpen };
+    return { getAtoms, writeGeometry, tidyGeometry, getLevel, read, write, findMistake, mark, visit, update, showBrief, setOpen };
 }
