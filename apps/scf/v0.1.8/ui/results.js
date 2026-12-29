@@ -15,14 +15,17 @@ import { createVibrations } from './vibrations.js';
 import { canCouple, findBonds } from '../engine/index.js';
 
 // show(what) puts something in the 3D view, getPoint() tells which point of a path is there,
-// and highlight(atoms) marks some atoms
-export function createResults({ show, getPoint, highlight }) {
+// highlight(atoms) marks some atoms, and onOpen() is called when other results come up
+export function createResults({ show, getPoint, highlight, onOpen }) {
     // What is on the page, for all parts: the result, the input of its calculation, its atoms, after any optimization, and
     // the bonds between these. Without a result, the numbers stay on the page, but there is nothing behind them to show
     const now = { result: null, input: null, atoms: null, bonds: null };
     const tools = { fillTable: tableWriter(highlight), show: what => now.result && show(what), getPoint, highlight };
 
-    const tiles = createTiles(name => name === 'levels' && centerOrbitals());
+    const tiles = createTiles(name => {
+        if (name === 'levels') centerOrbitals();
+        onOpen();
+    });
     const magnetic = createMagnetic(now, tools);
     const showExcited = createExcited(now, tools);
     const reaction = createReaction(now, { ...tools, onTurn });
@@ -91,6 +94,7 @@ export function createResults({ show, getPoint, highlight }) {
     updateNeeds();
     return {
         openTab: tiles.openTab,
+        isOpen: names => names.some(name => !$(`pane-${name}`).hidden),
         offer: tiles.offer,
         nameMagnetic: tiles.nameMagnetic,
         focus: tiles.focus,

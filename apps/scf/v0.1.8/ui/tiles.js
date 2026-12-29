@@ -40,6 +40,19 @@ export function createTiles(onOpen) {
     $('groups').append(...Object.values(tiles));
     const isOpen = group => tiles[group].getAttribute('aria-pressed') === 'true';
 
+    // All in one row, or in two if they are too wide for that. A row that has become too wide stays in two for this window
+    // and this molecule, as the numbers change all the time
+    function fit(again) {
+        const { classList } = $('groups');
+        if (again) classList.remove('qc-wrapped');
+        if ($('groups').scrollWidth > $('groups').clientWidth) classList.add('qc-wrapped');
+    }
+    let width = 0;
+    new ResizeObserver(([{ contentRect }]) => {
+        if (contentRect.width !== width) fit(true);
+        width = contentRect.width;
+    }).observe($('tasks'));
+
     // On a phone, scroll until the tiles are at the top, for the results to come into sight below the 3D view
     function bringUp() {
         const { top } = $('tasks').getBoundingClientRect();
@@ -88,6 +101,7 @@ export function createTiles(onOpen) {
         done = nothingLeft;
         busy = Boolean(running);
         showActions();
+        fit(false);
     }
 
     // Offer to calculate what is missing or out of date
@@ -114,7 +128,10 @@ export function createTiles(onOpen) {
 
         // Some only make sense for some molecules
         offer(group, on) {
-            tiles[group].hidden = !on;
+            if (tiles[group].hidden === on) {
+                tiles[group].hidden = !on;
+                fit(true);
+            }
             if (!on && isOpen(group)) openTab('energy');
         },
 

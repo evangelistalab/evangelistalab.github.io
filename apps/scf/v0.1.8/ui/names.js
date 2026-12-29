@@ -66,11 +66,14 @@ export const levelOf = ({ method, dispersion, basis, solvent }) => {
 };
 
 // Such as C₂H₆O: carbon, hydrogen, and the rest in alphabetical order
+// Without carbon, elements are in the usual order, as in NH₃ and H₂O: metals first, and then these
+const ORDER = ['B', 'Si', 'As', 'P', 'N', 'H', 'Te', 'Se', 'S', 'I', 'Br', 'Cl', 'O', 'F'];
 export function formulaOf(atoms) {
     const counts = new Map();
     for (const { symbol } of atoms) counts.set(symbol, (counts.get(symbol) ?? 0) + 1);
     const first = counts.has('C') ? ['C', 'H'].filter(s => counts.has(s)) : [];
     const rest = [...counts.keys()].filter(s => !first.includes(s)).sort();
+    if (!first.length) rest.sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
     return [...first, ...rest].map(s => s + (counts.get(s) > 1 ? subscript(counts.get(s)) : '')).join('');
 }
 

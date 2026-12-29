@@ -198,6 +198,17 @@
 }
 
 /* Input */
+.qc [aria-invalid="true"] {
+    border-color: var(--red);
+    outline-color: var(--red);
+    box-shadow: 0 0 0 1px var(--red);
+}
+
+.qc-input .qc-error {
+    margin: 2px 0 4px;
+    line-height: 1.35;
+}
+
 .qc-panel label {
     font-size: 15px;
     color: var(--gray);
@@ -598,6 +609,18 @@
     }
 }
 
+/* What to take away from the page */
+.qc-take {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-left: auto;
+}
+
+#qc-record {
+    min-width: 8.2em;           /* also for 'Copied' */
+}
+
 /* How hard the computer works */
 .qc-load {
     flex: none;
@@ -861,6 +884,19 @@
     height: 100%;
     touch-action: none;
     cursor: grab;
+}
+
+.qc-viewer canvas:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: -2px;
+    border-radius: 6px;
+}
+
+#qc-reset {
+    position: absolute;
+    top: 2px;
+    right: 0;
+    background: rgb(255 255 255 / 0.7);
 }
 
 /* Names of the two halves of the view */
@@ -1576,11 +1612,36 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     color: var(--navy);
 }
 
+/* In two rows, if one is not enough */
+@media (min-width: 921px) {
+    .qc-wrapped {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+
+    .qc-wrapped .qc-tile {
+        padding-block: 3px 1px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        border-top: 1px solid var(--line);
+        border-bottom-width: 3px;
+        box-shadow: -1px 0 var(--line);
+    }
+
+    .qc-wrapped:not(:has([data-group="interaction"]:not([hidden]))) .qc-tile:last-child {
+        grid-column: span 2;
+    }
+}
+
 /* As tall as what the tiles leave of the window. They stay in sight next to the longer input */
 @media (min-width: 1101px) {
     .qc-app {
         --tall: clamp(430px, 100vh - 274px, 820px);
         --more: calc(var(--tall) - 430px);              /* for the list and the plot to share */
+    }
+
+    .qc-app:has(.qc-wrapped) {
+        --tall: clamp(390px, 100vh - 318px, 820px);
     }
 
     :is(.qc-view, .qc-results) {
@@ -1641,12 +1702,11 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 
     /* The buttons on one line, and how it goes below */
     .qc-actions {
-        flex: 1 0 calc(100% - 100px);
+        flex: 1 0 100%;
         min-height: 30px;
     }
 
-    .qc-actions,
-    #qc-save {
+    .qc-actions {
         order: -1;
     }
 
@@ -1655,18 +1715,8 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     }
 }
 
-@media (max-width: 800px) {
-    /* Not a grid, where the 3D view could not stick beyond its own cell */
-    .qc-app {
-        display: flex;
-        flex-direction: column;
-    }
-
-    .qc-viewer {
-        height: 170px;
-    }
-
-    /* All tiles at once */
+/* All tiles at once */
+@media (max-width: 920px) {
     .qc-groups {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1692,6 +1742,30 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     .qc-groups:has([data-group="interaction"]:not([hidden])) .qc-tile:last-child {
         grid-column: 1 / -1;
     }
+}
+
+/* Next to the buttons that calculate, as there is no room after the numbers */
+@media (min-width: 801px) and (max-width: 920px) {
+    .qc-actions {
+        flex: 1 1 calc(100% - 205px);           /* with them on one line, and nothing else */
+    }
+
+    .qc-take {
+        flex-direction: row;
+        order: -1;
+    }
+}
+
+@media (max-width: 800px) {
+    /* Not a grid, where the 3D view could not stick beyond its own cell */
+    .qc-app {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .qc-viewer {
+        height: 170px;
+    }
 
     .qc-load,
     .qc-tasks:not(.qc-running) .qc-actions:not(:has(> :not([hidden]))) {
@@ -1702,8 +1776,12 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
         min-height: 0;
     }
 
-    #qc-save {
-        order: 0;               /* after the status again */
+    .qc-take {
+        flex-direction: row;
+    }
+
+    .qc-tasks .qc-small {
+        flex-basis: 120px;
     }
 
     /* Room for the button next to the caption */

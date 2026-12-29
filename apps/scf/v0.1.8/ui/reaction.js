@@ -16,31 +16,50 @@ export function drawProfile(points) {
     drawPath($('profile'), sorted, { [sorted.findIndex(p => p.s === 0)]: 'Transition state' }, () => {});
 }
 
+// The molecules at both ends, or 'the start' and 'the end' if they have the same formulas
+const formulasAt = ends => ends.map(end => findMolecules(end.atoms).map(formulaOf).join(' + '));
+export function nameEnds(ends) {
+    const [start, end] = formulasAt(ends);
+    return start === end ? ['the start', 'the end'] : [start, end];
+}
+
+// Bonds that are only there at one of the two ends of a path, as { pair, name }, such as 'N2–H3 breaks'
+export function findChanges(points) {
+    const [before, after] = [points[0], points.at(-1)].map(({ atoms }) => new Map(findBonds(atoms).map(([i, j]) => [`${i} ${j}`, [i, j]])));
+    const missing = (some, others, verb) => [...some].filter(([key]) => !others.has(key)).map(([, pair]) => ({ pair, name: `${atomNames(points[0].atoms, pair)} ${verb}` }));
+    return [...missing(before, after, 'breaks'), ...missing(after, before, 'forms')];
+}
+
+// What to be careful with in the energies of the ends, or ''
+export function warnPath(ends) {
+    const lost = ends.flatMap((e, k) => (e.converged ? [] : [['start', 'end'][k]]));
+    return [
+        ...(lost.length ? [`The search for a minimum at the ${lost.join(' and the ')} did not finish, so the numbers for it are not final.`] : []),
+        ...(formulasAt(ends).some(label => label.includes('+')) ? ['Molecules next to each other still attract: far apart, their energy is higher.'] : []),
+    ].join(' ');
+}
+
 // now: as in results.js; show(what) puts something in the 3D view, and getPoint() tells which point is there;
 // onTurn() is called when the direction of the path has changed
 export function createReaction(now, { fillTable, show, getPoint, onTurn }) {
     function showPath() {
         const { points, ends } = now.result.path;
-        const labels = ends.map(end => findMolecules(end.atoms).map(formulaOf).join(' + '));
-        const [start, end] = labels[0] === labels[1] ? ['Start', 'End'] : labels;
+        const names = nameEnds(ends);
+        const [start, end] = names.map(name => ({ 'the start': 'Start', 'the end': 'End' }[name] ?? name));
         const top = points.findIndex(p => p.s === 0);
         drawPath($('profile'), points.map(p => ({ s: p.s, energy: (p.energy - points[0].energy) * KJ })),
             { 0: start, [top]: 'Transition state', [points.length - 1]: end }, key => show({ point: Number(key.split('-')[1]) }));
-        showBonds([points[0], points[top], points.at(-1)].map(p => p.atoms));
+        showBonds([points[0], points[top], points.at(-1)], `From ${names.join(' to ')}`);
         showFlow();
-        const lost = ends.flatMap((e, k) => (e.converged ? [] : [['start', 'end'][k]]));
-        $('path-note').textContent = [
-            ...(lost.length ? [`The search for a minimum at the ${lost.join(' and the ')} did not finish, so the numbers for it are not final.`] : []),
-            ...(labels.some(label => label.includes('+')) ? ['Molecules next to each other still attract: far apart, their energy is higher.'] : []),
-        ].join(' ');
+        $('path-note').textContent = warnPath(ends);
     }
 
-    // Bonds that are not the same at both ends, with their lengths in three geometries
-    function showBonds(three) {
-        const [before, after] = [three[0], three[2]].map(list => new Map(findBonds(list).map(([i, j]) => [`${i} ${j}`, [i, j]])));
-        const changes = [...[...before].filter(([key]) => !after.has(key)), ...[...after].filter(([key]) => !before.has(key))];
-        const lengthsOf = pair => three.map(list => fixed(distanceOf(...pair.map(i => list[i])), 2));
-        fillTable('changes', changes.map(([key, pair]) => [`${atomNames(now.atoms, pair)} ${before.has(key) ? 'breaks' : 'forms'}`, lengthsOf(pair), { atoms: pair }]), 'None');
+    // Bonds that are not the same at both ends, with their lengths at three points, and way, the direction in words
+    function showBonds(three, way) {
+        const changes = findChanges(three);
+        const lengthsOf = pair => three.map(({ atoms }) => fixed(distanceOf(...pair.map(i => atoms[i])), 2));
+        fillTable('changes', changes.map(({ pair, name }) => [name, lengthsOf(pair), { atoms: pair }]), 'None');
+        $('way').textContent = changes.length ? `${way}: ${changes.map(c => c.name).join(', ')}.` : '';
     }
 
     // The bond orbitals that are not the same at both ends

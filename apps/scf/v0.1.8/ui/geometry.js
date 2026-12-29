@@ -6,18 +6,29 @@ const [FEWEST, MOST] = [4, 8];          // decimals
 
 export const distanceOf = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
+// Something wrong in the input: the field it is in, without its prefix, and for the geometry the number of the line
+export class Mistake extends Error {
+    constructor(message, field, line = null) {
+        super(message);
+        Object.assign(this, { field, line });
+    }
+}
+
 export function parseGeometry(text) {
-    let lines = text.split('\n').map(s => s.trim());
-    if (/^\d+$/.test(lines[0])) lines = lines.slice(2);         // xyz file header
-    const atoms = lines.filter(Boolean).map(line => {
+    const lines = text.split('\n').map((s, k) => ({ text: s.trim().replaceAll('−', '-'), k }));
+    const header = /^\d+$/.test(lines[0].text) ? 2 : 0;         // of an xyz file
+    const atoms = lines.slice(header).filter(line => line.text).map(({ text: line, k }) => {
+        const complain = message => { throw new Mistake(`Line ${k + 1}: ${message}`, 'geometry', k); };
         const [name, ...rest] = line.split(/[\s,]+/);
         const symbol = name[0].toUpperCase() + name.slice(1).toLowerCase();
         const [x, y, z] = rest.map(Number);
-        if (!ELEMENTS.includes(symbol)) throw new Error(`"${name}" is not an element from H to Rn.`);
-        if (![x, y, z].every(Number.isFinite)) throw new Error(`Expected "symbol x y z", found "${line}".`);
+        if (!ELEMENTS.includes(symbol)) complain(`“${name}” is not an element from H to Rn.`);
+        if (rest.length < 3) complain(`${symbol} needs three numbers x, y and z, in Å.`);
+        const bad = [x, y, z].findIndex(v => !Number.isFinite(v));
+        if (bad >= 0) complain(`${'xyz'[bad]} of ${symbol} must be a number in Å, not “${rest[bad]}”.`);
         return { symbol, x, y, z };
     });
-    if (!atoms.length) throw new Error('Enter at least one atom.');
+    if (!atoms.length) throw new Mistake('Enter at least one atom.', 'geometry');
     return atoms;
 }
 

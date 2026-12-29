@@ -16,7 +16,7 @@ const PARTS = {
 
 // Is the solution of the SCF equations the one of lowest energy, as far as is known?
 // As [text, is it a problem?]
-function describeSolution({ converged, stability, lowered }) {
+export function describeSolution({ converged, stability, lowered }) {
     if (!converged || !stability) return ['', false];
     const { own, triplet } = stability;
     if (own.downhill) return ['This electronic solution is not stable: other orbitals give a lower energy at this geometry. Calculate the energy again to go on to them.', true];
@@ -28,7 +28,15 @@ function describeSolution({ converged, stability, lowered }) {
     return [`${left}The electronic solution is stable: no small change of the orbitals lowers the energy at this geometry.`, false];
 }
 
-const largestOf = values => values.reduce((m, v, k) => (Math.abs(v) > Math.abs(values[m]) + 1e-6 ? k : m), 0);
+export const largestOf = values => values.reduce((m, v, k) => (Math.abs(v) > Math.abs(values[m]) + 1e-6 ? k : m), 0);
+
+// The range of the chemical shifts of an element, such as 'δ(¹H) 0.5 to 1.2 ppm'; undefined if there is none
+export function describeShifts(symbol, atoms, { shieldings }, input) {
+    const shifts = atoms.flatMap((a, k) => (a.symbol === symbol ? [chemicalShift(symbol, shieldings[k].isotropic, input)] : []));
+    if (!shifts.length) return undefined;
+    const [low, high] = [Math.min(...shifts), Math.max(...shifts)].map(v => fixed(v, symbol === 'H' ? 1 : 0));
+    return `δ(${symbol === 'H' ? '¹H' : '¹³C'}) ${low === high ? low : `${low} to ${high}`} ppm`;
+}
 
 // The strongest coupling to an electron, or the g-tensor; or the range of the shifts. Or undefined
 function describeMagnetic({ result: { restricted, magnetic, properties: { nuclei } }, input, atoms }) {
@@ -39,11 +47,7 @@ function describeMagnetic({ result: { restricted, magnetic, properties: { nuclei
         return magnetic?.g && `g = ${fixed(G_ELECTRON + magnetic.shift, 4)}`;
     }
     if (!magnetic?.shieldings) return undefined;
-    const symbol = ['H', 'C'].find(s => atoms.some(a => a.symbol === s));
-    if (!symbol) return 'Calculated';
-    const shifts = atoms.flatMap((a, k) => (a.symbol === symbol ? [chemicalShift(symbol, magnetic.shieldings[k].isotropic, input)] : []));
-    const [low, high] = [Math.min(...shifts), Math.max(...shifts)].map(v => fixed(v, symbol === 'H' ? 1 : 0));
-    return `δ(${symbol === 'H' ? '¹H' : '¹³C'}) ${low === high ? low : `${low} to ${high}`} ppm`;
+    return describeShifts('H', atoms, magnetic, input) ?? describeShifts('C', atoms, magnetic, input) ?? 'Calculated';
 }
 
 // The main number of each group that has results, as values in tiles.js

@@ -5,6 +5,15 @@ import { drawElectronic } from './charts.js';
 import { electronvolts, nanometers, stateName, transitionNames } from './names.js';
 import { EV, ROTATORY, isChiral } from '../engine/index.js';
 
+// What to be careful with in the excited states of a result, or ''
+export function warnExcited({ restricted, excited: { states, unstable, tamm } }, { method }) {
+    const other = tamm ? '' : ` Try ${method === 'hf' ? 'CIS' : 'the Tamm–Dancoff approximation'}.`;
+    return [
+        ...unstable.map(kind => `The ground state is not stable towards ${kind ? `${kind} ` : ''}excitations, so they have no meaningful energy.${other}`),
+        ...(!restricted && states.some(s => s.energy * EV < 0.1) ? ['Another state has nearly the same energy as the ground state, so these energies are only a rough guide.'] : []),
+    ].join(' ');
+}
+
 // now: as in results.js; show(what) puts something in the 3D view. Returns what shows the states of a new result
 export function createExcited(now, { show }) {
     const pick = key => show({ state: Number(key.split('-')[1]), pair: 0 });
@@ -12,20 +21,11 @@ export function createExcited(now, { show }) {
     const isDichroism = edge => !edge && isPressed('spectrum-cd');
     const strengthOf = ({ rotation, strength }, edge) => (isDichroism(edge) ? signed(rotation * ROTATORY, 1) : fixed(strength, edge ? 4 : 3));
 
-    function warn({ states, unstable, tamm }) {
-        const { result: { restricted }, input } = now;
-        const other = tamm ? '' : ` Try ${input.method === 'hf' ? 'CIS' : 'the Tamm–Dancoff approximation'}.`;
-        return [
-            ...unstable.map(kind => `The ground state is not stable towards ${kind ? `${kind} ` : ''}excitations, so they have no meaningful energy.${other}`),
-            ...(!restricted && states.some(s => s.energy * EV < 0.1) ? ['Another state has nearly the same energy as the ground state, so these energies are only a rough guide.'] : []),
-        ].join(' ');
-    }
-
     function showStates() {
         const { result } = now;
         const { states, unstable, edge } = result.excited;
         const dichroism = isDichroism(edge);
-        $('excited-warning').textContent = warn(result.excited);
+        $('excited-warning').textContent = warnExcited(result, now.input);
         $('strength').textContent = dichroism ? 'R' : 'f';
         $('strength').title = dichroism ? 'Rotatory strength (10⁻⁴⁰ esu² cm²)' : 'Oscillator strength';
         $('pane-excited').classList.toggle('qc-edge', Boolean(edge));

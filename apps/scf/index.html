@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Titillium+Web:ital,wght@0,200;0,300;0,400;0,600;0,700;0,900;1,200;1,300;1,400;1,600;1,700&display=swap">
     <link rel="stylesheet" href="/css/styles.css">
-    <link rel="stylesheet" href="v0.1.7/scf.css">
+    <link rel="stylesheet" href="v0.1.8/scf.css">
     <link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
     <script type="importmap">
         {
@@ -43,7 +43,7 @@
     </header>
     <main class="qc">
         <div class="qc-intro">
-            <h1>Hartree–Fock and DFT in Your Browser <span class="qc-tag">Experimental</span> <span class="qc-version">v0.1.7</span></h1>
+            <h1>Hartree–Fock and DFT in Your Browser <span class="qc-tag">Experimental</span> <span class="qc-version">v0.1.8</span></h1>
         </div>
 
         <div id="qc-saved" class="qc-saved" role="region" aria-label="Saved calculation" hidden>
@@ -172,7 +172,10 @@
                     </table>
                     <p id="qc-build"></p>
                 </div>
+                <div class="qc-take">
+                <button type="button" class="qc-chip" id="qc-record" aria-live="polite" title="What was calculated and what came out of it in a few lines, to paste in a notebook or a message" disabled>Copy summary</button>
                 <button type="button" class="qc-chip" id="qc-save" title="The results as a file, and files for other programs: input for Psi4 and PySCF, orbitals, fields, spectra and pictures">Export…</button>
+                </div>
                 <progress id="qc-progress" class="qc-progress" max="1" aria-label="Calculation progress"></progress>
             </section>
 
@@ -903,7 +906,7 @@
                 <a href="https://doi.org/10.1103/PhysRev.91.303">Ramsey's theory</a>; conformers with <a href="https://doi.org/10.1002/anie.202004239">GFN-FF</a> and
                 <a href="https://doi.org/10.1021/acs.jctc.8b01176">GFN2-xTB</a>, in a solvent with its ALPB model, both from
                 <a href="https://github.com/atomsforhumanity/axtb">axtb</a>, a separate program under the
-                <a href="v0.1.7/engine/native/xtb/COPYING.LESSER">LGPL</a> (<a href="v0.1.7/engine/native/xtb/README.md">source and changes</a>). The integrals and matrix products run in
+                <a href="v0.1.8/engine/native/xtb/COPYING.LESSER">LGPL</a> (<a href="v0.1.8/engine/native/xtb/README.md">source and changes</a>). The integrals and matrix products run in
                 WebAssembly, never as plain JavaScript, and larger calculations are shared among several web workers. For
                 these, a graphics processor does the exact exchange, and the integration of the functional, also for the response of the orbitals, if the browser has WebGPU. That only has numbers of 32 bits, so
                 for the exchange the matrices are split into integers, whose products are exact, and a small rest, much as in the scheme of
@@ -925,14 +928,14 @@
                 <a href="https://doi.org/10.1063/1.3511297">smoothly switched Gaussian charges</a>, up to 194 on the sphere around each atom, with 1.2
                 times the van der Waals radii of <a href="https://doi.org/10.1021/jp8111556">Bondi and of Mantina and coworkers</a>, and the potential of the fitted density. No spin–orbit coupling or, up to Kr, relativity is included. Basis sets and core
                 potentials are from the
-                <a href="https://www.basissetexchange.org">Basis Set Exchange</a>. The code is under the <a href="v0.1.7/LICENSE">MIT license</a>, and
-                <a href="v0.1.7/engine/THIRD_PARTY.md">other work in it</a> under that of its authors. The 3D view uses
+                <a href="https://www.basissetexchange.org">Basis Set Exchange</a>. The code is under the <a href="v0.1.8/LICENSE">MIT license</a>, and
+                <a href="v0.1.8/engine/THIRD_PARTY.md">other work in it</a> under that of its authors. The 3D view uses
                 <a href="https://threejs.org">three.js</a>.</p>
         </details>
     </main>
 
     <script src="/js/script.js"></script>
-    <script type="module" src="v0.1.7/ui/app.js"></script>
+    <script type="module" src="v0.1.8/ui/app.js"></script>
 </body>
 
 </html>

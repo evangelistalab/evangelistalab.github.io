@@ -17,7 +17,7 @@ const kindOf = what => (what.density ?? (what.change ? 'change' : what.state !==
 // evaluate(what, box) resolves to { fields, potential }, and tell(what) is called
 // when something else is shown, or null
 export function createView(evaluate, tell) {
-    const viewer = createViewer($('viewer'));
+    const viewer = createViewer($('viewer'), on => { $('reset').hidden = !on; });
     let result = null;
     let shown = null;
     let plain = false;              // does the user want to see only the molecule?
@@ -28,6 +28,7 @@ export function createView(evaluate, tell) {
     const swing = { playing: true, amplitude: 0.7, arrows: false };
     let route = null;               // the path that the atoms are on
     let traveling = true;           // along it
+    let resting = false;            // did rest() stop what moves?
     let frames = null;              // { flow, list }: the fields of an orbital that moves, at the points of the path
 
     function send() {
@@ -72,6 +73,7 @@ export function createView(evaluate, tell) {
         const before = shown;
         shown = what;
         plain = false;
+        resting = false;
         latest++;                   // forget a field that is still on its way
         next = null;
         if (going) {
@@ -98,6 +100,7 @@ export function createView(evaluate, tell) {
         leavePath();
         if (shown?.mode !== undefined) viewer.vibrate(null);
         shown = null;
+        resting = false;
         latest++;                   // forget a field that is still on its way
         next = null;
         clearFields();
@@ -111,6 +114,15 @@ export function createView(evaluate, tell) {
         if (stays || !shown || keyOf(shown) !== keyOf(what)) return show(what);
         plain = true;
         return hide();
+    }
+
+    // Stop what moves, or let it go on if this has stopped it
+    function rest(on) {
+        const [moving, going] = [shown?.mode !== undefined, shown?.point !== undefined];
+        if (on ? !(moving ? swing.playing : going && traveling) : !resting) return;
+        if (moving) setSwing({ playing: !on });
+        else if (going) setTraveling(!on);
+        resting = on;
     }
 
     // The atoms went on to a point of the path
@@ -238,7 +250,10 @@ export function createView(evaluate, tell) {
         $('amplitude').value = swing.amplitude;
         $('amplitude').setAttribute('aria-valuetext', `${fixed(swing.amplitude, 2)} bohr`);
     }
-    $('play').addEventListener('click', () => setSwing({ playing: !swing.playing }));
+    $('play').addEventListener('click', () => {
+        resting = false;
+        setSwing({ playing: !swing.playing });
+    });
     $('arrows').addEventListener('click', () => setSwing({ arrows: !swing.arrows }));
     $('amplitude').addEventListener('input', () => setSwing({ amplitude: Number($('amplitude').value) }));
     // Without motion, arrows tell how the atoms move
@@ -249,7 +264,10 @@ export function createView(evaluate, tell) {
         viewer.setTravel({ playing: on });
         $('go').textContent = on ? 'Stop' : 'Play';
     }
-    $('go').addEventListener('click', () => setTraveling(!traveling));
+    $('go').addEventListener('click', () => {
+        resting = false;
+        setTraveling(!traveling);
+    });
     $('place').addEventListener('input', () => show({ point: Number($('place').value) }));
 
     $('labels').addEventListener('click', () => {
@@ -270,6 +288,11 @@ export function createView(evaluate, tell) {
         return undefined;
     });
 
+    $('reset').addEventListener('click', () => {
+        viewer.reset();
+        $('viewer').querySelector('canvas').focus({ preventScroll: true });       // this button is gone
+    });
+
     // On a phone, only the caption stays, for more room below
     $('fold').addEventListener('click', () => {
         const folded = $('viewer').closest('.qc-view').classList.toggle('qc-folded');
@@ -281,6 +304,7 @@ export function createView(evaluate, tell) {
     return {
         show,
         pick,
+        rest,
         isPlain: () => plain,
         highlight: viewer.highlight,
         takePicture: viewer.takePicture,
