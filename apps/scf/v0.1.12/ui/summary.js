@@ -50,7 +50,7 @@ function describeMagnetic({ result: { restricted, magnetic, properties: { nuclei
     return describeShifts('H', atoms, magnetic, input) ?? describeShifts('C', atoms, magnetic, input) ?? 'Calculated';
 }
 
-// The main number of each group that has results, as values in tiles.js
+// The main number of each group that has results, as values in tiles.js, where text can be [text, more if there is room]
 export function describeGroups(now) {
     const { result, input, atoms } = now;
     const { converged, energy, properties: { charges: { hirshfeld } }, vibrations, excited, interaction, path } = result;
@@ -63,7 +63,7 @@ export function describeGroups(now) {
         energy: converged ? [`${fixed(energy.total, 4)} Eh`, !describeSolution(result)[1]] : ['Not converged', false],
         structure: [short[point.kind] ?? point.name, !['slope', 'unknown', 'saddle'].includes(point.kind)],
         orbitals: [gap ? `Gap ${gap}` : 'No gap', true],
-        charges: [`${atomName(atoms, i)} ${signed(hirshfeld[i], 2)} Hirshfeld`, true],
+        charges: [[`${atomName(atoms, i)} ${signed(hirshfeld[i], 2)}`, ' Hirshfeld'], true],
         magnetic: magnetic && [magnetic, true],
         interaction: interaction?.parts && [`${fixed(interaction.energy * KJ, 1)} kJ/mol`, true],
         path: path?.points ? [`Barrier ${fixed((energy.total - path.ends[0].energy) * KJ, 1)} kJ/mol`, true] : point.kind === 'transition' && ['TS found', true],
@@ -89,10 +89,11 @@ export function describeSource({ input, result: { atoms } }, now) {
     return `${mine}${more}`;
 }
 
-export function showSummary({ result }) {
+export function showSummary({ result, input }) {
     const [text, problem] = describeSolution(result);
     $('solution').textContent = text;
     $('solution-warning').textContent = problem ? text : '';
+    $('forces').hidden = describePoint(result, input).kind !== 'slope';
     const { electrons, core, size, time } = result;
     const times = Object.entries(time).filter(([, t]) => t >= 1).map(([part, t]) => `${PARTS[part]} ${seconds(t)}`);
     $('sizes').textContent = `${[

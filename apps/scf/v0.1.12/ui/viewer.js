@@ -19,6 +19,7 @@ const COLORS = {
 
 const PAD = 5;              // grid margin around the atoms
 const SPEED = 0.8;          // swings per second
+const [ANGLE, ROOM] = [35, 0.95];                 // degrees, and how much of the view a surface takes at most
 const CLOSER = 1.35;        // zoom for vibrations, which have no surfaces around the atoms
 const TRIP = 4;             // seconds from one end of a path to the other
 const REST = 0.7;           // seconds at each end
@@ -27,6 +28,7 @@ const AXES = ['x', 'y', 'z'];
 const VIEW_DIR = new THREE.Vector3(0.35, 0.45, 1).normalize();
 const UP = new THREE.Vector3(0, 1, 0);
 
+const radiusOf = ({ symbol }) => (symbol === 'H' ? 0.4 : 0.6);
 const satin = (color, more = {}) => new THREE.MeshPhongMaterial({ color, specular: 0x404040, shininess: 14, ...more });
 
 // The name of an atom, facing the camera
@@ -57,7 +59,7 @@ export function createViewer(container, onTurn) {
     renderer.setClearColor(0x000000, 0);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 1000);
+    const camera = new THREE.PerspectiveCamera(ANGLE, 1, 0.1, 1000);
     camera.position.copy(VIEW_DIR).multiplyScalar(20);
     // The key light rides with the camera, as in the hero
     scene.add(new THREE.HemisphereLight(0xffffff, 0x333333, 0.45));
@@ -90,12 +92,13 @@ export function createViewer(container, onTurn) {
 
     let box = { center: [0, 0, 0], half: [PAD, PAD, PAD], size: SIZE };
     let fields = 0;             // number of fields shown
+    let fit = 1;                // zoom for their surfaces to be in the view
     let balls = [];
     let sticks = [];            // { mesh, i, j }
     let rest = [];              // positions of the atoms
     let motion = null;          // displacement of every atom
     const swing = { playing: true, phase: 0, amplitude: 0.7, arrows: false };
-    let route = null;           // { stops, at, forward, wait, playing, tell, closer, all, box, frames, isovalue }: see travel and setFrames
+    let route = null;           // { stops, at, forward, wait, playing, tell, closer, all, box, frames, levels }: see travel and setFrames
     const blend = new Float32Array(SIZE ** 3);
     let showLabels = false;
     let distance = 20;          // of the camera at first
@@ -150,7 +153,7 @@ export function createViewer(container, onTurn) {
         rest = atoms.map((_, i) => new THREE.Vector3(...axes.map((v, k) => v[i] - center[k])));
         balls = atoms.map((a, i) => {
             const ball = new THREE.Mesh(sphere, materialOf(a.symbol));
-            ball.scale.setScalar(a.symbol === 'H' ? 0.4 : 0.6);
+            ball.scale.setScalar(radiusOf(a));
             ball.userData.material = ball.material;
             const name = createLabel(`${a.symbol}${i + 1}`);
             name.scale.setScalar(1.15 / ball.scale.x);
@@ -236,16 +239,16 @@ export function createViewer(container, onTurn) {
     }
 
     // Show an orbital that changes along the path: its field in the box of getBox() for each geometry, or
-    // null while there is none yet
-    function setFrames(list, isovalue) {
+    // null while there is none yet. levels: the isovalue of each
+    function setFrames(list, levels) {
         if (!route) return;
-        Object.assign(route, { frames: list, isovalue, drawn: null });
+        Object.assign(route, { frames: list, levels, drawn: null });
         drawFrame();
     }
 
     // The orbital where the atoms are now, between those of the two points around them
     function drawFrame() {
-        const { frames, at, isovalue, box: { half } } = route;
+        const { frames, at, levels, box: { half } } = route;
         const from = Math.min(Math.floor(at), frames.length - 2);
         const [a, b] = [frames[from], frames[from + 1]];
         const part = Math.round(8 * (at - from)) / 8;           // a surface takes some time
@@ -255,7 +258,7 @@ export function createViewer(container, onTurn) {
         const field = part === 0 ? a : part === 1 ? b : a && b ? blend : null;
         if (field === blend) for (let q = 0; q < blend.length; q++) blend[q] = a[q] + part * (b[q] - a[q]);
         fields = field ? 1 : 0;
-        if (field) surfaces[0].set(field, isovalue, half);
+        if (field) surfaces[0].set(field, part === 0 ? levels[from] : part === 1 ? levels[from + 1] : levels[from] + part * (levels[from + 1] - levels[from]), half);
         dirty = true;
     }
 
@@ -288,29 +291,24 @@ export function createViewer(container, onTurn) {
         dirty = true;
     }
 
-    // Values on the grid described by getBox(): one field, or two for a split view. With a
-    // potential on a coarser grid, { size, values }, colors the field by it, and returns the
-    // values at the ends of the scale.
-    function setFields(list, isovalue, potential = null) {
+    // Values on the grid described by box: one field, or two for a split view, each with its contour from
+    // contours.js. With a potential on a coarser grid, { size, values }, colors the field by it, and
+    // returns the values at the ends of the scale.
+    function setFields(list, contours, { half }, potential = null) {
         fields = list.length;
-        const { colors, range } = potential ? colorsOf(refine(potential), list[0], isovalue) : {};
+        fit = Math.min(1, ROOM * distance * Math.sin(ANGLE / 2 * Math.PI / 180) / Math.max(...contours.map(c => c.reach)));
+        const { colors, range } = potential ? colorsOf(refine(potential), list[0], contours[0].level) : {};
         list.forEach((field, k) => {
             surfaces[k] ??= createSurfaces(scene);
-            surfaces[k].set(field, isovalue, box.half, colors);
+            surfaces[k].set(field, contours[k].level, half, colors);
         });
         dirty = true;
         return range;
     }
 
     function clearFields() {
-        fields = 0;
+        [fields, fit] = [0, 1];
         if (route) route.frames = null;
-        dirty = true;
-    }
-
-    function setIsovalue(value) {
-        if (route) route.isovalue = value;
-        for (const pair of surfaces.slice(0, fields)) pair.setIsovalue(value);
         dirty = true;
     }
 
@@ -334,7 +332,7 @@ export function createViewer(container, onTurn) {
         const width = size.width / parts;
         camera.aspect = width / size.height;
         // Keep all of the molecule in a narrow view
-        camera.zoom = Math.min(1, 0.72 * camera.aspect) * (route ? (route.frames ? route.all : route.closer) : motion ? CLOSER : 1);
+        camera.zoom = Math.min(1, 0.72 * camera.aspect) * (route ? (route.frames ? route.all : route.closer) : motion ? CLOSER : fit);
         camera.updateProjectionMatrix();
         renderer.setScissorTest(true);
         for (let k = 0; k < parts; k++) {
@@ -377,11 +375,14 @@ export function createViewer(container, onTurn) {
         }
     });
 
+    // The atoms of a geometry in the view, for contours.js
+    const getBalls = atoms => atoms.map(a => ({ position: new THREE.Vector3(...AXES.map((k, q) => a[k] / BOHR - box.center[q])), radius: radiusOf(a) }));
+
     // A picture of what is there now, on a transparent background
     function takePicture() {
         render();
         return new Promise(resolve => { canvas.toBlob(resolve); });
     }
 
-    return { takePicture, reset, setMolecule, vibrate, setSwing, travel, setTravel, highlight, setLabels, setFields, setFrames, clearFields, setIsovalue, getBox: () => route?.box ?? box };
+    return { takePicture, reset, setMolecule, vibrate, setSwing, travel, setTravel, highlight, setLabels, setFields, setFrames, clearFields, getBalls, getBox: () => route?.box ?? box };
 }

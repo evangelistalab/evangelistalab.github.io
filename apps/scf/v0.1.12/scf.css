@@ -118,7 +118,7 @@
 .qc-chip {
     flex: none;
     padding: 0 10px;
-    font: 600 14px/1.5 var(--font);
+    font: 600 14px/22px var(--font);             /* 24 px high, the least for a target */
     color: var(--navy);
     background: none;
     border: 1px solid var(--edge);
@@ -154,7 +154,7 @@
 .qc-icon {
     flex: none;
     align-self: center;
-    padding: 3px;
+    padding: 3.5px;
     color: var(--gray);
     background: none;
     border: 0;
@@ -591,7 +591,7 @@
 .qc-tile[data-kind="done"] span { color: var(--green); }
 .qc-tile:is([data-kind="warning"], [data-kind="old"]) span { color: #a85d00; }
 .qc-tile[data-kind="busy"] span { color: var(--blue); }
-.qc-running .qc-tile:not([data-kind="busy"]) span { opacity: 0.45; }
+.qc-running .qc-tile:not([data-kind="busy"]) > span { opacity: 0.45; }
 
 .qc-results-head {
     display: flex;
@@ -990,11 +990,36 @@
     margin: 0;
 }
 
+.qc-around {
+    justify-content: center;
+    gap: 4px 8px;
+    min-height: 26px;
+}
+
+.qc-around output {
+    min-width: 2.6em;
+    font-weight: 600;
+    text-align: center;
+}
+
+.qc-around .qc-chip[aria-disabled="true"] {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.qc-around.qc-off {
+    visibility: hidden;
+}
+
+.qc-around .qc-small {
+    margin: 0 0 0 4px;
+}
+
 :is(#qc-play, #qc-go) {
     width: 5em;                 /* the same for Play and Stop */
 }
 
-/* Leaves only the caption of the 3D view, on narrow screens */
+/* Leaves only the caption of the 3D view, where that is above the results */
 .qc-fold {
     display: none;
     flex: none;
@@ -1496,11 +1521,11 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 .qc-pdf {
     position: absolute;
     right: 0;
-    bottom: -3px;
+    bottom: -6px;
     display: flex;
     gap: 3px;
     align-items: center;
-    padding: 2px 4px;
+    padding: 5px 4px;
     font: 600 11px/1 var(--font);
 }
 
@@ -1728,8 +1753,41 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 }
 
 @media (max-width: 1100px) {
-    .qc-app {
-        grid-template: "input tasks" auto "input view" auto "input results" 1fr / 280px minmax(0, 1fr);
+    .qc-viewer {
+        height: clamp(170px, 28vh, 340px);
+    }
+
+    /* Room for the button next to the caption */
+    .qc-caption {
+        align-items: center;
+    }
+
+    .qc-shown {
+        flex: 1;
+        line-height: 1.3;
+    }
+
+    .qc-fold {
+        display: flex;
+    }
+
+    /* Out of sight, but still there for a picture of it */
+    .qc-folded .qc-viewer {
+        position: absolute;
+        left: -9999px;
+        width: calc(100% - 20px);
+    }
+
+    .qc-folded > :not(.qc-viewer, .qc-caption) {
+        display: none;
+    }
+
+    .qc-folded .qc-caption {
+        margin: 0;
+    }
+
+    .qc-folded .qc-shown {
+        text-align: left;
     }
 
     /* The buttons on one line, and how it goes below */
@@ -1744,6 +1802,39 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 
     .qc-groups {
         order: -2;
+    }
+}
+
+/* The 3D view stays in sight above the results. A page that scrolls to something with the focus leaves room for it */
+@media (max-width: 1100px) and (min-height: 600px) {
+    .qc-view {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+    }
+
+    :root {
+        scroll-padding-top: var(--qc-view, 0);
+    }
+}
+
+/* The input on the left. This is not a grid, where the 3D view could not stick beyond its own cell */
+@media (min-width: 801px) and (max-width: 1100px) {
+    .qc-app {
+        display: flow-root;
+    }
+
+    .qc-input {
+        float: left;
+        width: 280px;
+    }
+
+    :is(.qc-tasks, .qc-view, .qc-results) {
+        margin-left: 294px;
+    }
+
+    :is(.qc-view, .qc-results) {
+        margin-top: 14px;
     }
 }
 
@@ -1789,7 +1880,6 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 }
 
 @media (max-width: 800px) {
-    /* Not a grid, where the 3D view could not stick beyond its own cell */
     .qc-app {
         display: flex;
         flex-direction: column;
@@ -1816,38 +1906,8 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
         flex-basis: 120px;
     }
 
-    /* Room for the button next to the caption */
-    .qc-caption {
-        align-items: center;
-    }
-
     .qc-shown {
-        flex: 1;
         font-size: 15px;
-        line-height: 1.3;
-    }
-
-    .qc-fold {
-        display: flex;
-    }
-
-    /* Out of sight, but still there for a picture of it */
-    .qc-folded .qc-viewer {
-        position: absolute;
-        left: -9999px;
-        width: calc(100% - 20px);
-    }
-
-    .qc-folded > :not(.qc-viewer, .qc-caption) {
-        display: none;
-    }
-
-    .qc-folded .qc-caption {
-        margin: 0;
-    }
-
-    .qc-folded .qc-shown {
-        text-align: left;
     }
 
     .qc-brief {
@@ -1863,13 +1923,26 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     }
 }
 
-/* On a phone, the 3D view stays in sight above the results */
+@media (max-width: 480px) {
+    .qc-around {
+        column-gap: 5px;
+    }
+
+    .qc-around:not(.qc-inside) .qc-small {
+        display: none;
+    }
+}
+
 @media (max-width: 800px) and (min-height: 600px) {
     .qc-view {
-        position: sticky;
-        top: 0;
-        z-index: 1;
         padding: 6px 10px;
+    }
+}
+
+/* No room for all of the text in a tile */
+@media (max-width: 379px) {
+    .qc-more {
+        display: none;
     }
 }
 
