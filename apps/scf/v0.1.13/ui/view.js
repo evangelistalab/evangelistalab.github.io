@@ -1,6 +1,7 @@
 // The panel with the 3D view: what it shows, its caption, and its controls.
 
-import { $, el, fixed, markPicked, percent, signed, tellValue, wavenumber } from './dom.js';
+import { findContour } from './contours.js';
+import { $, el, fixed, markPicked, percent, signed, wavenumber } from './dom.js';
 import { bondName, electronvolts, flowName, keyOf, nanometers, orbitalName, spinName, stateName } from './names.js';
 import { createViewer } from './viewer.js';
 import { KJ } from '../engine/index.js';
@@ -10,9 +11,12 @@ const PAIRS = { most: 4, weight: 0.02 };                // natural orbitals wort
 const FIELDS = new Map([['density', 'total'], ['spin-density', 'spin'], ['potential', 'potential']]);
 const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-// Different things need different isovalues: remember one for each kind
-const isovalues = { orbital: 0.05, total: 0.05, spin: 0.02, potential: 0.002, pair: 0.04, change: 0.004 };
+// How much of a density its surface holds, in percent: the most and the least, and what a button changes
+const [MOST, LEAST, STEP] = [95, 50, 5];
+const SURFACE = 0.002;          // the density on the surface for the potential, as is usual for the size of a molecule
+const WIDER = { by: 4, most: 12 };                      // bohr around the box, for what is larger
 const kindOf = what => (what.density ?? (what.change ? 'change' : what.state !== undefined ? 'pair' : 'orbital'));
+const WHOLE = { orbital: 'the orbital', total: 'the electrons', potential: 'the electrons', spin: 'the spin density', pair: 'each orbital', change: 'the change' };
 
 // evaluate(what, box) resolves to { fields, potential }, and tell(what) is called
 // when something else is shown, or null
@@ -21,7 +25,10 @@ export function createView(evaluate, tell) {
     let result = null;
     let shown = null;
     let plain = false;              // does the user want to see only the molecule?
-    let drawn = null;               // the fields in the view, with what they are and the box
+    let home = [];                  // the atoms that what is shown belongs to
+    let draft = null;               // others that are there now, which the user is writing: { atoms, before: what was shown }
+    const shares = { orbital: 85, total: 95 };          // the first is for all but the total density
+    let drawn = null;               // the fields in the view, with what they are, the box and their contours
     let latest = 0;                 // id of the latest field asked for
     let waiting = false;            // for a field
     let next = null;                // only the newest request waits its turn
@@ -29,33 +36,66 @@ export function createView(evaluate, tell) {
     let route = null;               // the path that the atoms are on
     let traveling = true;           // along it
     let resting = false;            // did rest() stop what moves?
-    let frames = null;              // { flow, list }: the fields of an orbital that moves, at the points of the path
+    let frames = null;              // { flow, list, contours }: the fields of an orbital that moves, at the points of the path
 
     function send() {
         waiting = true;
         const { frame, id, what, box } = next;
         if (frames) frames.asked = frame;
         next = null;
-        evaluate(what, box).then(answer => receive(id, answer));
+        evaluate(what, box).then(answer => receive(id, answer, { what, box }));
     }
 
-    function receive(id, { fields, potential }) {
+    function receive(id, { fields, potential }, { what, box }) {
         waiting = false;
         if (id === latest && frames) {
             [frames.list[frames.asked]] = fields;
-            viewer.setFrames(frames.list, isovalues.orbital);
+            if (fields.length) frames.contours[frames.asked] = contourOf(fields[0], what, box, route.points[frames.asked].atoms);
+            drawFrames();
             askFrame();
         } else if (id === latest) {
-            drawn = fields.length ? { what: shown, fields, potential, box: viewer.getBox() } : null;
-            const range = viewer.setFields(fields, isovalues[kindOf(shown)], potential);
-            $('scale').hidden = !range;
-            range?.forEach((v, k) => { $('scale').querySelectorAll('span')[k].textContent = `${signed(v * KJ, 0)}${k ? ' kJ/mol' : ''}`; });
-            $('halves').hidden = fields.length < 2;
+            if (fields.length) draw({ what, fields, potential, box });
+            else clearFields();
         }
         if (next) send();
     }
 
+    // The surface of a field for the share that the user chose
+    function contourOf(field, what, box, atoms = result.atoms) {
+        const kind = kindOf(what);
+        const electrons = result.orbitals.reduce((sum, { no }) => sum + no, 0) * (result.restricted ? 2 : 1);
+        return findContour(field, box, {
+            square: ['orbital', 'pair'].includes(kind),
+            total: { orbital: 1, pair: 1, total: electrons, potential: electrons }[kind] ?? null,
+            ...(kind === 'potential' ? { level: SURFACE } : { share: shareOf(kind) / 100 }),
+            balls: viewer.getBalls(atoms),
+        });
+    }
+    const shareOf = kind => shares[kind] ?? shares.orbital;
+
+    // Draw fields, or first ask for them in a larger box if they go on outside of this one
+    function draw({ what, fields, potential, box }) {
+        const contours = fields.map(field => contourOf(field, what, box));
+        const { half } = viewer.getBox();
+        if (contours.some(c => c.cut) && box.half[0] < half[0] + WIDER.most) {
+            next = { id: latest, what, box: { ...box, half: box.half.map(h => h + WIDER.by) } };
+            return;
+        }
+        drawn = { what, fields, potential, box, contours };
+        const range = viewer.setFields(fields, contours, box, potential);
+        $('scale').hidden = !range;
+        range?.forEach((v, k) => { $('scale').querySelectorAll('span')[k].textContent = `${signed(v * KJ, 0)}${k ? ' kJ/mol' : ''}`; });
+        $('halves').hidden = fields.length < 2;
+        tellSurface();
+    }
+
+    function drawFrames() {
+        viewer.setFrames(frames.list, frames.contours.map(c => c?.level));
+        tellSurface();
+    }
+
     function show(what) {
+        if (draft) goHome();
         const moving = what.mode !== undefined;
         const going = what.point !== undefined;
         // Keep following an orbital from point to point
@@ -87,7 +127,6 @@ export function createView(evaluate, tell) {
             clearFields();
             if (!stillness.matches) setSwing({ playing: true });
         } else {
-            setIsovalue(isovalues[kindOf(what)]);
             next = { id: latest, what, box: viewer.getBox() };
             if (!waiting) send();
         }
@@ -105,6 +144,31 @@ export function createView(evaluate, tell) {
         next = null;
         clearFields();
         describe();
+    }
+
+    function setMolecule(atoms, options) {
+        [home, draft] = [atoms, null];
+        viewer.setMolecule(atoms, options);
+    }
+
+    function goHome() {
+        draft = null;
+        viewer.setMolecule(home, { keepSize: true });
+    }
+
+    // Show atoms that have no results yet, or with null go back to those before, and to what was shown of them
+    function preview(atoms) {
+        if (atoms) {
+            const before = draft ? draft.before : shown;
+            if (shown) hide();
+            draft = { atoms, before };
+            viewer.setMolecule(atoms, { keepSize: true });
+        } else if (draft) {
+            const { before } = draft;
+            goHome();
+            if (before) return show(before);
+        }
+        return describe();
     }
 
     // The user picked something. What is there already goes away, except for a vibration, which stops, and
@@ -129,6 +193,7 @@ export function createView(evaluate, tell) {
     function arrive(point) {
         shown = { point, flow: shown.flow };
         describe();
+        tellSurface();
     }
 
     // Get the fields of an orbital at all points of the path, one after the other, those from here on first
@@ -137,9 +202,9 @@ export function createView(evaluate, tell) {
             frames = null;
             return;
         }
-        setIsovalue(isovalues.orbital);
-        frames = frames?.flow === flow && frames.route === route ? frames : { flow, route, list: new Array(route.points.length).fill(null) };
-        viewer.setFrames(frames.list, isovalues.orbital);
+        const none = () => new Array(route.points.length).fill(null);
+        if (frames?.flow !== flow || frames.route !== route) frames = { flow, route, list: none(), contours: none() };
+        drawFrames();
         askFrame();
     }
 
@@ -179,12 +244,13 @@ export function createView(evaluate, tell) {
             $('place').setAttribute('aria-valuetext', `Point ${shown.point + 1} of ${result.path.points.length}. ${caption(shown)}`);
         }
         $('pairs').hidden = shown?.state === undefined;
-        $('shown').textContent = shown ? caption(shown) : result ? 'Select an orbital under Orbitals to see it here' : '';
+        $('shown').textContent = shown ? caption(shown) : draft ? 'New geometry, not calculated yet' : result ? 'Select an orbital under Orbitals to see it here' : '';
         $('shown').classList.toggle('qc-idle', !shown);
+        $('iso').classList.toggle('qc-off', !shown);
         $('hide').hidden = !shown;
         if (shown) $('hide').title = $('hide').ariaLabel = nameHiding(shown);
         $('signs').hidden = shown?.orbital === undefined && shown?.local === undefined;
-        $('isovalue').disabled = !shown;
+        if (shown && !$('iso').hidden) tellShare();
         for (const id of FIELDS.keys()) $(id).disabled = !result;
         if (shown?.state !== undefined) drawPairs();
         tell(shown);
@@ -240,18 +306,50 @@ export function createView(evaluate, tell) {
 
     // ------------------------------------------------------------ controls
 
-    function setIsovalue(value) {
-        $('isovalue').value = Math.log10(value);
-        const text = value.toFixed(value < 0.0095 ? 4 : 3);
-        tellValue('isovalue', text, `${text} ${shown?.density || shown?.change ? 'electrons per cubic bohr' : 'atomic units, the size of the orbital on this surface'}`);
+    // Which share of what the surface holds, and the buttons for it
+    function tellShare() {
+        const kind = kindOf(shown);
+        const isFixed = kind === 'potential';
+        for (const [id, limit] of [['less', LEAST], ['larger', MOST]]) {
+            $(id).hidden = isFixed;
+            $(id).setAttribute('aria-disabled', shareOf(kind) === limit);
+        }
+        $('iso').classList.remove('qc-inside');
+        $('share').textContent = isFixed ? '' : `${shareOf(kind)}%`;
+        $('held').textContent = `of ${WHOLE[kind]}`;
+        $('isovalue').textContent = '';
     }
-    $('isovalue').addEventListener('input', () => {
-        const value = 10 ** Number($('isovalue').value);
-        setIsovalue(value);
-        if (!shown || shown.mode !== undefined) return;
-        isovalues[kindOf(shown)] = value;
-        viewer.setIsovalue(value);
-    });
+
+    // The isovalues of what is there now, for other programs
+    function tellSurface() {
+        const contours = (frames ? [frames.contours[shown.point]] : drawn?.contours ?? []).filter(Boolean);
+        if (!contours.length) return;
+        const kind = kindOf(shown);
+        const most = Math.max(...contours.map(c => c.share));
+        // Is it larger than asked for, to be outside of the atoms?
+        const isInside = kind !== 'potential' && most > shareOf(kind) / 100 + 0.005;
+        if (isInside || kind === 'potential') $('share').textContent = most > 0.995 ? '>99%' : percent(most);
+        if (isInside) for (const id of ['less', 'larger']) $(id).hidden = true;
+        $('iso').classList.toggle('qc-inside', isInside);
+        const levels = [...new Set(contours.map(({ level }) => (level < 0.01 ? level.toPrecision(2) : level.toFixed(3))))];
+        $('isovalue').textContent = isInside ? 'less is inside the atoms' : `isovalue ${levels.join(', ')}`;
+    }
+
+    for (const [id, step] of [['less', -STEP], ['larger', STEP]]) {
+        $(id).addEventListener('click', () => {
+            if ($(id).ariaDisabled === 'true') return;
+            const kind = kindOf(shown);
+            shares[kind === 'total' ? 'total' : 'orbital'] += step;
+            tellShare();
+            if (frames) {
+                frames.contours = frames.list.map((field, k) => field && contourOf(field, shown, viewer.getBox(), route.points[k].atoms));
+                drawFrames();
+            } else if (drawn) {
+                draw(drawn);
+                if (next && !waiting) send();
+            }
+        });
+    }
 
     function setSwing(changes) {
         Object.assign(swing, changes);
@@ -321,11 +419,14 @@ export function createView(evaluate, tell) {
         pick,
         rest,
         isPlain: () => plain,
-        highlight: viewer.highlight,
+        // Results do not know the atoms of a draft
+        highlight: atoms => viewer.highlight(draft ? [] : atoms),
+        preview,
+        getDraft: () => draft?.atoms ?? null,
         takePicture: viewer.takePicture,
         // { what, fields, potential, box, caption }, or null
         getFields: () => drawn && { ...drawn, caption: caption(drawn.what) },
-        setMolecule: viewer.setMolecule,
+        setMolecule,
 
         // What is shown of a path or the vibrations: a number, or undefined
         getPoint: () => shown?.point,

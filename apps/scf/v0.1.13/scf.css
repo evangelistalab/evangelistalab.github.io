@@ -990,6 +990,31 @@
     margin: 0;
 }
 
+.qc-around {
+    justify-content: center;
+    gap: 4px 8px;
+    min-height: 26px;
+}
+
+.qc-around output {
+    min-width: 2.6em;
+    font-weight: 600;
+    text-align: center;
+}
+
+.qc-around .qc-chip[aria-disabled="true"] {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.qc-around.qc-off {
+    visibility: hidden;
+}
+
+.qc-around .qc-small {
+    margin: 0 0 0 4px;
+}
+
 :is(#qc-play, #qc-go) {
     width: 5em;                 /* the same for Play and Stop */
 }
@@ -1894,6 +1919,16 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     }
 
     .qc-input:not(.qc-open) > :not(.qc-brief) {
+        display: none;
+    }
+}
+
+@media (max-width: 480px) {
+    .qc-around {
+        column-gap: 5px;
+    }
+
+    .qc-around:not(.qc-inside) .qc-small {
         display: none;
     }
 }

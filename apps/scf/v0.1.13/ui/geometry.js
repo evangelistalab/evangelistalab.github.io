@@ -8,6 +8,9 @@ const [FEWEST, MOST] = [4, 8];          // decimals
 
 export const distanceOf = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
+const CLOSEST = 0.1;                    // Å between atoms that can be drawn
+export const canDraw = atoms => atoms.every((a, i) => atoms.slice(0, i).every(b => distanceOf(a, b) > CLOSEST));
+
 // Something wrong in the input: the field it is in, without its prefix, and for the geometry the number of the line, and
 // perhaps a way to repair it, { label, text }, with what a button says and the geometry that it leads to
 export class Mistake extends Error {

@@ -30,6 +30,7 @@ export {
 // What follows from results
 export { gibbsOf, populations } from './core/conformers.js';
 export { canCouple } from './core/couplings.js';
+export { autoiso } from './core/autoiso.js';
 export { averaged, chemicalShift, hyperfineLines, rotors, signals } from './core/spectra.js';
 export { averagedCouplings, isDecoupled, splitLines, splits } from './core/spins.js';
 export { crossSection, imaginary, kindOfPoint, rateConstant, thermochemistry } from './core/vibrations.js';

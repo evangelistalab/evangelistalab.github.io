@@ -44,10 +44,6 @@ export function createSurfaces(scene) {
             });
             redraw();
         },
-        setIsovalue(value) {
-            for (const mesh of meshes) mesh.isolation = value;
-            redraw();
-        },
         setVisible(on) {
             for (const mesh of meshes) mesh.visible = on;
         },
