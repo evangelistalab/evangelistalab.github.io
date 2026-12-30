@@ -30,6 +30,15 @@ export function findChanges(points) {
     return [...missing(before, after, 'breaks'), ...missing(after, before, 'forms')];
 }
 
+// The same path in the other direction. turned: is it not the one from the engine?
+export function turnPath({ points, ends, orbitals, turned = false }) {
+    return {
+        points: points.map(p => ({ ...p, s: -p.s || 0 })).reverse(), ends: [...ends].reverse(), turned: !turned,
+        // The electrons that have moved are now counted from the other end
+        orbitals: orbitals?.map(o => ({ ...o, from: o.to, to: o.from, moved: [...o.back].reverse(), back: [...o.moved].reverse() })),
+    };
+}
+
 // What to be careful with in the energies of the ends, or ''
 export function warnPath(ends) {
     const lost = ends.flatMap((e, k) => (e.converged ? [] : [['start', 'end'][k]]));
@@ -100,19 +109,13 @@ export function createReaction(now, { fillTable, show, getPoint, onTurn }) {
         $('barriers-note').textContent = `At ${temperature} K and ${pressure} atm, as set for Vibrations, under Thermochemistry.`;
     }
 
-    // The same path in the other direction
     $('turn').addEventListener('click', () => {
         if (!now.result?.path?.points) return;
-        const { points, ends, orbitals } = now.result.path;
         const point = getPoint();
-        // The electrons that have moved are now counted from the other end
-        now.result.path = {
-            points: points.map(p => ({ ...p, s: -p.s || 0 })).reverse(), ends: [...ends].reverse(),
-            orbitals: orbitals?.map(o => ({ ...o, from: o.to, to: o.from, moved: [...o.back].reverse(), back: [...o.moved].reverse() })),
-        };
+        now.result.path = turnPath(now.result.path);
         showPath();
         onTurn();
-        if (point !== undefined) show({ point: points.length - 1 - point });
+        if (point !== undefined) show({ point: now.result.path.points.length - 1 - point });
     });
 
     return { show: showPath, showBarriers };

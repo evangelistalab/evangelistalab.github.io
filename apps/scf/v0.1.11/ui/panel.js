@@ -60,15 +60,19 @@ export function createPanel() {
     // The fields of an input for the engine, in its order, or an error if something is wrong. With excited, those for
     // excited states are not null
     function read({ excited = false } = {}) {
-        const [charge, multiplicity, count] = ['charge', 'multiplicity', 'count'].map(id => Number($(id).value));
+        const [charge, multiplicity] = ['charge', 'multiplicity'].map(id => Number($(id).value));
+        const { count } = getStates();
         if (!Number.isInteger(charge)) throw new Mistake('The charge must be a whole number.', 'charge');
         if (!Number.isInteger(multiplicity) || multiplicity < 1) throw new Mistake('The multiplicity must be a whole number, 1 or more.', 'multiplicity');
         if (excited && !(Number.isInteger(count) && count >= 1 && count <= 100)) throw new Mistake('Ask for 1 to 100 excited states.', 'count');
         return {
             atoms: parseGeometry($('geometry').value), charge, multiplicity, ...getLevel(), grid: $('grid').value, guess: $('guess').value, gpu: $('gpu').value === 'use',
-            excited: excited ? { count, spins: $('spins').value, tamm: $('theory').value === 'tamm', edge: $('edge').value || null } : null,
+            excited: excited ? getStates() : null,
         };
     }
+
+    // The options of the excited states on the page now, even if they are wrong
+    const getStates = () => ({ count: Number($('count').value), spins: $('spins').value, tamm: $('theory').value === 'tamm', edge: $('edge').value || null });
 
     // What is wrong with the electrons of an input, as a Mistake, or null
     function findMistake({ atoms, charge, multiplicity }) {
@@ -80,8 +84,9 @@ export function createPanel() {
         return new Mistake(`${plural(electrons, 'electron')} ${electrons === 1 ? 'needs' : 'need'} an ${odd ? 'even' : 'odd'} multiplicity: ${choice}. Or check the charge.`, 'multiplicity');
     }
 
-    // Show what is wrong with the input, { message, field, line }, next to its field; or that nothing is, with null
+    // Show what is wrong with the input, { message, field, line, repair }, next to its field; or that nothing is, with null
     let marked = null;
+    let repair = null;
     function mark(problem) {
         marked = problem?.field ?? null;
         for (const id of ['geometry', 'charge', 'multiplicity', 'count']) {
@@ -90,6 +95,9 @@ export function createPanel() {
         }
         $('geometry-error').textContent = marked === 'geometry' ? problem.message : '';
         $('electrons-error').textContent = ['charge', 'multiplicity'].includes(marked) ? problem.message : '';
+        repair = problem?.repair ?? null;
+        $('repair').hidden = !repair;
+        $('repair').textContent = repair?.label ?? '';
     }
 
     // Go to the field with the mistake
@@ -112,9 +120,12 @@ export function createPanel() {
             $('dispersion').disabled = false;
             $('dispersion').value = input.dispersion ? 'd3' : 'none';
         }
-        if (!input.excited) return;
+        if (input.excited) writeStates(input.excited);
+    }
+
+    // Put the options of excited states there
+    function writeStates({ edge, count, spins, tamm }) {
         updateEdges();
-        const { edge, count, spins, tamm } = input.excited;
         [$('edge').value, $('count').value, $('spins').value, $('theory').value] = [edge ?? '', count, spins, tamm ? 'tamm' : 'full'];
     }
 
@@ -207,11 +218,18 @@ export function createPanel() {
         updateEdges();
         showCounts();
     });
+    // As if somebody had written it
+    $('repair').addEventListener('click', () => {
+        const box = $('geometry');
+        box.value = repair.text;
+        box.focus();
+        for (const type of ['input', 'change']) box.dispatchEvent(new Event(type, { bubbles: true }));
+    });
     // The number of states, for each kind of electrons
     const electrons = () => ($('edge').value ? 'edge' : 'valence');
     $('edge').addEventListener('change', () => { $('count').value = counts[electrons()]; });
     $('count').addEventListener('change', () => { counts[electrons()] = $('count').value; });
     $('count').addEventListener('input', () => marked === 'count' && mark(null));
 
-    return { getAtoms, writeGeometry, tidyGeometry, getLevel, read, write, findMistake, mark, visit, update, showBrief, setOpen };
+    return { getAtoms, writeGeometry, tidyGeometry, getLevel, getStates, read, write, writeStates, findMistake, mark, visit, update, showBrief, setOpen };
 }

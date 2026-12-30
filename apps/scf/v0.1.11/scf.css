@@ -71,7 +71,9 @@
 }
 
 .qc-results.qc-stale .qc-pane:not(#qc-pane-convergence, #qc-pane-conformers, #qc-pane-averages, .qc-live),
-.qc-other #qc-conformer-list {
+.qc-other #qc-conformer-list,
+#qc-pane-excited.qc-old .qc-split,
+#qc-pane-interaction.qc-old :is(#qc-interactions, #qc-parts td:last-child) {
     opacity: 0.45;
 }
 
@@ -116,7 +118,7 @@
 .qc-chip {
     flex: none;
     padding: 0 10px;
-    font: 600 14px/1.5 var(--font);
+    font: 600 14px/22px var(--font);             /* 24 px high, the least for a target */
     color: var(--navy);
     background: none;
     border: 1px solid var(--edge);
@@ -152,7 +154,7 @@
 .qc-icon {
     flex: none;
     align-self: center;
-    padding: 3px;
+    padding: 3.5px;
     color: var(--gray);
     background: none;
     border: 0;
@@ -195,6 +197,10 @@
 .qc-small.qc-error {
     margin: 0 0 8px;
     color: var(--red);
+}
+
+.qc-small.qc-above {
+    margin: 0 0 8px;
 }
 
 /* Input */
@@ -585,7 +591,7 @@
 .qc-tile[data-kind="done"] span { color: var(--green); }
 .qc-tile:is([data-kind="warning"], [data-kind="old"]) span { color: #a85d00; }
 .qc-tile[data-kind="busy"] span { color: var(--blue); }
-.qc-running .qc-tile:not([data-kind="busy"]) span { opacity: 0.45; }
+.qc-running .qc-tile:not([data-kind="busy"]) > span { opacity: 0.45; }
 
 .qc-results-head {
     display: flex;
@@ -728,6 +734,11 @@
    the iterations and the path are those of the calculation that runs */
 .qc-source {
     margin-bottom: 10px;
+}
+
+.qc-source:empty,
+#qc-pane-excited.qc-old #qc-excited-count {
+    display: none;
 }
 
 .qc-results:has(:is(#qc-pane-conformers, #qc-pane-averages):not([hidden])) .qc-source,
@@ -983,7 +994,7 @@
     width: 5em;                 /* the same for Play and Stop */
 }
 
-/* Leaves only the caption of the 3D view, on narrow screens */
+/* Leaves only the caption of the 3D view, where that is above the results */
 .qc-fold {
     display: none;
     flex: none;
@@ -1337,7 +1348,8 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     margin-bottom: 8px;
 }
 
-#qc-restore {
+#qc-restore,
+#qc-repair {
     margin: 0 0 8px;
 }
 
@@ -1388,10 +1400,35 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     color: var(--light-gray);
 }
 
+/* The charges and multiplicities of molecules */
+#qc-parts input {
+    width: 72px;
+    padding: 1px 4px;
+}
+
+/* If its numbers are too long even so, it scrolls, and the names of the rows stay */
+.qc-wide-table {
+    overflow-x: auto;
+}
+
+.qc-wide-table tbody th {
+    position: sticky;
+    left: 0;
+    background: #ffffff;
+}
+
+.qc-wide-table .qc-points:is(:hover, :focus) th {
+    background: inherit;
+}
+
 /* On a phone, the columns for the charges are as wide as their names need */
 @container (max-width: 480px) {
-    .qc-schemes :is(th, td) {
+    :is(.qc-schemes, .qc-wide-table) :is(th, td) {
         padding: 3px 2px;
+    }
+
+    #qc-parts input {
+        width: 58px;
     }
 
     .qc-schemes :is(th, td):nth-child(1) { width: 11%; }
@@ -1403,11 +1440,11 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 }
 
 @container (max-width: 330px) {
-    .qc-schemes :is(tbody, thead) :is(th, td) {
+    :is(.qc-schemes, .qc-wide-table) :is(tbody, thead) :is(th, td) {
         font-size: 13px;
     }
 
-    .qc-schemes thead tr th {
+    :is(.qc-schemes, .qc-wide-table) thead tr th {
         font-size: 12px;
     }
 
@@ -1438,11 +1475,6 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     color: var(--navy);
 }
 
-#qc-parts input {
-    width: 72px;
-    padding: 1px 4px;
-}
-
 .qc-points:hover,
 .qc-points:focus {
     background: var(--picked);
@@ -1464,11 +1496,11 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 .qc-pdf {
     position: absolute;
     right: 0;
-    bottom: -3px;
+    bottom: -6px;
     display: flex;
     gap: 3px;
     align-items: center;
-    padding: 2px 4px;
+    padding: 5px 4px;
     font: 600 11px/1 var(--font);
 }
 
@@ -1696,8 +1728,41 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 }
 
 @media (max-width: 1100px) {
-    .qc-app {
-        grid-template: "input tasks" auto "input view" auto "input results" 1fr / 280px minmax(0, 1fr);
+    .qc-viewer {
+        height: clamp(170px, 28vh, 340px);
+    }
+
+    /* Room for the button next to the caption */
+    .qc-caption {
+        align-items: center;
+    }
+
+    .qc-shown {
+        flex: 1;
+        line-height: 1.3;
+    }
+
+    .qc-fold {
+        display: flex;
+    }
+
+    /* Out of sight, but still there for a picture of it */
+    .qc-folded .qc-viewer {
+        position: absolute;
+        left: -9999px;
+        width: calc(100% - 20px);
+    }
+
+    .qc-folded > :not(.qc-viewer, .qc-caption) {
+        display: none;
+    }
+
+    .qc-folded .qc-caption {
+        margin: 0;
+    }
+
+    .qc-folded .qc-shown {
+        text-align: left;
     }
 
     /* The buttons on one line, and how it goes below */
@@ -1712,6 +1777,39 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 
     .qc-groups {
         order: -2;
+    }
+}
+
+/* The 3D view stays in sight above the results. A page that scrolls to something with the focus leaves room for it */
+@media (max-width: 1100px) and (min-height: 600px) {
+    .qc-view {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+    }
+
+    :root {
+        scroll-padding-top: var(--qc-view, 0);
+    }
+}
+
+/* The input on the left. This is not a grid, where the 3D view could not stick beyond its own cell */
+@media (min-width: 801px) and (max-width: 1100px) {
+    .qc-app {
+        display: flow-root;
+    }
+
+    .qc-input {
+        float: left;
+        width: 280px;
+    }
+
+    :is(.qc-tasks, .qc-view, .qc-results) {
+        margin-left: 294px;
+    }
+
+    :is(.qc-view, .qc-results) {
+        margin-top: 14px;
     }
 }
 
@@ -1757,7 +1855,6 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 }
 
 @media (max-width: 800px) {
-    /* Not a grid, where the 3D view could not stick beyond its own cell */
     .qc-app {
         display: flex;
         flex-direction: column;
@@ -1784,38 +1881,8 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
         flex-basis: 120px;
     }
 
-    /* Room for the button next to the caption */
-    .qc-caption {
-        align-items: center;
-    }
-
     .qc-shown {
-        flex: 1;
         font-size: 15px;
-        line-height: 1.3;
-    }
-
-    .qc-fold {
-        display: flex;
-    }
-
-    /* Out of sight, but still there for a picture of it */
-    .qc-folded .qc-viewer {
-        position: absolute;
-        left: -9999px;
-        width: calc(100% - 20px);
-    }
-
-    .qc-folded > :not(.qc-viewer, .qc-caption) {
-        display: none;
-    }
-
-    .qc-folded .qc-caption {
-        margin: 0;
-    }
-
-    .qc-folded .qc-shown {
-        text-align: left;
     }
 
     .qc-brief {
@@ -1831,13 +1898,16 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     }
 }
 
-/* On a phone, the 3D view stays in sight above the results */
 @media (max-width: 800px) and (min-height: 600px) {
     .qc-view {
-        position: sticky;
-        top: 0;
-        z-index: 1;
         padding: 6px 10px;
+    }
+}
+
+/* No room for all of the text in a tile */
+@media (max-width: 379px) {
+    .qc-more {
+        display: none;
     }
 }
 

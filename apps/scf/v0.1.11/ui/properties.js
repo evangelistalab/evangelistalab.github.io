@@ -9,11 +9,17 @@ const KINDS = ['bond', 'lone', 'core'];         // of bond orbitals, in the orde
 // How much exact exchange there is, at short and at long distances if that differs
 const share = ({ exx, long }) => (long ? `${Math.round(100 * exx)}–${percent(exx + long)}` : percent(exx));
 
-// Highest occupied and lowest empty orbital of either spin, in Eh; null if none
+// Highest occupied and lowest empty orbital of either spin, in Eh, or null if none; and which these are, in words if the
+// spins have orbitals of their own
 export function frontierOf({ orbitals }) {
-    const homo = Math.max(...orbitals.map(({ eps, no }) => (no ? eps[no - 1] : -Infinity)));
-    const lumo = Math.min(...orbitals.map(({ eps, no }) => eps[no] ?? Infinity));
-    return { homo, lumo: Number.isFinite(lumo) ? lumo : null, gap: Number.isFinite(lumo) ? `${electronvolts(lumo - homo)} eV` : null };
+    const homos = orbitals.map(({ eps, no }) => (no ? eps[no - 1] : -Infinity));
+    const lumos = orbitals.map(({ eps, no }) => eps[no] ?? Infinity);
+    const [homo, lumo] = [Math.max(...homos), Math.min(...lumos)];
+    const which = (spin, above) => (orbitals.length > 1 ? ` (${'αβ'[spin]}, orbital ${orbitals[spin].no + above})` : '');
+    return {
+        homo, lumo: Number.isFinite(lumo) ? lumo : null, gap: Number.isFinite(lumo) ? `${electronvolts(lumo - homo)} eV` : null,
+        whichHomo: which(homos.indexOf(homo), 0), whichLumo: which(lumos.indexOf(lumo), 1),
+    };
 }
 
 function showEnergy({ result, input }, fillTable) {
@@ -82,12 +88,12 @@ function showAtoms({ result: { bonding, properties }, atoms }, fillTable) {
 
 function showElectronic({ result, input, atoms }, fillTable) {
     const { dipole, quadrupole, extent, s2 } = result.properties;
-    const { homo, lumo, gap } = frontierOf(result);
+    const { homo, lumo, gap, whichHomo, whichLumo } = frontierOf(result);
     const chi = -(homo + lumo) / 2;
     const some = (values, digits) => values.map(v => fixed(v, digits)).join(', ');
     fillTable('frontier', [
-        ['HOMO energy', `${electronvolts(homo)} eV`],
-        ...(gap ? [['LUMO energy', `${electronvolts(lumo)} eV`], ['HOMO–LUMO gap', gap, { strong: true }],
+        [`HOMO energy${whichHomo}`, `${electronvolts(homo)} eV`],
+        ...(gap ? [[`LUMO energy${whichLumo}`, `${electronvolts(lumo)} eV`], ['HOMO–LUMO gap', gap, { strong: true }],
             ['Electronegativity', `${electronvolts(chi)} eV`], ['Electrophilicity', `${electronvolts(chi ** 2 / 2 / (lumo - homo))} eV`]] : []),
     ]);
     const mixed = [1, 2, 5].map(k => quadrupole[k]);

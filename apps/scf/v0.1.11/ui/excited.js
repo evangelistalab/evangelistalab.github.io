@@ -1,6 +1,6 @@
 // Excited states: their list, and their spectrum.
 
-import { $, choose, fixed, isPressed, percent, pickList, signed, tellValue } from './dom.js';
+import { $, choose, fixed, isPressed, listOf, percent, pickList, plural, signed, tellValue } from './dom.js';
 import { drawElectronic } from './charts.js';
 import { electronvolts, nanometers, stateName, transitionNames } from './names.js';
 import { EV, ROTATORY, isChiral } from '../engine/index.js';
@@ -12,6 +12,28 @@ export function warnExcited({ restricted, excited: { states, unstable, tamm } },
         ...unstable.map(kind => `The ground state is not stable towards ${kind ? `${kind} ` : ''}excitations, so they have no meaningful energy.${other}`),
         ...(!restricted && states.some(s => s.energy * EV < 0.1) ? ['Another state has nearly the same energy as the ground state, so these energies are only a rough guide.'] : []),
     ].join(' ');
+}
+
+// Why there are more or fewer states than somebody asked for, or ''. The engine keeps all that have the same energy as the last one
+export function explainCount(excited) {
+    const { states, count } = excited;
+    const nameOf = k => `${states[k].spin && !excited.edge ? '' : 'state '}${stateName(excited, k)}`;
+    const why = [...new Set(states.map(s => s.spin))].flatMap(spin => {
+        const mine = [...states.keys()].filter(k => states[k].spin === spin);
+        if (mine.length < count) return [`There are no more than ${plural(mine.length, spin ?? 'state')} in this basis set.`];
+        const more = mine.slice(count).map(nameOf);
+        if (!more.length) return [];
+        const text = `${listOf(more)} ${more.length > 1 ? 'have' : 'has'} the same energy as ${nameOf(mine[count - 1])}, so ${more.length > 1 ? 'they are' : 'it is'} included.`;
+        return [text[0].toUpperCase() + text.slice(1)];
+    });
+    return why.length ? `Requested: ${plural(count, 'state')}${excited.spins === 'both' && states.some(s => s.spin) ? ' of each spin' : ''}. ${why.join(' ')}` : '';
+}
+
+// What the states on the page are, if there are other options now
+export function describeStates({ result: { restricted, excited: { count, spins, tamm, edge } }, input: { method } }) {
+    const theory = method === 'hf' ? ['full TDHF', 'CIS'] : ['full TDDFT', 'the Tamm–Dancoff approximation'];
+    const what = !restricted ? plural(count, 'state') : spins === 'both' ? `${plural(count, 'singlet')} and ${plural(count, 'triplet')}` : plural(count, spins);
+    return `These states are from before, for ${what}${edge ? ` from ${edge} 1s` : ''} with ${theory[Number(tamm)]}. Calculate again to update them.`;
 }
 
 // now: as in results.js; show(what) puts something in the 3D view. Returns what shows the states of a new result
@@ -26,6 +48,7 @@ export function createExcited(now, { show }) {
         const { states, unstable, edge } = result.excited;
         const dichroism = isDichroism(edge);
         $('excited-warning').textContent = warnExcited(result, now.input);
+        $('excited-count').textContent = explainCount(result.excited);
         $('strength').textContent = dichroism ? 'R' : 'f';
         $('strength').title = dichroism ? 'Rotatory strength (10⁻⁴⁰ esu² cm²)' : 'Oscillator strength';
         $('pane-excited').classList.toggle('qc-edge', Boolean(edge));

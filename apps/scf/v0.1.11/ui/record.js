@@ -1,8 +1,8 @@
 // A calculation in a few lines of text, to paste in a notebook or a message: enough to know what was calculated, what
 // came out of it, and what to be careful with. The numbers are those on the page.
 
-import { fixed, plural, wavenumber } from './dom.js';
-import { warnExcited } from './excited.js';
+import { fixed, plural, signed, wavenumber } from './dom.js';
+import { explainCount, warnExcited } from './excited.js';
 import { formatGeometry } from './geometry.js';
 import { atomName, electronvolts, formulaOf, levelOf, nanometers, stateName } from './names.js';
 import { describePoint } from './point.js';
@@ -69,6 +69,7 @@ function writeStates({ excited }) {
     const strongest = largestOf(states.map(s => s.strength));
     return [
         `Excited states: ${states.length} (${kind})`,
+        ...[explainCount(excited)].filter(Boolean),
         `First excitation: ${describe(0)}`,
         ...(states[strongest].strength > 5e-4 ? [`Strongest absorption of these: ${strongest ? describe(strongest) : 'the first'}`] : []),
     ];
@@ -81,6 +82,20 @@ function writeMagnetic({ atoms, input, result: { magnetic, properties: { nuclei 
         ...(magnetic?.g ? [`Mean g-factor: ${fixed(G_ELECTRON + magnetic.shift, 5)}`] : []),
         ...(couplings[k] ? [`Largest isotropic hyperfine coupling: ${atomName(atoms, k)}, ${fixed(couplings[k], 1)} MHz`] : []),
         ...(magnetic?.shieldings ? ['H', 'C'].flatMap(symbol => describeShifts(symbol, atoms, magnetic, input) ?? []).map(text => `Chemical shifts: ${text}, relative to tetramethylsilane`) : []),
+    ];
+}
+
+// Numbers of atoms, such as '1-3, 7'
+function rangesOf(atoms) {
+    const starts = atoms.filter((i, k) => atoms[k - 1] !== i - 1);
+    const ends = atoms.filter((i, k) => atoms[k + 1] !== i + 1);
+    return starts.map((i, k) => (ends[k] === i ? `${i + 1}` : `${i + 1}-${ends[k] + 1}`)).join(', ');
+}
+
+function writeInteraction({ atoms, result: { interaction: { energy, uncorrected, parts } } }) {
+    return [
+        `Interaction energy: ${kj(energy)} with the counterpoise correction, ${kj(uncorrected)} without it, between`,
+        ...parts.map(p => `- ${formulaOf(p.atoms.map(i => atoms[i]))}, atoms ${rangesOf(p.atoms)}: charge ${signed(p.charge, 0)}, multiplicity ${p.multiplicity}`),
     ];
 }
 
@@ -99,20 +114,32 @@ function writePath({ energy, path: { points, ends } }) {
 function writeResults(now, conditions) {
     const { input, result } = now;
     const { energy, solvation, properties: { dipole, s2 }, vibrations, excited, interaction, path } = result;
-    const { homo, lumo, gap } = frontierOf(result);
+    const { homo, lumo, gap, whichHomo, whichLumo } = frontierOf(result);
     return [
+        ...(result.conformers ? [`Conformer: the one of lowest energy of ${result.conformers.length}, with the geometry below`] : []),
         `Total energy: ${fixed(energy.total, 6)} Eh`,
         ...(typeof solvation === 'number' ? [`Solvation energy: ${kj(solvation)}`] : []),
-        `HOMO energy: ${electronvolts(homo)} eV`,
-        ...(gap ? [`LUMO energy: ${electronvolts(lumo)} eV`, `HOMO–LUMO gap: ${gap}`] : []),
+        `HOMO energy${whichHomo}: ${electronvolts(homo)} eV`,
+        ...(gap ? [`LUMO energy${whichLumo}: ${electronvolts(lumo)} eV`, `HOMO–LUMO gap: ${gap}`] : []),
         ...(input.charge ? [] : [`Dipole moment: ${fixed(Math.hypot(...dipole), 3)} D`]),
         ...(s2 === null ? [] : [`⟨S²⟩: ${fixed(s2, 4)}`]),
         ...(vibrations?.modes ? writeVibrations(now, conditions) : []),
         ...(excited?.states ? writeStates(result) : []),
         ...writeMagnetic(now),
-        ...(interaction?.parts ? [`Interaction energy: ${kj(interaction.energy)} with the counterpoise correction, ${kj(interaction.uncorrected)} without it`] : []),
+        ...(interaction?.parts ? writeInteraction(now) : []),
         ...(path?.points ? writePath(result) : []),
-        ...(input.conformers ? [`Conformer: the one of lowest energy of ${input.conformers.length}`] : []),
+    ];
+}
+
+// An average over conformers, as from collect of averages.js
+function writeAverage({ level, optimized, temperature, free, shares, lines, warnings }) {
+    return [
+        `Average over the conformers, ${level}`,
+        `Geometries: ${optimized ? 'optimized with this method' : 'from GFN2-xTB'}`,
+        `Temperature: ${temperature} K`,
+        `Conformers and their shares: ${shares}`,
+        `Shares from: ${free ? 'Gibbs energies at 1 atm' : 'energies without vibrations'}, and the number of ways to have each shape`,
+        ...lines, ...warnings,
     ];
 }
 
@@ -135,8 +162,8 @@ function findWarnings({ input, result }) {
 }
 
 // done: { input, result } of a calculation that ended, and when, a date; conditions: as from results.getConditions();
-// program: its name and version
-export function writeRecord({ input, result, when }, { conditions, program }) {
+// averages: over the conformers of this molecule, as from collect of averages.js; program: its name and version
+export function writeRecord({ input, result, when }, { conditions, averages = [], program }) {
     const now = { input, result, atoms: result.atoms };
     const two = k => String(k).padStart(2, '0');
     const date = `${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())} ${two(when.getHours())}:${two(when.getMinutes())}`;
@@ -146,6 +173,7 @@ export function writeRecord({ input, result, when }, { conditions, program }) {
         ['Calculation', ...writeModel(now)],
         ['Convergence', ...writeConvergence(now)],
         ['Results', ...writeResults(now, conditions)],
+        ...averages.map(writeAverage),
         ...(warnings.length ? [['Warnings', ...warnings.map(warning => `- ${warning}`)]] : []),
         [`Geometry (Å), ${plural(result.atoms.length, 'atom')}`, formatGeometry(result.atoms)],
     ].map(lines => lines.join('\n')).join('\n\n');

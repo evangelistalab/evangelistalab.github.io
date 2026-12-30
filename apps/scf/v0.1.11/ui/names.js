@@ -1,6 +1,6 @@
 // What the 3D view can show, and the names of orbitals, states and methods.
 
-import { fixed, subscript, superscript } from './dom.js';
+import { fixed, listOf, signed, subscript, superscript } from './dom.js';
 import { BASES, CM, EV, METHODS, SOLVENTS } from '../engine/index.js';
 
 // Something to show is { orbital, spin }, { local, spin } for a bond orbital, { density: 'total', 'spin' or 'potential' },
@@ -57,6 +57,10 @@ export function stateName({ states, edge }, k) {
 
 // What a calculation of these excited states was asked for
 export const optionsOf = ({ count, spins, tamm, edge }) => ({ count, spins, tamm, edge });
+
+// Charges and multiplicities of the molecules in an interaction energy, such as 'charges 0 and 0, multiplicities 1 and 1'
+export const describeParts = parts => ['charge', 'multiplicity'].map(key => `${{ charge: 'charges', multiplicity: 'multiplicities' }[key]} ${
+    listOf(parts.map(p => (key === 'charge' ? signed(p[key], 0) : String(p[key]))))}`).join(', ');
 
 // Such as B3LYP/def2-SVP, or B3LYP/def2-SVP in water
 export const levelOf = ({ method, dispersion, basis, solvent }) => {

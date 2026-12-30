@@ -182,6 +182,8 @@ export function createView(evaluate, tell) {
         $('shown').textContent = shown ? caption(shown) : result ? 'Select an orbital under Orbitals to see it here' : '';
         $('shown').classList.toggle('qc-idle', !shown);
         $('hide').hidden = !shown;
+        if (shown) $('hide').title = $('hide').ariaLabel = nameHiding(shown);
+        $('signs').hidden = shown?.orbital === undefined && shown?.local === undefined;
         $('isovalue').disabled = !shown;
         for (const id of FIELDS.keys()) $(id).disabled = !result;
         if (shown?.state !== undefined) drawPairs();
@@ -208,6 +210,15 @@ export function createView(evaluate, tell) {
         }
         const { eps, no } = result.orbitals[spin];
         return `Orbital ${orbital + 1}${spinName(spin, result.restricted)} · ${orbitalName(orbital, no)} · ${fixed(eps[orbital], 4)} Eh`;
+    }
+
+    // What the button next to the caption does
+    function nameHiding({ density, mode, state, change, point, flow }) {
+        if (point !== undefined && flow === null) return 'Leave the reaction path';
+        if (mode !== undefined) return 'Stop showing the vibration';
+        if (density) return `Hide the ${{ total: 'electron density', spin: 'spin density', potential: 'electrostatic potential' }[density]}`;
+        if (state !== undefined) return change ? 'Hide the density change' : 'Hide the hole and the electron';
+        return 'Hide the orbital';
     }
 
     // Buttons for the pairs of natural orbitals of a state, and its density change
@@ -293,13 +304,17 @@ export function createView(evaluate, tell) {
         $('viewer').querySelector('canvas').focus({ preventScroll: true });       // this button is gone
     });
 
-    // On a phone, only the caption stays, for more room below
+    const panel = $('viewer').closest('.qc-view');
+    // Where the view is above the results, only its caption stays, for more room below
     $('fold').addEventListener('click', () => {
-        const folded = $('viewer').closest('.qc-view').classList.toggle('qc-folded');
+        const folded = panel.classList.toggle('qc-folded');
         $('fold').setAttribute('aria-expanded', !folded);
         $('fold').textContent = folded ? 'Show' : 'Fold';
         $('fold').setAttribute('aria-label', `${$('fold').textContent} the 3D view`);
     });
+
+    // How much of the window it takes there, for scf.css
+    new ResizeObserver(() => document.documentElement.style.setProperty('--qc-view', `${panel.offsetHeight + 8}px`)).observe(panel);
 
     return {
         show,
