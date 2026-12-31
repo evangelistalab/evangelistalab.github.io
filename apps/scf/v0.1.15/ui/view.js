@@ -26,7 +26,7 @@ export function createView(evaluate, tell) {
     let shown = null;
     let plain = false;              // does the user want to see only the molecule?
     let home = [];                  // the atoms that what is shown belongs to
-    let draft = null;               // others that are there now, which the user is writing: { atoms, before: what was shown }
+    let draft = null;               // others that are there now, which the user is writing or has picked: { atoms, name, before: what was shown }
     const shares = { orbital: 85, total: 95 };          // the first is for all but the total density
     let drawn = null;               // the fields in the view, with what they are, the box and their contours
     let latest = 0;                 // id of the latest field asked for
@@ -157,11 +157,11 @@ export function createView(evaluate, tell) {
     }
 
     // Show atoms that have no results yet, or with null go back to those before, and to what was shown of them
-    function preview(atoms) {
+    function preview(atoms, name = 'New geometry, not calculated yet') {
         if (atoms) {
             const before = draft ? draft.before : shown;
             if (shown) hide();
-            draft = { atoms, before };
+            draft = { atoms, name, before };
             viewer.setMolecule(atoms, { keepSize: true });
         } else if (draft) {
             const { before } = draft;
@@ -244,7 +244,7 @@ export function createView(evaluate, tell) {
             $('place').setAttribute('aria-valuetext', `Point ${shown.point + 1} of ${result.path.points.length}. ${caption(shown)}`);
         }
         $('pairs').hidden = shown?.state === undefined;
-        $('shown').textContent = shown ? caption(shown) : draft ? 'New geometry, not calculated yet' : result ? 'Select an orbital under Orbitals to see it here' : '';
+        $('shown').textContent = shown ? caption(shown) : draft ? draft.name : result ? 'Select an orbital under Orbitals to see it here' : '';
         $('shown').classList.toggle('qc-idle', !shown);
         $('iso').classList.toggle('qc-off', !shown);
         $('hide').hidden = !shown;

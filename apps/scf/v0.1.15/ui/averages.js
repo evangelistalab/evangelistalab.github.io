@@ -1,7 +1,8 @@
 // The spectra of a flexible molecule: averages over its conformers, by their shares at a temperature.
 
-import { $, choose, fixed, isPressed, listOf, percent, signed, tellValue } from './dom.js';
+import { $, choose, fixed, isPressed, listOf, percent, plural, signed, tellValue } from './dom.js';
 import { drawElectronic, drawVibrations } from './charts.js';
+import { theoryOf } from './excited.js';
 import { atomName, electronvolts, nanometers } from './names.js';
 import { createNMR, findSplitting } from './nmr.js';
 import { tableWriter } from './tables.js';
@@ -188,6 +189,12 @@ export function createAverages({ calculate, pick, getTemperature, highlight }) {
         ];
     }
 
+    // Such as '10 singlets, full TDDFT (linear response)'
+    function tellStates([{ states }], { count, spins, tamm, edge }, method) {
+        const kinds = !states.some(s => s.spin) ? ['state'] : spins === 'both' ? ['singlet', 'triplet'] : [spins];
+        return `${kinds.map(kind => plural(count, kind)).join(' and ')}${edge ? ` from the 1s electrons of ${edge}` : ''}, ${theoryOf(method, tamm)}`;
+    }
+
     function writeSpectrum(name, { members, mirrored }, shares) {
         const { name: title, spectrum, dichroism, strengthOf, tell } = KINDS[name];
         const heading = `Average ${title} spectrum`;
@@ -230,14 +237,14 @@ export function createAverages({ calculate, pick, getTemperature, highlight }) {
             if (what === 'raman') delete averages.vibrations;
             if (!Object.values(KINDS[kind]).includes(what) && !(kind === 'nmr' && what === 'couplings')) kind = { vibrations: 'ir', raman: 'raman', excited: 'uv' }[what] ?? 'nmr';
         },
-        // All averages, for the summary: { level, optimized, temperature, free, shares, lines, warnings }. free: do the shares come
-        // from Gibbs energies? shares, the values in lines and the warnings are text
+        // All averages, for the summary: { level, optimized, states, temperature, free, shares, lines, warnings }. states: which
+        // excited ones, or null. free: do the shares come from Gibbs energies? shares, the values in lines and the warnings are text
         collect: () => Object.entries(averages).map(([what, average]) => {
-            const { members, level, optimized, total } = average;
+            const { members, level, optimized, total, input: { method, excited } } = average;
             const shares = sharesOf(average);
             const kinds = { vibrations: ['ir', 'vcd'], raman: ['ir', 'raman', 'vcd'], excited: ['uv', 'cd'] }[what] ?? ['nmr'];
             return {
-                level, optimized, temperature: getTemperature(), free: isFree(average), shares: listShares(members, shares),
+                level, optimized, states: what === 'excited' ? tellStates(members, excited, method) : null, temperature: getTemperature(), free: isFree(average), shares: listShares(members, shares),
                 lines: kinds.flatMap(name => (name === 'nmr' ? writeNMR(average, shares) : writeSpectrum(name, average, shares))),
                 warnings: [...(total ? [coverage(average)] : []), ...findWarnings(average)].filter(Boolean),
             };

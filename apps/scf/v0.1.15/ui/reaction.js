@@ -4,7 +4,7 @@ import { $, all, duration, el, fixed, isPicked, pickList, scientific } from './d
 import { drawFlow, drawPath } from './charts.js';
 import { distanceOf } from './geometry.js';
 import { atomNames, flowName, formulaOf, spinName } from './names.js';
-import { KJ, findBonds, findMolecules, rateConstant } from '../engine/index.js';
+import { ATM, KJ, findBonds, findMolecules, rateConstant, symmetryNumber, thermochemistry } from '../engine/index.js';
 
 // While the program goes along a path: [{ side, s, energy, atoms }], from the top on
 export function drawProfile(points) {
@@ -48,6 +48,24 @@ export function warnPath(ends) {
     ].join(' ');
 }
 
+// What the barriers of a path come from: for the start, the transition state and the end, its energy, its symmetry number,
+// and what thermochemistry returns for it if its modes are known; and the rate constants both ways, which can be NaN. The
+// symmetry number of the conditions is that of the transition state
+export function findRates({ energy, atoms, vibrations: { modes }, path: { ends } }, multiplicity, { temperature, pressure, symmetry }) {
+    const [start, top, end] = [ends[0], { energy: energy.total, atoms, modes, symmetry }, ends[1]].map(its => {
+        const rotations = its.symmetry ?? symmetryNumber(its.atoms);
+        return { energy: its.energy, symmetry: rotations, ...(its.modes && thermochemistry(its.atoms, its.modes.map(m => m.frequency), multiplicity, { temperature, pressure: pressure * ATM, symmetry: rotations })) };
+    });
+    const rates = [start, end].map(from => rateConstant(top.energy + top.gibbs - from.energy - from.gibbs, modes[0].frequency, temperature));
+    return { three: [start, top, end], rates };
+}
+
+// Which symmetry numbers these have, in words
+export function tellSymmetry([start, top, end], atoms) {
+    const found = symmetryNumber(atoms);
+    return `${start.symmetry} for the start, ${top.symmetry} for the transition state${top.symmetry === found ? '' : ` (detected: ${found})`} and ${end.symmetry} for the end`;
+}
+
 // now: as in results.js; show(what) puts something in the 3D view, and getPoint() tells which point is there;
 // onTurn() is called when the direction of the path has changed
 export function createReaction(now, { fillTable, show, getPoint, onTurn }) {
@@ -87,15 +105,14 @@ export function createReaction(now, { fillTable, show, getPoint, onTurn }) {
         if (moving.length) drawFlow($('flow'), moving.map(({ key, title, moved }) => ({ key, title, rows: points.map((p, k) => [p.s, moved[k]]) })), pick);
     }
 
-    // Differences between the start, the transition state and the end, given their energies and
-    // what thermochemistry returns for each
-    function showBarriers(temperature, pressure, [start, top, end]) {
+    // Differences between the start, the transition state and the end. multiplicity and conditions: as for findRates
+    function showBarriers(multiplicity, conditions) {
+        const { three, rates } = findRates(now.result, multiplicity, conditions);
+        const [start, top, end] = three;
         const row = (label, value, options) => [label, [[start, top], [end, top], [start, end]].map(([a, b]) => {
             const difference = (value(b) - value(a)) * KJ;
             return Number.isFinite(difference) ? fixed(difference, 1) : '–';
         }), options];
-        const { frequency } = now.result.vibrations.modes[0];
-        const rates = [start, end].map(from => rateConstant(top.energy + top.gibbs - from.energy - from.gibbs, frequency, temperature));
         fillTable('barriers', [
             row('Energy', p => p.energy, { strong: true }),
             row('With zero-point energy', p => p.energy + p.zpe),
@@ -106,7 +123,8 @@ export function createReaction(now, { fillTable, show, getPoint, onTurn }) {
             ['Rate constant (1/s)', rates.map(k => (Number.isFinite(k) ? scientific(k) : '–'))],
             ['Half-life', rates.map(k => (Number.isFinite(k) ? duration(Math.LN2 / k) : '–'))],
         ]);
-        $('barriers-note').textContent = `At ${temperature} K and ${pressure} atm, as set for Vibrations, under Thermochemistry.`;
+        $('barriers-note').textContent = `At ${conditions.temperature} K and ${conditions.pressure} atm, with symmetry numbers of ${tellSymmetry(three, now.atoms)}. `
+            + 'Temperature, pressure and the number for the transition state are those under Vibrations, Thermochemistry.';
     }
 
     $('turn').addEventListener('click', () => {

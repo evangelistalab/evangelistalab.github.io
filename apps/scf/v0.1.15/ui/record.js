@@ -1,13 +1,13 @@
 // A calculation in a few lines of text, to paste in a notebook or a message: enough to know what was calculated, what
 // came out of it, and what to be careful with. The numbers are those on the page.
 
-import { fixed, plural, signed, wavenumber } from './dom.js';
-import { explainCount, warnExcited } from './excited.js';
+import { duration, fixed, plural, scientific, signed, wavenumber } from './dom.js';
+import { explainCount, theoryOf, warnExcited } from './excited.js';
 import { formatGeometry } from './geometry.js';
 import { atomName, electronvolts, formulaOf, levelOf, nanometers, stateName } from './names.js';
 import { describePoint } from './point.js';
 import { frontierOf } from './properties.js';
-import { findChanges, nameEnds, warnPath } from './reaction.js';
+import { findChanges, findRates, nameEnds, tellSymmetry, warnPath } from './reaction.js';
 import { describeShifts, describeSolution, largestOf } from './summary.js';
 import { ATM, BASES, G_ELECTRON, KJ, METHODS, SOLVENTS, VERSION, thermochemistry } from '../engine/index.js';
 
@@ -23,7 +23,7 @@ function writeModel({ input, result }) {
     return [
         `Charge: ${charge > 0 ? '+' : ''}${charge}`,
         `Multiplicity: ${multiplicity} (${plural(electrons, 'electron')}${core ? `, ${core} of them in effective core potentials` : ''})`,
-        `Method: ${method.name}`,
+        `Method: ${method.name}, ${result.restricted ? 'spin-restricted' : 'spin-unrestricted'}`,
         `Basis set: ${BASES[basis].name} (${plural(size.basis, 'function')}), with density fitting`,
         `Dispersion correction: ${method.d2 ? 'D2, part of the method' : method.vv10 ? 'VV10, part of the method' : dispersion ? 'D3(BJ)' : 'none'}`,
         `Solvent: ${SOLVENTS[solvent]?.name ?? 'none (gas phase)'}`,
@@ -47,31 +47,34 @@ function writeVibrations({ atoms, input, result }, { temperature, pressure, symm
     const { modes } = result.vibrations;
     if (!modes.length) return [];
     const [first, last] = [modes[0], modes.at(-1)].map(m => wavenumber(m.frequency));
-    const t = temperature > 0 && pressure > 0 && symmetry >= 1
-        && thermochemistry(atoms, modes.map(m => m.frequency), input.multiplicity, { temperature, pressure: pressure * ATM, symmetry });
+    const t = thermochemistry(atoms, modes.map(m => m.frequency), input.multiplicity, { temperature, pressure: pressure * ATM, symmetry });
     const E = result.energy.total;
     return [
         `Vibrations: ${plural(modes.length, 'mode')}, ${first === last ? first : `${first} to ${last}`} cm⁻¹ (harmonic, not scaled; i is imaginary)`,
-        ...(t ? [
-            `Zero-point energy: ${fixed(t.zpe * KJ, 2)} kJ/mol`,
-            `Enthalpy H: ${fixed(E + t.enthalpy, 6)} Eh, at ${temperature} K and ${pressure} atm`,
-            `Gibbs energy G: ${fixed(E + t.gibbs, 6)} Eh, at ${temperature} K and ${pressure} atm, symmetry number ${symmetry}`,
-        ] : []),
+        `Zero-point energy: ${fixed(t.zpe * KJ, 2)} kJ/mol`,
+        `Enthalpy H: ${fixed(E + t.enthalpy, 6)} Eh, at ${temperature} K and ${pressure} atm`,
+        `Gibbs energy G: ${fixed(E + t.gibbs, 6)} Eh, at ${temperature} K and ${pressure} atm, symmetry number ${symmetry}`,
     ];
 }
 
-function writeStates({ excited }) {
-    const { states, tamm, edge } = excited;
-    const kind = `${edge ? `${edge} K-edge, ` : ''}${tamm ? 'Tamm–Dancoff approximation' : 'linear response'}`;
-    if (!states.length) return [`Excited states: none found (${kind})`];
-    const describe = k => `${edge || !states[k].spin ? 'state ' : ''}${stateName(excited, k)}, ${electronvolts(states[k].energy)} eV (${nanometers(states[k].energy)} nm)${
+function writeStates({ input, result: { excited, restricted } }) {
+    const { states, spins: wanted, tamm, edge } = excited;
+    // In an open shell, the states are neither singlets nor triplets
+    const spins = !restricted ? [null] : wanted === 'both' ? ['singlet', 'triplet'] : [wanted];
+    const counts = spins.map(spin => plural(states.filter(s => s.spin === spin).length, spin ?? 'state'));
+    const theory = `Theory of the excited states: ${theoryOf(input.method, tamm)}`;
+    const heading = `Excited states: ${states.length ? counts.join(' and ') : `no ${spins.map(spin => `${spin ?? 'state'}s`).join(' or ')} found`}${restricted ? '' : ', without a definite spin, as the ground state is an open shell'}${
+        edge ? `, from the 1s electrons of ${edge} (K-edge)` : ''}`;
+    if (!states.length) return [heading, theory];
+    const describe = k => `${edge || !states[k].spin ? `state ${k + 1}` : stateName(excited, k)}, ${electronvolts(states[k].energy)} eV (${nanometers(states[k].energy)} nm)${
         states[k].spin === 'triplet' ? '' : `, f = ${fixed(states[k].strength, edge ? 4 : 3)}`}`;
     const strongest = largestOf(states.map(s => s.strength));
+    const firsts = spins.map(spin => [spin, states.findIndex(s => s.spin === spin)]).filter(([, k]) => k >= 0);
     return [
-        `Excited states: ${states.length} (${kind})`,
+        heading, theory,
         ...[explainCount(excited)].filter(Boolean),
-        `First excitation: ${describe(0)}`,
-        ...(states[strongest].strength > 5e-4 ? [`Strongest absorption of these: ${strongest ? describe(strongest) : 'the first'}`] : []),
+        ...firsts.map(([spin, k]) => `First ${spin ? `${spin} ` : ''}excitation: ${describe(k)}`),
+        ...(states[strongest].strength > 5e-4 ? [`Strongest absorption of these: ${firsts.some(([, k]) => k === strongest) ? `the first${firsts.length > 1 ? ' singlet' : ''}` : describe(strongest)}`] : []),
     ];
 }
 
@@ -99,7 +102,8 @@ function writeInteraction({ atoms, result: { interaction: { energy, uncorrected,
     ];
 }
 
-function writePath({ energy, path: { points, ends } }) {
+function writePath({ input, result }, conditions) {
+    const { energy, atoms, vibrations, path: { points, ends } } = result;
     const [start, end] = ends.map(e => e.energy);
     const [from, to] = nameEnds(ends);
     const changes = findChanges(points).map(c => c.name).join(', ');
@@ -108,6 +112,20 @@ function writePath({ energy, path: { points, ends } }) {
         `Barrier: ${kj(energy.total - start)} (energies without vibrations)`,
         `Barrier for the way back: ${kj(energy.total - end)}`,
         `Reaction energy: ${kj(end - start)}`,
+        ...(vibrations?.modes ? writeRates(findRates(result, input.multiplicity, conditions), atoms, conditions) : []),
+    ];
+}
+
+function writeRates({ three, rates }, atoms, { temperature, pressure }) {
+    // Not there if the search for a minimum did not get to one of the ends
+    const [start, top, end] = three.map(p => p.energy + p.gibbs);
+    const known = [['Gibbs energy barrier', top - start], ['Gibbs energy barrier for the way back', top - end], ['Gibbs energy of reaction', end - start]].filter(([, value]) => Number.isFinite(value));
+    const ways = ['Rate constant', 'Rate constant for the way back'].map((name, k) => [name, rates[k]]).filter(([, k]) => Number.isFinite(k));
+    if (!known.length) return [];
+    return [
+        ...known.map(([name, value]) => `${name}: ${kj(value)}`),
+        ...ways.map(([name, k]) => `${name}: ${scientific(k)} 1/s (half-life ${duration(Math.LN2 / k)})`),
+        `Conditions for these: ${temperature} K, ${pressure} atm, and symmetry numbers of ${tellSymmetry(three, atoms)}`,
     ];
 }
 
@@ -124,18 +142,19 @@ function writeResults(now, conditions) {
         ...(input.charge ? [] : [`Dipole moment: ${fixed(Math.hypot(...dipole), 3)} D`]),
         ...(s2 === null ? [] : [`⟨S²⟩: ${fixed(s2, 4)}`]),
         ...(vibrations?.modes ? writeVibrations(now, conditions) : []),
-        ...(excited?.states ? writeStates(result) : []),
+        ...(excited?.states ? writeStates(now) : []),
         ...writeMagnetic(now),
         ...(interaction?.parts ? writeInteraction(now) : []),
-        ...(path?.points ? writePath(result) : []),
+        ...(path?.points ? writePath(now, conditions) : []),
     ];
 }
 
 // An average over conformers, as from collect of averages.js
-function writeAverage({ level, optimized, temperature, free, shares, lines, warnings }) {
+function writeAverage({ level, optimized, states, temperature, free, shares, lines, warnings }) {
     return [
         `Average over the conformers, ${level}`,
         `Geometries: ${optimized ? 'optimized with this method' : 'from GFN2-xTB'}`,
+        ...(states ? [`Excited states of each conformer: ${states}`] : []),
         `Temperature: ${temperature} K`,
         `Conformers and their shares: ${shares}`,
         `Shares from: ${free ? 'Gibbs energies at 1 atm' : 'energies without vibrations'}, and the number of ways to have each shape`,

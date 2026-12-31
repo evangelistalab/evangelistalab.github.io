@@ -29,11 +29,15 @@ export function explainCount(excited) {
     return why.length ? `Requested: ${plural(count, 'state')}${excited.spins === 'both' && states.some(s => s.spin) ? ' of each spin' : ''}. ${why.join(' ')}` : '';
 }
 
+// The equations that states come from, in full, given the method
+export const theoryOf = (method, tamm) => (method === 'hf' ? ['full TDHF (linear response)', 'CIS (TDHF in the Tamm–Dancoff approximation)']
+    : ['full TDDFT (linear response)', 'TDDFT in the Tamm–Dancoff approximation (TDA)'])[Number(tamm)];
+
 // What the states on the page are, if there are other options now
 export function describeStates({ result: { restricted, excited: { count, spins, tamm, edge } }, input: { method } }) {
     const theory = method === 'hf' ? ['full TDHF', 'CIS'] : ['full TDDFT', 'the Tamm–Dancoff approximation'];
     const what = !restricted ? plural(count, 'state') : spins === 'both' ? `${plural(count, 'singlet')} and ${plural(count, 'triplet')}` : plural(count, spins);
-    return `These states are from before, for ${what}${edge ? ` from ${edge} 1s` : ''} with ${theory[Number(tamm)]}. Calculate again to update them.`;
+    return `${what}${edge ? ` from ${edge} 1s` : ''} with ${theory[Number(tamm)]}`;
 }
 
 // now: as in results.js; show(what) puts something in the 3D view. Returns what shows the states of a new result

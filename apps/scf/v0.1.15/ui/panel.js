@@ -1,7 +1,7 @@
 // The input panel: the geometry and the settings, and what their menus tell about them.
 
 import { $, el, plural, signed } from './dom.js';
-import { Mistake, formatGeometry, parseGeometry } from './geometry.js';
+import { Mistake, findOddComment, formatGeometry, parseGeometry } from './geometry.js';
 import { createGridMenu } from './grids.js';
 import { createMenu } from './menu.js';
 import { formulaOf, levelOf } from './names.js';
@@ -40,9 +40,11 @@ export function createPanel() {
         $('geometry').value = formatGeometry(atoms, DECIMALS);
     }
 
-    // Line up the geometry, if it is valid, and leave the cursor on its line
+    // Line up the geometry, if it is valid, and leave the cursor on its line. This removes the comment of a file, but not
+    // one that may be an atom
     function tidyGeometry() {
         const box = $('geometry');
+        if (findOddComment(box.value)) return;
         const atoms = getAtoms();
         const text = atoms ? formatGeometry(atoms) : box.value;
         if (text === box.value) return;
@@ -64,7 +66,7 @@ export function createPanel() {
         const { count } = getStates();
         if (!Number.isInteger(charge)) throw new Mistake('The charge must be a whole number.', 'charge');
         if (!Number.isInteger(multiplicity) || multiplicity < 1) throw new Mistake('The multiplicity must be a whole number, 1 or more.', 'multiplicity');
-        if (excited && !(Number.isInteger(count) && count >= 1 && count <= 100)) throw new Mistake('Ask for 1 to 100 excited states.', 'count');
+        if (excited && !(Number.isInteger(count) && count >= 1 && count <= 100)) throw new Mistake('Excited states: enter a whole number from 1 to 100.', 'count');
         return {
             atoms: parseGeometry($('geometry').value), charge, multiplicity, ...getLevel(), grid: $('grid').value, guess: $('guess').value, gpu: $('gpu').value === 'use',
             excited: excited ? getStates() : null,
@@ -197,6 +199,8 @@ export function createPanel() {
     function showBrief() {
         const atoms = getAtoms();
         $('formula').textContent = atoms ? formulaOf(atoms) : 'Molecule';
+        const odd = atoms && findOddComment($('geometry').value);
+        $('geometry-note').textContent = odd ? `Reading ${formulaOf(atoms)}, ${plural(atoms.length, 'atom')}: line ${odd} is taken as the comment of the file. If it is an atom, correct the number above it.` : '';
         const [charge, multiplicity] = ['charge', 'multiplicity'].map(id => Number($(id).value));
         const usual = charge === 0 && multiplicity === 1;
         $('level').textContent = `${levelOf(getLevel())}${usual ? '' : `, charge ${signed(charge, 0)}, multiplicity ${multiplicity}`}`;

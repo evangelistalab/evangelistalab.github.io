@@ -1350,7 +1350,7 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.qc-table + h3 {
+:is(.qc-table, .qc-table + p) + h3 {
     margin-top: 12px;
 }
 
@@ -1380,6 +1380,10 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
 
 .qc-conditions > * {
     width: 170px;
+}
+
+.qc-conditions > button {
+    width: auto;
 }
 
 .qc-table {

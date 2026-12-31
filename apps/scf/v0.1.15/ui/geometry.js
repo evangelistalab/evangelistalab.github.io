@@ -39,11 +39,22 @@ function checkCount([first, comment], rows) {
     throw new Mistake(`${start}. Correct the number, or remove both lines.`, 'geometry', { line: first.k });
 }
 
-export function parseGeometry(text) {
+// The lines of a text from the first one with something in it, and those of the atoms; isFile: is it an xyz file?
+function splitGeometry(text) {
     const all = text.split('\n').map((s, k) => ({ text: s.trim().replaceAll('−', '-'), k }));
     const lines = all.slice(Math.max(all.findIndex(line => line.text), 0));
     const isFile = /^\d+$/.test(lines[0].text);
-    const rows = lines.slice(isFile ? 2 : 0).filter(line => line.text);
+    return { lines, isFile, rows: lines.slice(isFile ? 2 : 0).filter(line => line.text) };
+}
+
+// The number of the comment in an xyz file, from 1 on, if it looks like an atom, or null
+export function findOddComment(text) {
+    const { lines, isFile } = splitGeometry(text);
+    return isFile && isAtom(lines[1]?.text ?? '') ? lines[1].k + 1 : null;
+}
+
+export function parseGeometry(text) {
+    const { lines, isFile, rows } = splitGeometry(text);
     if (isFile) checkCount(lines, rows);
     const atoms = rows.map(({ text: line, k }) => {
         const complain = message => { throw new Mistake(`Line ${k + 1}: ${message}`, 'geometry', { line: k }); };

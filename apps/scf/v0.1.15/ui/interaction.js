@@ -36,5 +36,5 @@ export function createInteraction(now, { fillTable, onParts }) {
     // Is this other than what the numbers are for?
     const isOther = wanted => Boolean(wanted) && !isSame(wanted, now.result.interaction.parts);
 
-    return { show, isOther, describe: () => `This interaction energy is from before, for ${describeParts(now.result.interaction.parts)}. Calculate again to update it.` };
+    return { show, isOther, describe: () => describeParts(now.result.interaction.parts) };
 }
