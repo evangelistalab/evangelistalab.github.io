@@ -54,6 +54,13 @@ export function createResults({ show, getPoint, highlight, onOpen, onParts }) {
         return Boolean(shieldings) && now.atoms.filter((a, i) => shieldings[i] && canCouple(a)).length > 1;
     }
 
+    // What those of excited and interaction are for that do not belong to the input, while the other results do: { name: text }
+    function describeOld() {
+        const { current, old = [] } = state;
+        const describe = { excited: () => describeStates(now), interaction: interaction.describe };
+        return Object.fromEntries(current ? old.map(name => [name, describe[name]()]) : []);
+    }
+
     // current: do the results belong to the input? running: the task that runs now, or null; old: those of excited and
     // interaction that do not, while the others do
     function setState({ current, running = null, old = [] }) {
@@ -69,10 +76,10 @@ export function createResults({ show, getPoint, highlight, onOpen, onParts }) {
             couplings: !canSplit() || Boolean(result.magnetic?.couplings?.list),
             transition: top, path: Boolean(result.path?.points), ...Object.fromEntries(old.map(key => [key, false])),
         } : { couplings: true };
-        for (const [name, describe] of [['excited', () => describeStates(now)], ['interaction', interaction.describe]]) {
-            const isOld = current && old.includes(name);
-            $(`pane-${name}`).classList.toggle('qc-old', isOld);
-            $(`${name}-old`).textContent = isOld ? describe() : '';
+        const before = describeOld();
+        for (const [name, begin, them] of [['excited', 'These states are', 'them'], ['interaction', 'This interaction energy is', 'it']]) {
+            $(`pane-${name}`).classList.toggle('qc-old', Boolean(before[name]));
+            $(`${name}-old`).textContent = before[name] ? `${begin} from before, for ${before[name]}. Calculate again to update ${them}.` : '';
         }
         $('follow').classList.toggle('qc-second', !top);
         tiles.setState({ values, lasting: { conformers: shapes.value }, current, running, old, nothingLeft: { ...done, conformers: Boolean(shapes.value), compare: shapes.worth < 2 } });
@@ -108,7 +115,7 @@ export function createResults({ show, getPoint, highlight, onOpen, onParts }) {
         getConditions: vibrations.getConditions,
         setConditions: vibrations.setConditions,
         drawProfile,
-        setState,
+        setState, describeOld,
         setConformers(value) {
             shapes = value;
         },

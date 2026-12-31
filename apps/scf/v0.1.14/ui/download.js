@@ -29,10 +29,17 @@ function fileButton(label, title, act) {
     return node;
 }
 const section = (name, about, ...buttons) => el('section', {}, el('h3', {}, name), el('div', { className: 'qc-chips' }, ...buttons), el('p', { className: 'qc-small' }, about));
+// The same with something to know before, as text, or without if there is nothing
+function warned(node, text) {
+    if (text) node.querySelector('h3').after(el('p', { className: 'qc-small qc-saved qc-source' }, text));
+    return node;
+}
+const tellStates = old => (old.excited ? `The excited states are from before, for ${old.excited}.` : '');
+const tellInteraction = old => (old.interaction ? `The interaction energy is from before, for ${old.interaction}.` : '');
 
 // getState() resolves to { now, problem, last, conformers, seen, conditions, date }: now is the input in the panel, or null, with what is
-// wrong with it or null; last is null or the last calculation, { input, result, conformers, source, hasOrbitals }, where source tells what
-// it was of if that is not now, else null; conformers may be null; seen has the { atoms, input } of the 3D view.
+// wrong with it or null; last is null or the last calculation, { input, result, conformers, source, old, hasOrbitals }, where source tells what
+// it was of if that is not now, else null, and old what parts of it were for, as from describeOld of results.js; conformers may be null; seen has the { atoms, input } of the 3D view.
 // getOrigin(plot) has the { formula, level, temperature, isLast } of what a plot shows, with null if there is no temperature;
 // view is the 3D view, and getMolden(bonds) gets a Molden file from the engine
 export function createDownloads({ getState, getOrigin, view, getMolden }) {
@@ -41,11 +48,11 @@ export function createDownloads({ getState, getOrigin, view, getMolden }) {
 
     const nameFor = (atoms, input) => `${plain(formulaOf(atoms))}_${plain(levelOf(input))}`;
 
-    function forResults({ last: { input, result, conformers }, conditions, date }, name) {
+    function forResults({ last: { input, result, conformers, old }, conditions, date }, name) {
         const state = { conditions, conformers, date, formula: formulaOf(input.atoms) };
-        return [section('Results', 'Energies, geometry, orbital energies, properties, and spectra as lists of lines, all with their units.',
+        return [warned(section('Results', 'Energies, geometry, orbital energies, properties, and spectra as lists of lines, all with their units.',
             fileButton('Report (text)', 'To read and print', () => save(report(collectResults(input, result, state), { formula: state.formula, level: levelOf(input) }), `${name}.txt`)),
-            fileButton('Results (JSON)', 'For Python and other programs', () => save(resultsJson(input, result, state), `${name}.json`, 'application/json')))];
+            fileButton('Results (JSON)', 'For Python and other programs', () => save(resultsJson(input, result, state), `${name}.json`, 'application/json'))), [tellStates(old), tellInteraction(old)].filter(Boolean).join(' '))];
     }
 
     function forPrograms({ now, problem, last }) {
@@ -55,9 +62,9 @@ export function createDownloads({ getState, getOrigin, view, getMolden }) {
         const result = last && !last.source ? last.result : null;
         const wants = { vibrations: Boolean(result?.vibrations?.modes), excited: result?.excited?.states ? optionsOf(result.excited) : null };
         const more = [...(wants.vibrations ? ['vibrations'] : []), ...(wants.excited ? ['excited states'] : [])].join(' and ');
-        return [section('The same calculation in another program', `The energy at this geometry${more ? `, and the ${more},` : ''} with the same method and basis sets. The grids of DFT differ, which changes the last digits.`,
+        return [warned(section('The same calculation in another program', `The energy at this geometry${more ? `, and the ${more},` : ''} with the same method and basis sets. The grids of DFT differ, which changes the last digits.`,
             fileButton('Psi4 input', 'Input file for Psi4', () => save(psi4Input(input, wants), `${name}.dat`)),
-            fileButton('PySCF input', 'Python script for PySCF', () => save(pyscfInput(input, wants), `${name}.py`)))];
+            fileButton('PySCF input', 'Python script for PySCF', () => save(pyscfInput(input, wants), `${name}.py`))), wants.excited ? tellStates(last.old) : '')];
     }
 
     function forOrbitals({ last: { result, hasOrbitals } }, name) {
@@ -100,18 +107,18 @@ export function createDownloads({ getState, getOrigin, view, getMolden }) {
     }
 
     // Plots on the open pane, of the last calculation or of something else
-    function forPlots(ofLast) {
+    function forPlots(ofLast, old = {}) {
         const plots = all('.qc-pane:not([hidden]) .qc-plot').filter(node => node.getBoundingClientRect().width && numbersOf(node));
         return plots.filter(node => getOrigin(node).isLast === ofLast).map(node => {
             const { formula, level } = getOrigin(node);
             const { curve, lines } = numbersOf(node);
             const file = nameOf(node);
-            return section(titleOf(node), `Of ${formula}, ${level}, as it is on the page now, with its range and line width.`,
+            return warned(section(titleOf(node), `Of ${formula}, ${level}, as it is on the page now, with its range and line width.`,
                 fileButton('Curve (CSV)', 'A table to open in a spreadsheet', () => save(csv(curve.names, curve.rows), `${file}.csv`, 'text/csv')),
                 ...(lines ? [fileButton('Lines (CSV)', 'Positions and strengths without a width', () => save(csv(lines.names, lines.rows), `${file}_lines.csv`, 'text/csv'))] : []),
                 fileButton('Document (PDF)', 'Stays sharp at any size', () => savePdf(node)),
                 fileButton('Picture (PNG)', 'With a white background', async () => save(await toPng(node), `${file}.png`)),
-                fileButton('Drawing (SVG)', 'To edit and enlarge', () => save(toSvg(node), `${file}.svg`, 'image/svg+xml')));
+                fileButton('Drawing (SVG)', 'To edit and enlarge', () => save(toSvg(node), `${file}.svg`, 'image/svg+xml'))), node.closest('#qc-pane-excited') ? tellStates(old) : '');
         });
     }
 
@@ -119,7 +126,7 @@ export function createDownloads({ getState, getOrigin, view, getMolden }) {
         const { last } = state;
         const name = last && nameFor(last.input.atoms, last.input);
         const [results, orbitals] = last ? [forResults(state, name), forOrbitals(state, name)] : [[], []];
-        const [programs, conformers, picture, plots, others] = [forPrograms(state), forConformers(state), forView(state), forPlots(true), forPlots(false)];
+        const [programs, conformers, picture, plots, others] = [forPrograms(state), forConformers(state), forView(state), forPlots(true, last?.old), forPlots(false)];
         if (!last?.source) return [...results, ...programs, ...orbitals, ...conformers, ...picture, ...plots, ...others];
         // Results from before go apart from what is in the panel now
         const heading = text => el('p', { className: 'qc-export-part' }, text);

@@ -2,7 +2,7 @@
 //   node apps/scf/tests/geometry.mjs
 
 import assert from 'node:assert/strict';
-import { formatGeometry, parseGeometry, sameGeometry } from '../ui/geometry.js';
+import { findOddComment, formatGeometry, parseGeometry, sameGeometry } from '../ui/geometry.js';
 
 const ROWS = 'O 0 0 0\nH 0 0 1\nH 0 1 0';
 const water = parseGeometry(ROWS);
@@ -42,6 +42,10 @@ for (const [text, message] of [
     const { message: found, line, repair } = mistakeIn(text);
     assert.deepEqual([found, repair, text.split('\n')[line].trim().length], [message, null, 1]);
 }
+
+// A comment that may be an atom is right if the number is, but worth telling
+assert.deepEqual([`2\n${ROWS}`, `\n3\nO 0 0 0\n${ROWS}`, `3\nWater\n${ROWS}`, `3\n\n${ROWS}`, ROWS, '', '3'].map(findOddComment), [2, 3, null, null, null, null, null]);
+assert.deepEqual(parseGeometry(`2\n${ROWS}`).map(a => a.symbol), ['H', 'H']);
 
 // Several geometries, and mistakes in a line
 const second = mistakeIn(`3\nWater\n${ROWS}\n3\nWater\n${ROWS}`);

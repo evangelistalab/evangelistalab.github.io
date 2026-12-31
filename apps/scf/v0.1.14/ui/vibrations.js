@@ -2,6 +2,7 @@
 
 import { $, choose, fixed, isPressed, pickList, plural, signed, tellValue, wavenumber } from './dom.js';
 import { drawVibrations } from './charts.js';
+import { RULES, createFields } from './fields.js';
 import { describePoint, imaginaryOf } from './point.js';
 import { ATM, KJ, crossSection, symmetryNumber, thermochemistry } from '../engine/index.js';
 
@@ -78,13 +79,27 @@ export function createVibrations(now, { fillTable, show, showBarriers }) {
     choose(Object.values(SPECTRA).map(({ button }) => button), () => now.result?.vibrations?.modes && showModes());
 
     // In K and atm, with the number of rotations that leave the molecule unchanged
-    const getConditions = () => Object.fromEntries(['temperature', 'pressure', 'symmetry'].map(id => [id, Number($(id).value)]));
+    const conditions = createFields(RULES, {
+        error: 'thermo-error', describe: ({ temperature, pressure, symmetry }) => `${temperature} K, ${pressure} atm and symmetry number ${symmetry}`,
+        act: showThermochemistry, onTell: offerSymmetry,
+    });
+
+    // Offer to go back to the symmetry number of the geometry
+    function offerSymmetry() {
+        const found = now.atoms ? symmetryNumber(now.atoms) : null;
+        $('symmetry-found').hidden = !found || Number($('symmetry').value) === found;
+        $('symmetry-found').textContent = `Use detected value (${found})`;
+    }
+    $('symmetry-found').addEventListener('click', () => {
+        $('symmetry').value = symmetryNumber(now.atoms);
+        for (const type of ['input', 'change']) $('symmetry').dispatchEvent(new Event(type));
+        $('symmetry').focus();
+    });
 
     function showThermochemistry() {
         const { result, atoms } = now;
         if (!result?.vibrations?.modes) return;
-        const { temperature, pressure, symmetry } = getConditions();
-        if (!(temperature > 0 && pressure > 0 && symmetry >= 1)) return;
+        const { temperature, pressure, symmetry } = conditions.get();
         const contributions = (molecule, modes, rotations) => thermochemistry(molecule, modes.map(m => m.frequency), Math.round(result.nAlpha - result.nBeta) + 1,
             { temperature, pressure: pressure * ATM, symmetry: rotations });
         const t = contributions(atoms, result.vibrations.modes, symmetry);
@@ -103,18 +118,15 @@ export function createVibrations(now, { fillTable, show, showBarriers }) {
             ['Entropy S', `${fixed(t.entropy, 2)} J/(mol K)`],
         ]);
     }
-    for (const id of ['temperature', 'pressure', 'symmetry']) $(id).addEventListener('input', showThermochemistry);
 
     return {
         // symmetry: the number that somebody has set for these results, or null for that of the geometry
         show(symmetry) {
-            $('symmetry').value = symmetry ?? symmetryNumber(now.atoms);
+            conditions.set({ symmetry: symmetryNumber(now.atoms) });
+            if (symmetry) conditions.set({ symmetry });
             showModes();
             showThermochemistry();
         },
-        showThermochemistry, getConditions,
-        setConditions({ temperature, pressure }) {
-            [$('temperature').value, $('pressure').value] = [temperature, pressure];
-        },
+        showThermochemistry, getConditions: conditions.get, setConditions: conditions.set,
     };
 }

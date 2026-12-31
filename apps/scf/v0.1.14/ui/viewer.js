@@ -141,8 +141,9 @@ export function createViewer(container, onTurn) {
         });
     }
 
-    // atoms: [{ symbol, x, y, z }] in Å. Clears everything else.
-    function setMolecule(atoms, { resetView = false } = {}) {
+    // atoms: [{ symbol, x, y, z }] in Å. Clears everything else. keepSize: does the molecule fill as much of the view as the one before?
+    function setMolecule(atoms, { resetView = false, keepSize = false } = {}) {
+        const closeness = camera.position.length() / distance;
         for (const ball of balls) for (const { material } of ball.children) { material.map.dispose(); material.dispose(); }
         molecule.clear();
         clearFields();
@@ -168,6 +169,8 @@ export function createViewer(container, onTurn) {
         distance = 2.1 * Math.max(...half);
         if (resetView) {
             reset();
+        } else if (keepSize) {
+            camera.position.setLength(closeness * distance);
         } else if (camera.position.length() < distance) {
             camera.position.setLength(distance);
         }

@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Titillium+Web:ital,wght@0,200;0,300;0,400;0,600;0,700;0,900;1,200;1,300;1,400;1,600;1,700&display=swap">
     <link rel="stylesheet" href="/css/styles.css">
-    <link rel="stylesheet" href="v0.1.13/scf.css">
+    <link rel="stylesheet" href="v0.1.14/scf.css">
     <link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
     <script type="importmap">
         {
@@ -43,7 +43,7 @@
     </header>
     <main class="qc">
         <div class="qc-intro">
-            <h1>Hartree–Fock and DFT in Your Browser <span class="qc-tag">Experimental</span> <span class="qc-version">v0.1.13</span></h1>
+            <h1>Hartree–Fock and DFT in Your Browser <span class="qc-tag">Experimental</span> <span class="qc-version">v0.1.14</span></h1>
         </div>
 
         <div id="qc-saved" class="qc-saved" role="region" aria-label="Saved calculation" hidden>
@@ -76,8 +76,9 @@
                             <path class="qc-copy-done" d="M20 6 9 17l-5-5" />
                         </svg></button>
                 </div>
-                <textarea id="qc-geometry" rows="7" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off" aria-describedby="qc-geometry-error"></textarea>
+                <textarea id="qc-geometry" rows="7" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off" aria-describedby="qc-geometry-error qc-geometry-note"></textarea>
                 <p id="qc-geometry-error" class="qc-small qc-error"></p>
+                <p id="qc-geometry-note" class="qc-small" role="status"></p>
                 <button type="button" id="qc-repair" class="qc-chip" hidden></button>
                 <p class="qc-point-status"><svg viewBox="0 0 30 24" aria-hidden="true"></svg><strong></strong><span></span></p>
                 <button type="button" id="qc-restore" class="qc-chip" hidden>Undo optimization</button>
@@ -275,7 +276,8 @@
                         The search tries many random shapes with a force field, GFN-FF, improves the best ones with a
                         fast approximate method, GFN2-xTB, and lists all within 25 kJ/mol of the lowest one.</p>
                     <div data-with="conformers">
-                        <div class="qc-conditions"><label>Temperature (K) <input type="number" id="qc-shares-temperature" value="298.15" min="1" step="10"></label></div>
+                        <div class="qc-conditions"><label>Temperature (K) <input type="number" id="qc-shares-temperature" value="298.15" min="1" step="10" aria-describedby="qc-shares-temperature-error"></label></div>
+                        <p id="qc-shares-temperature-error" class="qc-small qc-error" role="status"></p>
                         <p id="qc-conformers-other" class="qc-small" hidden>These are the conformers of another molecule or isomer.</p>
                         <div id="qc-conformer-list" class="qc-list" role="group" aria-label="Conformers: select one to load it"></div>
                         <p id="qc-conformers-warning" class="qc-small"></p>
@@ -309,7 +311,7 @@
                             two cancels, so the average spectrum is zero.</p>
                         <div id="qc-mean-about">
                             <div class="qc-conditions">
-                                <label>Temperature (K) <input type="number" id="qc-mean-temperature" value="298.15" min="1" step="10"></label>
+                                <label>Temperature (K) <input type="number" id="qc-mean-temperature" value="298.15" min="1" step="10" aria-describedby="qc-mean-temperature-error"></label>
                                 <div id="qc-mean-weights-label" class="qc-menu">
                                     <label for="qc-mean-weights-button">Shares from</label>
                                     <select id="qc-mean-weights" hidden>
@@ -318,6 +320,7 @@
                                     </select>
                                 </div>
                             </div>
+                            <p id="qc-mean-temperature-error" class="qc-small qc-error" role="status"></p>
                             <div id="qc-mean-plot">
                                 <div class="qc-slider">
                                     <label for="qc-mean-width">Line width</label>
@@ -634,10 +637,12 @@
                     </div>
                     <div data-with="vibrations">
                         <div class="qc-conditions">
-                            <label>Temperature (K) <input type="number" id="qc-temperature" value="298.15" min="1" step="10"></label>
-                            <label>Pressure (atm) <input type="number" id="qc-pressure" value="1" min="0.0001" step="0.1"></label>
-                            <label>Symmetry number <input type="number" id="qc-symmetry" value="1" min="1" step="1"></label>
+                            <label>Temperature (K) <input type="number" id="qc-temperature" value="298.15" min="1" step="10" aria-describedby="qc-thermo-error"></label>
+                            <label>Pressure (atm) <input type="number" id="qc-pressure" value="1" min="0" step="0.1" aria-describedby="qc-thermo-error"></label>
+                            <label>Symmetry number <input type="number" id="qc-symmetry" value="1" min="1" step="1" aria-describedby="qc-thermo-error"></label>
+                            <button type="button" id="qc-symmetry-found" class="qc-chip" hidden></button>
                         </div>
+                        <p id="qc-thermo-error" class="qc-small qc-error" role="status"></p>
                         <table class="qc-table qc-narrow"><tbody id="qc-thermo"></tbody></table>
                         <p class="qc-small">Ideal gas of rigid rotors and harmonic oscillators. The symmetry number, of
                             rotations that leave the molecule unchanged, is found from the geometry.</p>
@@ -760,7 +765,8 @@
                 energy, structure, spectra and other properties. A change of the molecule or the settings calculates the energy
                 again; everything else waits until you ask for it.</p>
             <p>If this page closes or crashes during a calculation that takes more than a moment, it offers to go on when you
-                open it again. The steps so far, and your last results, stay in this browser for two weeks.</p>
+                open it again. Your browser keeps such calculations, and the last six results that took more than about two
+                seconds, for two weeks. When you come back, the page offers the latest one.</p>
             <p>Both Hartree–Fock and Kohn–Sham DFT find the best single determinant for an effective Hamiltonian that
                 depends on its own orbitals, so the equations are solved over and over until nothing changes: the
                 self-consistent field (SCF). Closed shells use the same orbitals for ↑ and ↓ electrons; everything
@@ -915,7 +921,7 @@
                 <a href="https://doi.org/10.1103/PhysRev.91.303">Ramsey's theory</a>; conformers with <a href="https://doi.org/10.1002/anie.202004239">GFN-FF</a> and
                 <a href="https://doi.org/10.1021/acs.jctc.8b01176">GFN2-xTB</a>, in a solvent with its ALPB model, both from
                 <a href="https://github.com/atomsforhumanity/axtb">axtb</a>, a separate program under the
-                <a href="v0.1.13/engine/native/xtb/COPYING.LESSER">LGPL</a> (<a href="v0.1.13/engine/native/xtb/README.md">source and changes</a>). The integrals and matrix products run in
+                <a href="v0.1.14/engine/native/xtb/COPYING.LESSER">LGPL</a> (<a href="v0.1.14/engine/native/xtb/README.md">source and changes</a>). The integrals and matrix products run in
                 WebAssembly, never as plain JavaScript, and larger calculations are shared among several web workers. For
                 these, a graphics processor does the exact exchange, and the integration of the functional, also for the response of the orbitals, if the browser has WebGPU. That only has numbers of 32 bits, so
                 for the exchange the matrices are split into integers, whose products are exact, and a small rest, much as in the scheme of
@@ -937,14 +943,14 @@
                 <a href="https://doi.org/10.1063/1.3511297">smoothly switched Gaussian charges</a>, up to 194 on the sphere around each atom, with 1.2
                 times the van der Waals radii of <a href="https://doi.org/10.1021/jp8111556">Bondi and of Mantina and coworkers</a>, and the potential of the fitted density. No spin–orbit coupling or, up to Kr, relativity is included. Basis sets and core
                 potentials are from the
-                <a href="https://www.basissetexchange.org">Basis Set Exchange</a>. The code is under the <a href="v0.1.13/LICENSE">MIT license</a>, and
-                <a href="v0.1.13/engine/THIRD_PARTY.md">other work in it</a> under that of its authors. The 3D view uses
+                <a href="https://www.basissetexchange.org">Basis Set Exchange</a>. The code is under the <a href="v0.1.14/LICENSE">MIT license</a>, and
+                <a href="v0.1.14/engine/THIRD_PARTY.md">other work in it</a> under that of its authors. The 3D view uses
                 <a href="https://threejs.org">three.js</a>.</p>
         </details>
     </main>
 
     <script src="/js/script.js"></script>
-    <script type="module" src="v0.1.13/ui/app.js"></script>
+    <script type="module" src="v0.1.14/ui/app.js"></script>
 </body>
 
 </html>

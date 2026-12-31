@@ -6,7 +6,8 @@ import { keep, newKey, recall } from './conditions.js';
 import { createConformers } from './conformers.js';
 import { createDownloads } from './download.js';
 import { EXAMPLES, createExamples } from './examples.js';
-import { Mistake, formatGeometry, parseGeometry, sameGeometry } from './geometry.js';
+import { PAUSE, RULES, createFields } from './fields.js';
+import { Mistake, canDraw, formatGeometry, parseGeometry, sameGeometry } from './geometry.js';
 import { dressMenu } from './menu.js';
 import { showBuild, showMemory, showUsage } from './meters.js';
 import { formulaOf, levelOf, optionsOf } from './names.js';
@@ -72,7 +73,8 @@ let key = null;                 // of what goes with its results in conditions.j
 let done = null;
 let away = false;               // does the engine not have its orbitals any more?
 let coming = null;              // a promise while they come back
-let wrong = false;              // does the page tell about a mistake in the input?
+let isOld = false;              // are the results in the 3D view of something else than what is in the box?
+let wrong = null;               // the mistake in the input that the page tells about
 let history = [];               // SCF iterations at the latest geometry
 let steps = [];                 // steps of the latest geometry optimization
 let optimizing = false;         // is it taking steps?
@@ -90,10 +92,21 @@ let compared = null;            // conformers with an energy from the latest cal
 configure({ program: 'Evangelista Lab SCF app', database: 'scf-app' });
 const panel = createPanel();
 const engine = new Engine({ onMemory: showMemory, onUsage: showUsage });
-const view = createView(evaluate, what => results.setMode(what?.mode));
+const view = createView(evaluate, what => {
+    results.setMode(what?.mode);
+    nameView();
+});
 const results = createResults({ show: what => view.pick(what), getPoint: () => view.getPoint(), highlight: atoms => view.highlight(atoms), onOpen: calmDown, onParts });
-let warmth = Number($('shares-temperature').value);     // K, for the shares of conformers
-const getTemperature = () => warmth;
+// The temperature in K for the shares of conformers, which is in two places
+const warmths = ['shares-temperature', 'mean-temperature'].map(id => createFields({ [id]: RULES.temperature }, {
+    error: `${id}-error`, describe: values => `${values[id]} K`,
+    act(values) {
+        setWarmth(values[id]);
+        conformers.draw();
+        compare();
+    },
+}));
+const getTemperature = () => Object.values(warmths[0].get())[0];
 const conformers = createConformers({ pick: takeConformer, getTemperature });
 const averages = createAverages({
     calculate: (what, optimize) => start('average', { open: 'averages', average: { what, optimize } }),
@@ -107,8 +120,8 @@ createDownloads({
         const last = done && { ...done, input: { ...done.input, atoms: done.result.atoms } };
         return {
             now, problem: (await findProblem(now ?? readInput))?.message, conformers: conformersOf(now) ?? conformersOf(last?.input),
-            last: last && { ...last, conformers: conformersOf(last.input), source: isCurrent() ? null : describeSource(done, now), hasOrbitals: Boolean(result) },
-            seen: { atoms: molecule, input }, conditions: results.getConditions(), date: new Date(),
+            last: last && { ...last, conformers: conformersOf(last.input), source: isCurrent() ? null : describeSource(done, now), old: results.describeOld(), hasOrbitals: Boolean(result) },
+            seen: { atoms: view.getDraft() ?? molecule, input }, conditions: results.getConditions(), date: new Date(),
         };
     },
     // What a plot is of, and if that is the last calculation that ended
@@ -195,7 +208,7 @@ async function findProblem(some) {
 
 // Tell what is wrong with the input, or that nothing is, with null
 function setProblem(problem) {
-    wrong = Boolean(problem);
+    wrong = problem;
     panel.mark(problem);
     $('parts-error').textContent = problem?.field === 'parts' ? problem.message : '';
     if (problem) setStatus(problem.message, true);
@@ -245,22 +258,34 @@ function showSource() {
     $('source').hidden = !old;
     labelRecord(old);
     $('back').hidden = isRunning();
-    $('view-source').hidden = !(old && result);
+    isOld = Boolean(old && result);
+    nameView();
     if (!old) return;
     $('source').querySelector('p').textContent = `These results are from before: ${describeSource(done, peekInput())}.`;
     $('view-source').textContent = `${formulaOf(done.result.atoms)}, from before`;
 }
 
-// The input was edited: tell what is wrong with it, at once if tell, else only if there was something wrong before. asks: as for
-// readInput
+// Tell if the 3D view has a molecule from before. The atoms that somebody writes are new.
+function nameView() {
+    $('view-source').hidden = !isOld || Boolean(view.getDraft());
+}
+
+// Show the atoms in the box, or the last ones that could be drawn while somebody writes them. A calculation shows its own.
+function showEdits() {
+    const atoms = isRunning() ? null : panel.getAtoms();
+    if (atoms && canDraw(atoms)) view.preview(sameGeometry(atoms, molecule) ? null : atoms);
+}
+
+// The input was edited: tell what is wrong with it, at once if tell, else only if something was wrong at the same place
+// before. asks: as for readInput
 async function checkEdits(tell, asks = {}) {
     if (isRunning()) return;
     const [mine, before] = [++edits, asked];
     const problem = await findProblem(() => readInput(asks));
     if (mine !== edits || before !== asked || isRunning()) return;
-    if (problem && !tell && !wrong) return;
-    setProblem(problem);
-    if (problem) return;
+    const isNew = problem && !tell && !(wrong && wrong.field === problem.field && wrong.line === problem.line);
+    setProblem(isNew ? null : problem);
+    if (problem && !isNew) return;
     if (isCurrent() && !findOld().length) setStatus(...done.status);
     else setStatus(done ? 'The input has changed: calculate again to update the results.' : '');
 }
@@ -304,9 +329,8 @@ function stopEngine() {
 // The temperature and the like of the results on the page, or of those that the calculation which runs will have
 function keepConditions() {
     if (!result && !(isRunning() && !['restore', 'conformers'].includes(task))) return;
-    const { temperature, pressure, symmetry } = results.getConditions();
-    if (!(temperature > 0 && pressure > 0 && symmetry >= 1)) return;
-    keep(key, { temperature, pressure, symmetry: result && symmetry, warmth, weights: averages.getWeights(), turned: Boolean(result?.path?.turned) });
+    const { symmetry, ...others } = results.getConditions();
+    keep(key, { ...others, symmetry: result && symmetry, warmth: getTemperature(), weights: averages.getWeights(), turned: Boolean(result?.path?.turned) });
 }
 
 // Put them on the page before the results that they belong to come back
@@ -317,8 +341,7 @@ function bringConditions({ temperature, pressure, warmth: other, weights }) {
 }
 
 function setWarmth(value) {
-    warmth = value;
-    for (const id of ['shares-temperature', 'mean-temperature']) if (Number($(id).value) !== value) $(id).value = value;
+    for (const field of warmths) field.set(Object.fromEntries(Object.keys(field.get()).map(id => [id, value])));
 }
 
 // again: is it one from before? Then its molecules can have charges that the program would not find, and somebody may have
@@ -391,7 +414,7 @@ async function offerSaved({ results: ended = false } = {}) {
     const what = `${TASKS[about.task]?.title ?? 'Calculation'} of ${formulaOf(its.atoms)}, ${levelOf(its)}`;
     const date = new Date(when);
     const time = date.toLocaleString([], { timeStyle: 'short', ...(date.toDateString() === new Date().toDateString() ? {} : { dateStyle: 'medium' }) });
-    $('saved').querySelector('p').textContent = kind === 'run' ? `Not finished: ${what}. The first ${seconds(spent)} are saved (${time}).` : `Your last results are saved: ${what} (${time}).`;
+    $('saved').querySelector('p').textContent = kind === 'run' ? `Not finished: ${what}. The first ${seconds(spent)} are saved (${time}).` : `Saved calculation: ${what} (${time}).`;
     $('continue').textContent = kind === 'run' ? 'Continue' : 'Show';
 }
 
@@ -774,16 +797,6 @@ function load(example) {
     start('energy', { resetView: true });
 }
 
-// This temperature is in two places
-for (const id of ['shares-temperature', 'mean-temperature']) {
-    $(id).addEventListener('input', () => {
-        const value = Number($(id).value);
-        if (!(value > 0)) return;
-        setWarmth(value);
-        conformers.draw();
-        compare();
-    });
-}
 // After those that change what is on the page
 for (const id of ['temperature', 'pressure', 'symmetry', 'shares-temperature', 'mean-temperature', 'mean-weights']) $(id).addEventListener('input', keepConditions);
 $('turn').addEventListener('click', keepConditions);
@@ -853,10 +866,15 @@ $('stop').addEventListener('click', () => {
 $('geometry').addEventListener('keydown', e => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) start('energy', { visit: true });
 });
+// Half a line is no mistake: tell only after a pause, unless this line was wrong already
+let pause = 0;
 $('geometry').addEventListener('input', e => {
     markExample(null);
     compare();
+    showEdits();
     checkEdits(e.inputType === 'insertFromPaste');
+    clearTimeout(pause);
+    pause = setTimeout(() => checkEdits(true), PAUSE);
 });
 // Put the input of the results in the panel again, but keep what was in the box for the geometry
 $('back').addEventListener('click', () => {
@@ -868,6 +886,7 @@ $('back').addEventListener('click', () => {
     panel.write({ ...its, atoms });
     if (excited?.states) panel.writeStates(optionsOf(excited));
     if (!result) goBack();
+    else view.preview(null);
     updateControls();
     setOriginal(now && sameGeometry(now, atoms) ? null : text, 'Back to the geometry before');
     results.focus();
@@ -880,6 +899,7 @@ $('restore').addEventListener('click', () => {
     if (isCurrent()) {
         setOriginal(null);
         compare();
+        showEdits();
         checkEdits(true);
     } else {
         start('energy');

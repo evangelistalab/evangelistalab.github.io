@@ -47,16 +47,13 @@ function writeVibrations({ atoms, input, result }, { temperature, pressure, symm
     const { modes } = result.vibrations;
     if (!modes.length) return [];
     const [first, last] = [modes[0], modes.at(-1)].map(m => wavenumber(m.frequency));
-    const t = temperature > 0 && pressure > 0 && symmetry >= 1
-        && thermochemistry(atoms, modes.map(m => m.frequency), input.multiplicity, { temperature, pressure: pressure * ATM, symmetry });
+    const t = thermochemistry(atoms, modes.map(m => m.frequency), input.multiplicity, { temperature, pressure: pressure * ATM, symmetry });
     const E = result.energy.total;
     return [
         `Vibrations: ${plural(modes.length, 'mode')}, ${first === last ? first : `${first} to ${last}`} cm⁻¹ (harmonic, not scaled; i is imaginary)`,
-        ...(t ? [
-            `Zero-point energy: ${fixed(t.zpe * KJ, 2)} kJ/mol`,
-            `Enthalpy H: ${fixed(E + t.enthalpy, 6)} Eh, at ${temperature} K and ${pressure} atm`,
-            `Gibbs energy G: ${fixed(E + t.gibbs, 6)} Eh, at ${temperature} K and ${pressure} atm, symmetry number ${symmetry}`,
-        ] : []),
+        `Zero-point energy: ${fixed(t.zpe * KJ, 2)} kJ/mol`,
+        `Enthalpy H: ${fixed(E + t.enthalpy, 6)} Eh, at ${temperature} K and ${pressure} atm`,
+        `Gibbs energy G: ${fixed(E + t.gibbs, 6)} Eh, at ${temperature} K and ${pressure} atm, symmetry number ${symmetry}`,
     ];
 }
 

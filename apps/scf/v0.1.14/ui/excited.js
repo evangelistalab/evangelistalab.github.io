@@ -33,7 +33,7 @@ export function explainCount(excited) {
 export function describeStates({ result: { restricted, excited: { count, spins, tamm, edge } }, input: { method } }) {
     const theory = method === 'hf' ? ['full TDHF', 'CIS'] : ['full TDDFT', 'the Tamm–Dancoff approximation'];
     const what = !restricted ? plural(count, 'state') : spins === 'both' ? `${plural(count, 'singlet')} and ${plural(count, 'triplet')}` : plural(count, spins);
-    return `These states are from before, for ${what}${edge ? ` from ${edge} 1s` : ''} with ${theory[Number(tamm)]}. Calculate again to update them.`;
+    return `${what}${edge ? ` from ${edge} 1s` : ''} with ${theory[Number(tamm)]}`;
 }
 
 // now: as in results.js; show(what) puts something in the 3D view. Returns what shows the states of a new result

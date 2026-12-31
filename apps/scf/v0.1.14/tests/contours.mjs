@@ -2,10 +2,7 @@
 //   node apps/scf/tests/contours.mjs
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-
-const code = readFileSync(new URL('../ui/contours.js', import.meta.url), 'utf8');
-const { findContour } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+import { findContour } from '../ui/contours.js';
 
 const size = 64;
 const make = (half, value) => Float32Array.from({ length: size ** 3 }, (_, q) => value(

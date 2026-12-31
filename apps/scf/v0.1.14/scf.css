@@ -1382,6 +1382,10 @@ button.qc-conformer[aria-pressed="true"] span:last-child {
     width: 170px;
 }
 
+.qc-conditions > button {
+    width: auto;
+}
+
 .qc-table {
     width: 100%;
     border-collapse: collapse;
